@@ -724,7 +724,15 @@ func TestRawSamsungBoardProfilesKeepExactIdentityAndPackagedEnd(t *testing.T) {
 			Offset: test.packagedEnd,
 			Data:   []byte{0xff, 0xfe, 0xaf, 0xbe, 0, 0, 0, 0, 0, 0, 0, 0},
 		}}, test.extraInitialData...)
-		if test.id == "samsung.sch-w340" {
+		switch test.id {
+		case "samsung.sch-w320":
+			footer := make([]byte, 0x13ecc)
+			copy(footer, []byte{0xff, 0xfe, 0xaf, 0xbe, 1, 0, 0, 0, 0, 0, 0, 0})
+			copy(footer[12:], "mmda/preload_ver")
+			footer[12+0x80] = 8
+			footer[12+0x84] = 4
+			wantInitialData[0].Data = footer
+		case "samsung.sch-w340":
 			footer := make([]byte, 0x13ecc)
 			copy(footer, []byte{0xff, 0xfe, 0xaf, 0xbe, 1, 0, 0, 0, 0, 0, 0, 0})
 			copy(footer[12:], "nvm/preload_ver")
@@ -778,6 +786,36 @@ func TestRawSamsungBoardProfilesKeepExactIdentityAndPackagedEnd(t *testing.T) {
 			t.Fatalf("%s sparse-bus profile = %v / %v", test.id,
 				test.profile.SparseBusRegisterOffsets, test.profile.SparseBusRegisterResets)
 		}
+	}
+}
+
+func TestSCHW320ReconstructsGeneratedPreloadVersionEntry(t *testing.T) {
+	profile := SCHW320DC18BoardProfile()
+	if len(profile.NANDInitialData) != 1 {
+		t.Fatalf("SCH-W320 NAND seed count = %d, want 1", len(profile.NANDInitialData))
+	}
+	seed := profile.NANDInitialData[0]
+	if seed.Offset != 0x0a760000 || len(seed.Data) != 0x13ecc {
+		t.Fatalf("SCH-W320 preload footer = %#x/%#x", seed.Offset, len(seed.Data))
+	}
+	if got := binary.LittleEndian.Uint32(seed.Data); got != 0xbeaffeff {
+		t.Fatalf("SCH-W320 completion marker = %#08x", got)
+	}
+	if got := binary.LittleEndian.Uint32(seed.Data[4:]); got != 1 {
+		t.Fatalf("SCH-W320 preload entry count = %d", got)
+	}
+	const record = 12
+	if got := string(bytes.TrimRight(seed.Data[record:record+0x80], "\x00")); got != "mmda/preload_ver" {
+		t.Fatalf("SCH-W320 generated preload path = %q", got)
+	}
+	if got := binary.LittleEndian.Uint32(seed.Data[record+0x80:]); got != 8 {
+		t.Fatalf("SCH-W320 generated preload source offset = %#x", got)
+	}
+	if got := binary.LittleEndian.Uint32(seed.Data[record+0x84:]); got != 4 {
+		t.Fatalf("SCH-W320 generated preload length = %#x", got)
+	}
+	if tail := seed.Data[record+0x88:]; !bytes.Equal(tail, make([]byte, len(tail))) {
+		t.Fatal("SCH-W320 preload footer tail is not programmed zero padding")
 	}
 }
 
