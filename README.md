@@ -56,6 +56,13 @@ input still runs: the OEM random service uses signed 16-bit bounds and the high
 output bits of its deterministic LCG, avoiding unreachable grid rows.
 This does not establish completion of every game or support for other OEM records.
 
+An exact-reference Motorola C215 loader separately recognizes the flat ARM/QCOM
+image structure, binds build `03.21` only by whole-image size and SHA-256, and
+exposes a bounded logical-address view. Its demonstrated execution boundary is
+the unchanged reset-vector branch only; physical flash aliases, the handset CPU,
+RAM, and peripherals remain unmodeled. The evidence and next boundary are in
+[`docs/motorola-firmware-progress.md`](docs/motorola-firmware-progress.md).
+
 ## Portability baseline
 
 The default module is pure Go and must build on Windows, Linux, macOS, and
