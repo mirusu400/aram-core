@@ -34,6 +34,7 @@ const (
 	KindFont     Kind = "samsung-font"
 	KindPXO      Kind = "lg-pxo1"
 	KindSRecord  Kind = "motorola-s-record"
+	KindSHX      Kind = "motorola-p2k-shx"
 	KindFirmware Kind = "firmware-image"
 )
 
@@ -201,6 +202,8 @@ func detectKind(path string, first []byte, markers []Marker) Kind {
 		return KindELF
 	case bytes.HasPrefix(first, []byte("PXO1")):
 		return KindPXO
+	case bytes.HasPrefix(first, []byte("P2K Superfile")):
+		return KindSHX
 	case looksLikeSRecord(first):
 		return KindSRecord
 	case bytes.HasPrefix(first, []byte{'P', 'K', 3, 4}):
@@ -222,6 +225,8 @@ func detectKind(path string, first []byte, markers []Marker) Kind {
 		return KindGNEX
 	case ".s19", ".s28", ".s37", ".srec", ".mot", ".m0":
 		return KindSRecord
+	case ".shx":
+		return KindSHX
 	case ".bin", ".rom", ".img", ".mbn":
 		return KindFirmware
 	}
