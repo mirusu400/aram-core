@@ -145,6 +145,22 @@ display behavior has been inferred from the container, so it is not a handset
 boot claim. The next measured boundary is identifying the C139 processor and
 board address map from independent evidence before executing beyond reset.
 
+## Private Motorola C155 loader/reset gate
+
+The C155 gate reuses the same bounded S-record parser for the exact 0.4.84
+source. Its 15,356,930 bytes contain 207,619 records, including 207,617 data
+records and `0x5bd1e8` decoded bytes over `0x00000000..0x005dffec`.
+Normalization produces 13 sparse segments with canonical image SHA-256
+`fbac4f9cee6fed6d97f034e34bdd78932deae082ed6e0f0cfab523fafa5a14c1`.
+
+The original S7 entry and load address are both `0x00000000`. The portable
+interpreter retires the original `0xea000011` reset branch to `0x0000004c`.
+After one further instruction, execution reaches the first unsupported device
+boundary: the instruction at `0x00000050` attempts a 16-bit read from
+`0xfffffd02`. The gate leaves that address unmapped instead of inventing a
+device response. No processor identity, physical flash alias, writable RAM,
+interrupt, keypad, or display behavior is claimed.
+
 ## Private raw-download OEMSBL handoff gate
 
 These gates prove only that each exact four-piece download set is normalized,

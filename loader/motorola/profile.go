@@ -7,7 +7,10 @@ import (
 	"strings"
 )
 
-const C139E861001ProfileID = "motorola.c139.e86.1.0.01"
+const (
+	C139E861001ProfileID = "motorola.c139.e86.1.0.01"
+	C155R0484ProfileID   = "motorola.c155.0.4.84"
+)
 
 var (
 	ErrUnknownBuild   = errors.New("unknown Motorola firmware build")
@@ -74,16 +77,28 @@ func (r Registry) Match(pkg Package) (BuildProfile, error) {
 }
 
 func BuiltinRegistry() Registry {
-	registry, err := NewRegistry(BuildProfile{
-		ID:           C139E861001ProfileID,
-		Family:       FamilySRecord,
-		Manufacturer: "Motorola",
-		Model:        "C139",
-		Build:        "E86.1.0.01",
-		SourceSize:   6_356_866,
-		SourceSHA256: "e098254e9d24159ada6f64feb9760b2c027dfacf1d29dc0dc77df5768b0ca64f",
-		EntryAddress: 0,
-	})
+	registry, err := NewRegistry(
+		BuildProfile{
+			ID:           C139E861001ProfileID,
+			Family:       FamilySRecord,
+			Manufacturer: "Motorola",
+			Model:        "C139",
+			Build:        "E86.1.0.01",
+			SourceSize:   6_356_866,
+			SourceSHA256: "e098254e9d24159ada6f64feb9760b2c027dfacf1d29dc0dc77df5768b0ca64f",
+			EntryAddress: 0,
+		},
+		BuildProfile{
+			ID:           C155R0484ProfileID,
+			Family:       FamilySRecord,
+			Manufacturer: "Motorola",
+			Model:        "C155",
+			Build:        "0.4.84",
+			SourceSize:   15_356_930,
+			SourceSHA256: "775112c5a138bbdb7d9536029748836c71a364d0ecc13534dd7d459e0000b9f0",
+			EntryAddress: 0,
+		},
+	)
 	if err != nil {
 		panic(err)
 	}
