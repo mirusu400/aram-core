@@ -50,6 +50,7 @@ func TestInspectBytesDetectsSupportedKindsAndHash(t *testing.T) {
 		{"firmware.wbin", []byte("data"), KindWBIN},
 		{"boot.wbt", []byte("data"), KindWBT},
 		{"device.fnt", []byte("data"), KindFont},
+		{"firmware.shx", []byte("P2K Superfile"), KindSHX},
 		{"firmware.bin", []byte("data"), KindFirmware},
 		{"firmware.m0", []byte("S00600004844521B\r\n"), KindSRecord},
 		{"unknown.resource", []byte("data"), KindUnknown},

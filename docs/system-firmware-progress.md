@@ -29,6 +29,12 @@ a complete cold-boot claim.
   proprietary bytes into the repository. Mapping address zero follows the
   image-relative vector layout and is not a claim about the handset's physical
   flash address.
+- `loader/motorola/p2k` recognizes bounded P2K Superfile SHX sources, validates
+  every embedded S0/S3/S7 record, checksum, section transition, contiguous
+  section range, and global address bound, then folds only byte-identical
+  cross-section overlap into a canonical sparse image. Exact source identity
+  is separately profile-gated; a structurally valid SHX does not select a
+  handset.
 - `system.COWFlash` keeps erase-block writes separate from immutable firmware,
   enforces NAND's 1-to-0 programming rule, supports factory reset, and binds
   save states to the normalized flash identity plus profile-generated new-media
@@ -189,6 +195,22 @@ interrupt, flash-controller, and board-device contracts. The current loader does
 not guess those contracts or turn unknown accesses into silent MMIO behavior.
 Public tests use only synthetic ARM-vector images; the reference path and image
 bytes remain outside the repository.
+
+## Private Motorola C350 SHX normalization gate
+
+An opt-in reference gate reads only the exact 13,553,378-byte
+`R312ULS_G_09.04.74R` flash-device SHX. Its 8,172-byte P2K header is followed by
+four complete S-record sections containing 94,063 data records. They encode
+`0x5bdbc0` bytes over `0x00040000..0x11073c00`; one identical 64-byte boundary
+is repeated across sections, so canonical normalization produces three sparse
+segments with `0x5bdb80` unique bytes and image SHA-256
+`55da98f6d5e0e0790574ada64b94e5d66705264e1570c58d726bf6cf57c7a695`.
+
+The section payloads are opaque flash data, the source contains no
+address-zero reset vector, and three S7 terminators are zero while the fourth is
+`0x4353b968`. None is promoted to a CPU entry point. This is a container and
+normalization gate, not a boot claim. The next measured boundary is identifying
+the C350 flash transform and reset-visible mapping from independent evidence.
 
 ## Private raw-download OEMSBL handoff gate
 
