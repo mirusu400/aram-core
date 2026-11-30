@@ -11,7 +11,7 @@ This repository owns:
 
 - machine lifecycle, framebuffer, audio, input, and state contracts;
 - replaceable ARM/Thumb CPU backend contracts;
-- safe WIPI container and firmware-image loaders;
+- safe WIPI container and Samsung/Motorola firmware-image loaders;
 - carrier, manufacturer, device, and title profiles;
 - deterministic time, replay, save-state, patch, and debugger boundaries.
 
