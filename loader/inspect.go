@@ -33,6 +33,7 @@ const (
 	KindWBT      Kind = "samsung-wbt"
 	KindFont     Kind = "samsung-font"
 	KindPXO      Kind = "lg-pxo1"
+	KindSRecord  Kind = "motorola-s-record"
 	KindFirmware Kind = "firmware-image"
 )
 
@@ -200,6 +201,8 @@ func detectKind(path string, first []byte, markers []Marker) Kind {
 		return KindELF
 	case bytes.HasPrefix(first, []byte("PXO1")):
 		return KindPXO
+	case looksLikeSRecord(first):
+		return KindSRecord
 	case bytes.HasPrefix(first, []byte{'P', 'K', 3, 4}):
 		return KindJava
 	}
@@ -217,6 +220,8 @@ func detectKind(path string, first []byte, markers []Marker) Kind {
 		return KindJava
 	case ".sgs":
 		return KindGNEX
+	case ".s19", ".s28", ".s37", ".srec", ".mot", ".m0":
+		return KindSRecord
 	case ".bin", ".rom", ".img", ".mbn":
 		return KindFirmware
 	}
@@ -229,4 +234,17 @@ func detectKind(path string, first []byte, markers []Marker) Kind {
 		}
 	}
 	return KindUnknown
+}
+
+func looksLikeSRecord(first []byte) bool {
+	if len(first) < 4 || first[0] != 'S' || first[1] < '0' || first[1] > '9' {
+		return false
+	}
+	for _, value := range first[2:4] {
+		if !('0' <= value && value <= '9') && !('A' <= value && value <= 'F') &&
+			!('a' <= value && value <= 'f') {
+			return false
+		}
+	}
+	return true
 }

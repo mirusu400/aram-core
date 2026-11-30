@@ -15,6 +15,13 @@ a complete cold-boot claim.
   and assembles an immutable logical NAND image. Source ordering and filenames
   are not part of matching. A non-ELF raw WBIN is accepted only after all four
   pieces match an exact profile which declares that opaque format.
+- `loader/motorola` strictly decodes bounded S0/S1/S2/S3/S5/S6/S7/S8/S9
+  records from a path-free random-access source, validates byte counts,
+  checksums, record ordering, address bounds, overlap, and termination, and
+  normalizes data records into a canonical sparse image whose identity binds
+  every segment address, length, and byte. Exact source identity is separately
+  profile-gated; a structurally valid S-record is not sufficient to select a
+  handset.
 - `system.COWFlash` keeps erase-block writes separate from immutable firmware,
   enforces NAND's 1-to-0 programming rule, supports factory reset, and binds
   save states to the normalized flash identity plus profile-generated new-media
@@ -120,6 +127,23 @@ with identical final PC and framebuffer hash. The native-code JIT currently
 falls back to precise execution for a bus-backed system machine: native blocks
 cannot yet observe MMIO-raised interrupts or execution traps between emitted
 host instructions, and forcing that tier was slower in this workload.
+
+## Private Motorola C139 loader/reset gate
+
+An opt-in reference gate reads only the original `E86.1.0.01.m0` source. The
+exact 6,356,866-byte / SHA-256-profiled input contains 85,916 records, of which
+85,914 carry `0x2602e0` data bytes over the sparse address span
+`0x00000000..0x0036d110`. Normalization produces 15 address-preserving segments
+with canonical image SHA-256
+`eccbf00435d9798eb99dfbb865d2b98621b8724bd1a5f2ede21c3aedce4026da`.
+
+The S7 entry is `0x00000000`. Its original first ARM word is `0xea000225`; the
+portable interpreter executes that reset branch and reaches `0x0000089c` after
+one retired guest instruction. This is a loader and reset-vector gate only. No
+Motorola SoC, RAM aperture, flash controller, interrupt controller, keypad, or
+display behavior has been inferred from the container, so it is not a handset
+boot claim. The next measured boundary is identifying the C139 processor and
+board address map from independent evidence before executing beyond reset.
 
 ## Private raw-download OEMSBL handoff gate
 

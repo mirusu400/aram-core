@@ -1,0 +1,216 @@
+package motorola
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"os"
+	"testing"
+
+	"github.com/mirusu400/aram-core/cpu"
+	"github.com/mirusu400/aram-core/cpu/interpreter"
+	"github.com/mirusu400/aram-core/firmwareset"
+)
+
+func TestSRecordInspectNormalizeAndMatch(t *testing.T) {
+	source := syntheticSRecord(t, []syntheticRecord{
+		{typ: '0', address: 0, data: []byte("HDR")},
+		{typ: '3', address: 0, data: []byte{0x25, 0x02, 0x00, 0xea}},
+		{typ: '3', address: 4, data: []byte{1, 2, 3}},
+		{typ: '3', address: 0x20, data: []byte{4, 5}},
+		{typ: '7', address: 0},
+	})
+	set := newTestSet(t, source)
+	pkg, err := Inspect(set)
+	check(t, err)
+	if pkg.Family != FamilySRecord || pkg.RecordCount != 5 || pkg.DataRecordCount != 3 ||
+		pkg.DataBytes != 9 || pkg.StartAddress != 0 || pkg.EndAddress != 0x22 || pkg.EntryAddress != 0 {
+		t.Fatalf("package = %+v", pkg)
+	}
+	image, err := Normalize(set, pkg)
+	check(t, err)
+	if len(image.Segments) != 2 || image.Segments[0].Address != 0 || len(image.Segments[0].Bytes) != 7 ||
+		image.Segments[1].Address != 0x20 || !bytes.Equal(image.Segments[1].Bytes, []byte{4, 5}) {
+		t.Fatalf("image = %+v", image)
+	}
+	registry, err := NewRegistry(BuildProfile{
+		ID: "motorola.synthetic", Family: FamilySRecord, Manufacturer: "Motorola",
+		Model: "Synthetic", Build: "TEST", SourceSize: pkg.SourceSize,
+		SourceSHA256: pkg.SourceSHA256, EntryAddress: pkg.EntryAddress,
+	})
+	check(t, err)
+	profile, err := registry.Match(pkg)
+	check(t, err)
+	if profile.ID != "motorola.synthetic" {
+		t.Fatalf("profile = %+v", profile)
+	}
+}
+
+func TestSRecordRejectsMalformedInputs(t *testing.T) {
+	valid := syntheticSRecord(t, []syntheticRecord{
+		{typ: '0', data: []byte("HDR")},
+		{typ: '3', data: []byte{1, 2, 3, 4}},
+		{typ: '7'},
+	})
+	badChecksum := append([]byte(nil), valid...)
+	dataLine := bytes.Index(badChecksum, []byte("S3"))
+	if dataLine < 0 {
+		t.Fatal("synthetic data record is missing")
+	}
+	lineEnd := dataLine + bytes.IndexByte(badChecksum[dataLine:], '\r')
+	if lineEnd <= dataLine {
+		t.Fatal("synthetic data record is missing")
+	}
+	if badChecksum[lineEnd-1] == '0' {
+		badChecksum[lineEnd-1] = '1'
+	} else {
+		badChecksum[lineEnd-1] = '0'
+	}
+	tests := map[string][]byte{
+		"bad-checksum":        badChecksum,
+		"missing-termination": valid[:bytes.LastIndex(valid, []byte("S7"))],
+		"overlap": syntheticSRecord(t, []syntheticRecord{
+			{typ: '0', data: []byte("HDR")},
+			{typ: '3', address: 0, data: []byte{1, 2, 3, 4}},
+			{typ: '3', address: 2, data: []byte{5, 6}},
+			{typ: '7'},
+		}),
+	}
+	for name, source := range tests {
+		t.Run(name, func(t *testing.T) {
+			_, err := Inspect(newTestSet(t, source))
+			if !errors.Is(err, ErrMalformedSRecord) {
+				t.Fatalf("Inspect error = %v", err)
+			}
+		})
+	}
+}
+
+func TestSRecordLimitsAndMetadataBinding(t *testing.T) {
+	source := syntheticSRecord(t, []syntheticRecord{
+		{typ: '0', data: []byte("HDR")},
+		{typ: '3', data: []byte{1, 2, 3, 4}},
+		{typ: '7'},
+	})
+	set := newTestSet(t, source)
+	limits := DefaultLimits
+	limits.MaxRecords = 2
+	if _, err := InspectWithLimits(set, limits); !errors.Is(err, ErrMalformedSRecord) {
+		t.Fatalf("record limit error = %v", err)
+	}
+	pkg, err := Inspect(set)
+	check(t, err)
+	pkg.SourceSHA256 = "wrong"
+	if _, err := Normalize(set, pkg); err == nil {
+		t.Fatal("Normalize accepted changed package metadata")
+	}
+}
+
+func TestRegistryRejectsInvalidDigest(t *testing.T) {
+	_, err := NewRegistry(BuildProfile{
+		ID: "motorola.invalid", Family: FamilySRecord, Manufacturer: "Motorola",
+		Model: "Synthetic", Build: "TEST", SourceSize: 1,
+		SourceSHA256: "zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz",
+	})
+	if err == nil {
+		t.Fatal("NewRegistry accepted a non-hexadecimal digest")
+	}
+}
+
+func TestC139PrivateReference(t *testing.T) {
+	path := os.Getenv("ARAM_MOTOROLA_C139_REFERENCE")
+	if path == "" {
+		t.Skip("ARAM_MOTOROLA_C139_REFERENCE is not configured")
+	}
+	file, err := os.Open(path)
+	check(t, err)
+	t.Cleanup(func() { _ = file.Close() })
+	info, err := file.Stat()
+	check(t, err)
+	set, err := firmwareset.NewSet([]firmwareset.Source{{ReaderAt: file, Size: info.Size()}})
+	check(t, err)
+	pkg, err := Inspect(set)
+	check(t, err)
+	profile, err := BuiltinRegistry().Match(pkg)
+	check(t, err)
+	if profile.ID != C139E861001ProfileID {
+		t.Fatalf("profile = %q", profile.ID)
+	}
+	image, err := Normalize(set, pkg)
+	check(t, err)
+	if pkg.RecordCount != 85_916 || pkg.DataRecordCount != 85_914 || pkg.DataBytes != 0x2602e0 ||
+		pkg.StartAddress != 0 || pkg.EndAddress != 0x36d110 {
+		t.Fatalf("C139 package = %+v", pkg)
+	}
+	if image.EntryAddress != 0 || len(image.Segments) != 15 || image.SHA256 != "eccbf00435d9798eb99dfbb865d2b98621b8724bd1a5f2ede21c3aedce4026da" ||
+		image.Segments[0].Address != 0 ||
+		len(image.Segments[0].Bytes) < 4 || binary.LittleEndian.Uint32(image.Segments[0].Bytes[:4]) != 0xea000225 {
+		t.Fatalf("C139 reset image = entry %#x segments %d first %x", image.EntryAddress, len(image.Segments), image.Segments[0].Bytes[:min(4, len(image.Segments[0].Bytes))])
+	}
+	backend := interpreter.New()
+	t.Cleanup(func() { _ = backend.Close() })
+	for _, segment := range image.Segments {
+		check(t, backend.Map(segment.Address, uint32(len(segment.Bytes)), cpu.PermissionRead|cpu.PermissionWrite|cpu.PermissionExecute))
+		check(t, backend.WriteMemory(segment.Address, segment.Bytes))
+	}
+	result := backend.Run(context.Background(), image.EntryAddress, cpu.ModeARM, 1)
+	if result.Err != nil || result.Reason != cpu.StopBudget || result.Instructions != 1 || result.PC != 0x89c {
+		t.Fatalf("C139 reset branch = %+v", result)
+	}
+	t.Logf("C139 %s: records=%d data-records=%d bytes=%#x span=%#x..%#x segments=%d image-sha256=%s",
+		profile.Build, pkg.RecordCount, pkg.DataRecordCount, pkg.DataBytes, pkg.StartAddress, pkg.EndAddress,
+		len(image.Segments), image.SHA256)
+}
+
+type syntheticRecord struct {
+	typ     byte
+	address uint32
+	data    []byte
+}
+
+func syntheticSRecord(t *testing.T, records []syntheticRecord) []byte {
+	t.Helper()
+	var output bytes.Buffer
+	for _, record := range records {
+		addressBytes := 0
+		switch record.typ {
+		case '0', '1', '5', '9':
+			addressBytes = 2
+		case '2', '6', '8':
+			addressBytes = 3
+		case '3', '7':
+			addressBytes = 4
+		default:
+			t.Fatalf("invalid synthetic record type %c", record.typ)
+		}
+		payload := []byte{byte(addressBytes + len(record.data) + 1)}
+		for shift := (addressBytes - 1) * 8; shift >= 0; shift -= 8 {
+			payload = append(payload, byte(record.address>>shift))
+		}
+		payload = append(payload, record.data...)
+		var sum byte
+		for _, value := range payload {
+			sum += value
+		}
+		payload = append(payload, ^sum)
+		_, _ = fmt.Fprintf(&output, "S%c%s\r\n", record.typ, bytes.ToUpper([]byte(hex.EncodeToString(payload))))
+	}
+	return output.Bytes()
+}
+
+func newTestSet(t *testing.T, source []byte) firmwareset.Set {
+	t.Helper()
+	set, err := firmwareset.NewSet([]firmwareset.Source{{ReaderAt: bytes.NewReader(source), Size: int64(len(source))}})
+	check(t, err)
+	return set
+}
+
+func check(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
