@@ -22,6 +22,13 @@ a complete cold-boot claim.
   every segment address, length, and byte. Exact source identity is separately
   profile-gated; a structurally valid S-record is not sufficient to select a
   handset.
+- `loader/motorola/v60s` recognizes a single bounded flat JTAG image from its ARM
+  exception vectors, never from a filename. Its initial V60s profile binds the
+  embedded `8610_02.0F.05` build identity to the exact 8 MiB image hash,
+  normalizes a JTAG/reset mapping, and retains random access without copying
+  proprietary bytes into the repository. Mapping address zero follows the
+  image-relative vector layout and is not a claim about the handset's physical
+  flash address.
 - `system.COWFlash` keeps erase-block writes separate from immutable firmware,
   enforces NAND's 1-to-0 programming rule, supports factory reset, and binds
   save states to the normalized flash identity plus profile-generated new-media
@@ -160,6 +167,28 @@ boundary: the instruction at `0x00000050` attempts a 16-bit read from
 `0xfffffd02`. The gate leaves that address unmapped instead of inventing a
 device response. No processor identity, physical flash alias, writable RAM,
 interrupt, keypad, or display behavior is claimed.
+
+## Private Motorola V60s flat-JTAG evidence gate
+
+When `ARAM_MOTOROLA_V60S_REFERENCE` points to the authorized exact image, the
+gate proves the following narrow loader and CPU boundary:
+
+| Check | Measured result |
+|---|---|
+| exact build profile | `motorola.v60s.8610-02.0f.05` |
+| image identity | 8 MiB / SHA-256 `3f166b4f8ad9f52d9328d92f82382e795fcc6b03ca8c1bca101d91331d8e5b6a` |
+| content build marker | `8610_02.0F.05` |
+| normalized JTAG mapping / reset vector | `0x00000000` / `0x00000000` |
+| statically decoded reset branch | ARM `B 0x00000124` |
+| first original code | reset branch and first reset-target instruction retired; budget stops at `0x00000124`, then `0x00000128` |
+| source mutation, patches, MMIO, or traps | none |
+
+This is not a boot claim. The gate intentionally stops after the first original
+instruction at the reset target. Advancing from `0x00000128` requires evidenced Motorola platform, memory,
+interrupt, flash-controller, and board-device contracts. The current loader does
+not guess those contracts or turn unknown accesses into silent MMIO behavior.
+Public tests use only synthetic ARM-vector images; the reference path and image
+bytes remain outside the repository.
 
 ## Private raw-download OEMSBL handoff gate
 
