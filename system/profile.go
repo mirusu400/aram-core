@@ -2602,6 +2602,24 @@ func SCHW320DC18BoardProfile() BoardProfile {
 		"samsung.sch-w320", "samsung.sch-w320.dc18", 0x0a760000,
 	)
 	enableMSM6280VectoredInterruptGroups(&profile)
+	// DC18 consumes the downloader-owned preload footer as one fixed
+	// 0x13ecc-byte object. The archive stops at the completion header, while a
+	// completed handset download has programmed the zero-padded remainder. If
+	// that tail remains erased, the native record reader eventually treats an
+	// erased codeword as a source pointer and aborts during its 0x800-byte copy.
+	//
+	// The final provisioning step opens mmda/preload_ver. An empty table never
+	// creates its parent directory, so reconstruct the generated metadata entry
+	// which establishes that directory and writes the footer's own zero version
+	// word. This supplies no archived handset asset or proprietary payload.
+	preloadFooter := make([]byte, 0x00013ecc)
+	copy(preloadFooter, profile.NANDInitialData[0].Data)
+	preloadFooter[4] = 1 // entry count
+	const preloadRecord = 12
+	copy(preloadFooter[preloadRecord:], "mmda/preload_ver")
+	preloadFooter[preloadRecord+0x80] = 8 // source offset: header version word
+	preloadFooter[preloadRecord+0x84] = 4 // source length
+	profile.NANDInitialData[0].Data = preloadFooter
 	// DC18's OEMSBL samples bit 1 of the primary input word after its board
 	// setup and takes a dedicated boot path only while that active-low line is
 	// asserted.
