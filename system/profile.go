@@ -3441,8 +3441,8 @@ func SCHW350CK06BoardProfile() BoardProfile {
 	return profile
 }
 
-// SCHW410CL10BoardProfile describes the shared early raw-downloader platform
-// with SCH-W410's exact firmware and NAND-layout identity.
+// SCHW410CL10BoardProfile describes the shared raw-downloader platform with
+// SCH-W410's exact firmware, NAND-layout, and physical END-key identities.
 func SCHW410CL10BoardProfile() BoardProfile {
 	profile := samsungRawDownloadBoardProfile(
 		"samsung.sch-w410", "samsung.sch-w410.cl10", 0x09100000,

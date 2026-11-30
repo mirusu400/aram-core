@@ -105,9 +105,10 @@ a complete cold-boot claim.
 - All added devices and CPU-visible MMU state participate in deterministic
   reset/save/load behavior.
 - `systemmachine` now composes exact firmware-set recognition, the portable
-  system backend, SCH-W770/SCH-W830/SCH-W860 board wiring, persistent primary
-  NAND and optional secondary OneNAND main/OOB media, power-cycle and
-  factory-reset behavior, framebuffer/frame hashes, stable key IDs, and complete
+  system backend, SCH-W410/SCH-W770/SCH-W830/SCH-W860 board wiring,
+  persistent primary NAND and optional secondary OneNAND main/OOB media,
+  power-cycle and factory-reset behavior, framebuffer/frame hashes, stable key
+  IDs, and complete
   CPU/bus/device/flash snapshots behind one synchronous headless API. Exact raw
   profiles also expose the narrower QCSBL-to-OEMSBL boot gate for SCH-W210,
   SCH-W240, SCH-W270, SCH-W290, SCH-W300, SCH-W330, SCH-W390, SCH-W420, and
@@ -252,6 +253,39 @@ handoff target in word `+0x38`, not the internal vector word at `+0x18`. Their
 exact entry targets are therefore `0x000A0664`, `0x000A0640`, and `0x000A077C`
 respectively. The private gate stops at those targets and does not interpret
 execution elsewhere inside OEMSBL as proof of the handoff.
+
+## Private SCH-W410 CL10 evidence gate
+
+When `ARAM_SCHW410_E2E` and `ARAM_SCHW410_CL10_DIR` are configured, the private
+gate proves this exact four-piece build from erased writable media through its
+native home screen and physical END input:
+
+| Check | Measured result |
+|---|---|
+| exact build and board identity | `samsung.sch-w410.cl10` / `samsung.sch-w410` |
+| MIBIB version / generation / partitions | `1` / `2` / `10` |
+| packaged end / normalized NAND capacity | `0x09100000` / `0x09900000` |
+| progressive WBIN | 11 program headers / logical end `0x04389FFC` |
+| native first-boot provisioning | `600,000,000` instructions; TFS4 format and preload creation complete at `0x00946132` |
+| deterministic provisioned frame | SHA-256 `7186c4f1ccf845a329292fe2687ad941bddd6cca14bc28885975a30b4d183de0` |
+| first completed power cycle | native NV rebuild and PMIC RTC first-build work complete after `2,000,000,000` instructions |
+| deterministic rebuild frame | SHA-256 `2c994ef63476162827f379c03613d4b81119fe7444e1a55657ffdc05d78b5a19` |
+| second completed power cycle | native 240x320 home UI at `2,000,000,000` instructions / `0x00144D24` |
+| deterministic home frame | SHA-256 `460b23886b9d0dd7d58e2e85f95c2ed0e3bde3a954794a1fd0b344380d25160a` |
+| END/power input | active-low primary-clock input line 4; a long hold/release produces SHA-256 `9f0642f2287a1d91b985c725b19f40f41654b61c07a80a716b154e7a8417064e`, distinct from the equal-budget idle control `fbc0c6372ab0ea329024628981933daae70671332e0361ece70ab439ceb95ed6` |
+
+The intermediate blank panel seen at a shorter one-billion-instruction cold
+budget is not a stable boot boundary. The guest is still executing its native
+checksum/storage pass in the Thumb routine beginning at `0x00DB4204`. Allowing
+that first cold boot to complete exposes the NV/RTC rebuild result; only the
+following full power cycle reaches home. The regression therefore preserves
+both completed power-cycle boundaries instead of carrying volatile CPU state
+or interrupting and restarting an in-progress storage pass.
+
+The gate opens only caller-supplied firmware handles. It does not retain host
+paths, firmware bytes, generated frames, memory dumps, or writable-media output.
+No guest code, control flow, RAM, or framebuffer is patched, and no new silent
+MMIO behavior is introduced.
 
 ## Private SCH-W830 DL21 evidence gate
 
