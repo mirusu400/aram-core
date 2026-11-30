@@ -145,6 +145,85 @@ func TestSCHW830PrivateReferenceEndKeyReturnsToHome(t *testing.T) {
 	}
 }
 
+func TestSCHW410PrivateReferenceProvisionsPowerCyclesAndReachesHome(t *testing.T) {
+	if os.Getenv("ARAM_SCHW410_E2E") == "" {
+		t.Skip("ARAM_SCHW410_E2E is not configured")
+	}
+	directory := os.Getenv("ARAM_SCHW410_CL10_DIR")
+	if directory == "" {
+		t.Skip("ARAM_SCHW410_CL10_DIR is not configured")
+	}
+	set := openSamsungSCHReferenceSet(t, directory)
+	machine, err := New(set, Options{})
+	check(t, err)
+	t.Cleanup(func() { _ = machine.Close() })
+
+	identity := machine.Identity()
+	if identity.Model != "SCH-W410" ||
+		identity.FirmwareBuildID != samsung.SCHW410CL10ProfileID ||
+		identity.BoardID != "samsung.sch-w410" {
+		t.Fatalf("unexpected SCH-W410 machine identity: %+v", identity)
+	}
+	controls := machine.Controls()
+	if len(controls) != 1 || controls[0] != "end" {
+		t.Fatalf("SCH-W410 controls = %v, want [end]", controls)
+	}
+
+	const (
+		provisionBudget = uint64(600_000_000)
+		provisionHash   = "7186c4f1ccf845a329292fe2687ad941bddd6cca14bc28885975a30b4d183de0"
+		rebuildBudget   = uint64(2_000_000_000)
+		rebuildHash     = "2c994ef63476162827f379c03613d4b81119fe7444e1a55657ffdc05d78b5a19"
+		homeBudget      = uint64(2_000_000_000)
+		homeHash        = "460b23886b9d0dd7d58e2e85f95c2ed0e3bde3a954794a1fd0b344380d25160a"
+		idleControlHash = "fbc0c6372ab0ea329024628981933daae70671332e0361ece70ab439ceb95ed6"
+		longEndHash     = "9f0642f2287a1d91b985c725b19f40f41654b61c07a80a716b154e7a8417064e"
+	)
+	runSystemMachineBudget(t, machine, provisionBudget, "SCH-W410 native first-boot provisioning")
+	if hash := machine.FrameSHA256(); hash != provisionHash {
+		t.Fatalf("SCH-W410 provisioned frame hash = %s, want %s", hash, provisionHash)
+	}
+	check(t, machine.PowerCycle())
+	runSystemMachineBudget(t, machine, rebuildBudget, "SCH-W410 native NV/RTC rebuild")
+	if hash := machine.FrameSHA256(); hash != rebuildHash {
+		t.Fatalf("SCH-W410 rebuild frame hash = %s, want %s", hash, rebuildHash)
+	}
+	check(t, machine.PowerCycle())
+	runSystemMachineBudget(t, machine, homeBudget, "SCH-W410 completed-media home boot")
+	if hash := machine.FrameSHA256(); hash != homeHash {
+		t.Fatalf("SCH-W410 home frame hash = %s, want %s", hash, homeHash)
+	}
+	homeSnapshot, err := machine.SaveSnapshot()
+	check(t, err)
+	runSystemMachineBudget(t, machine, 120_000_000, "SCH-W410 idle input control")
+	idleHash := machine.FrameSHA256()
+	if idleHash != idleControlHash {
+		t.Fatalf("SCH-W410 idle-control frame hash = %s, want %s", idleHash, idleControlHash)
+	}
+	check(t, machine.LoadSnapshot(homeSnapshot))
+	if hash := machine.FrameSHA256(); hash != homeHash {
+		t.Fatalf("SCH-W410 restored home frame hash = %s, want %s", hash, homeHash)
+	}
+
+	check(t, machine.SetKey("end", true))
+	runSystemMachineBudget(t, machine, 100_000_000, "SCH-W410 long END press")
+	check(t, machine.SetKey("end", false))
+	runSystemMachineBudget(t, machine, 20_000_000, "SCH-W410 long END release")
+	if hash := machine.FrameSHA256(); hash != longEndHash {
+		t.Fatalf("SCH-W410 long-END frame hash = %s, want %s", hash, longEndHash)
+	} else if hash == idleHash {
+		t.Fatalf("SCH-W410 END frame equals the idle control: %s", hash)
+	}
+	if framePath := os.Getenv("ARAM_SCHW410_E2E_FRAME_PATH"); framePath != "" {
+		file, createErr := os.Create(framePath)
+		check(t, createErr)
+		encodeErr := png.Encode(file, machine.Framebuffer())
+		closeErr := file.Close()
+		check(t, encodeErr)
+		check(t, closeErr)
+	}
+}
+
 func TestSCHW860PrivateReferenceUsesDedicatedAdjacentBoardProfile(t *testing.T) {
 	directory := os.Getenv("ARAM_SCHW860_DA06_DIR")
 	if directory == "" {
