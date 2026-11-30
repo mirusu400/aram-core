@@ -794,6 +794,30 @@ func TestSCHW340RetainedLoaderSeedsMatchNativeContracts(t *testing.T) {
 	}
 }
 
+func TestSCHW340RexSignalDiagnosticRetainsProfileHLETraps(t *testing.T) {
+	returnTrap := cpu.ExecutionTrap{Address: 0x01234568, Mode: cpu.ModeThumb}
+	hleTraps, callTraps := samsungW340RexSignalDiagnosticTraps(returnTrap)
+	profile := system.SCHW340DC18BoardProfile()
+
+	if len(hleTraps) != len(profile.HLECalls) || len(callTraps) != len(profile.HLECalls)+1 {
+		t.Fatalf("SCH-W340 diagnostic traps = %d/%d, want %d/%d", len(hleTraps), len(callTraps), len(profile.HLECalls), len(profile.HLECalls)+1)
+	}
+	for index, call := range profile.HLECalls {
+		want := cpu.ExecutionTrap{Address: call.Address, Mode: call.Mode}
+		if hleTraps[index] != want || callTraps[index] != want {
+			t.Fatalf("SCH-W340 diagnostic trap %d = %+v/%+v, want %+v", index, hleTraps[index], callTraps[index], want)
+		}
+	}
+	if got := callTraps[len(callTraps)-1]; got != returnTrap {
+		t.Fatalf("SCH-W340 diagnostic return trap = %+v, want %+v", got, returnTrap)
+	}
+
+	callTraps[0] = returnTrap
+	if hleTraps[0] == returnTrap {
+		t.Fatal("SCH-W340 diagnostic call traps alias the persistent HLE trap set")
+	}
+}
+
 func TestSCHW340MGPFrameCounterHandlerAdvancesSelectedClock(t *testing.T) {
 	backend := interpreter.New()
 	t.Cleanup(func() { _ = backend.Close() })

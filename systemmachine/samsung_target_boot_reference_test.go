@@ -1215,54 +1215,13 @@ func TestSamsungTargetBootPrivateReferences(t *testing.T) {
 				if prefix.Err != nil || prefix.Reason != cpu.StopBudget || prefix.Instructions != after {
 					t.Fatalf("%s readiness diagnostic prefix = %+v", firmwareProfile.Model, prefix)
 				}
-				registers := make([]uint32, 17)
-				for index := range registers {
-					registers[index], _ = machine.backend.ReadRegister(uint32(index))
+				callInstructions := callSamsungW340RexSetSignals(t, machine, 0x03f4af48, 0x6)
+				retired := after + callInstructions
+				if retired >= budget {
+					t.Fatalf("%s readiness diagnostic signal consumed budget: %d", firmwareProfile.Model, retired)
 				}
-				resumeMode := cpu.ModeARM
-				resumeLink := registers[cpu.RegisterPC]
-				if registers[cpu.RegisterCPSR]&cpu.StatusThumb != 0 {
-					resumeMode = cpu.ModeThumb
-					resumeLink |= 1
-				}
-				traps, ok := machine.backend.(cpu.ExecutionTrapBackend)
-				if !ok {
-					t.Fatal("selected backend has no execution-trap support")
-				}
-				check(t, traps.SetExecutionTraps([]cpu.ExecutionTrap{{
-					Address: registers[cpu.RegisterPC],
-					Mode:    resumeMode,
-				}}))
-				check(t, machine.backend.WriteRegister(cpu.RegisterR0, 0x03f4af48))
-				check(t, machine.backend.WriteRegister(cpu.RegisterR1, 0x6))
-				check(t, machine.backend.WriteRegister(cpu.RegisterLR, resumeLink))
-				check(t, machine.backend.WriteRegister(cpu.RegisterCPSR, registers[cpu.RegisterCPSR]|cpu.StatusThumb))
-				call := machine.runner.Run(context.Background(), 0x00139d0c, cpu.ModeThumb, budget-after)
-				machine.instructions += call.Instructions
-				machine.pc = call.PC
-				if status, statusErr := machine.backend.ReadRegister(cpu.RegisterCPSR); statusErr == nil {
-					machine.mode = cpu.ModeARM
-					if status&cpu.StatusThumb != 0 {
-						machine.mode = cpu.ModeThumb
-					}
-				}
-				retired := after + call.Instructions
-				if call.Err != nil {
-					t.Fatalf("%s readiness diagnostic callback = %+v", firmwareProfile.Model, call)
-				}
-				check(t, traps.SetExecutionTraps(nil))
-				if call.Reason == cpu.StopExecutionTrap && call.PC == registers[cpu.RegisterPC] {
-					for index, value := range registers {
-						check(t, machine.backend.WriteRegister(uint32(index), value))
-					}
-					result = machine.Run(context.Background(), budget-retired)
-					result.Instructions += retired
-				} else if call.Reason == cpu.StopBudget && call.Instructions == budget-after {
-					result = call
-					result.Instructions += after
-				} else {
-					t.Fatalf("%s readiness diagnostic callback = %+v", firmwareProfile.Model, call)
-				}
+				result = machine.Run(context.Background(), budget-retired)
+				result.Instructions += retired
 			} else if text := os.Getenv("ARAM_SAMSUNG_RAW_RUN_SLICE"); text != "" {
 				slice, parseErr := strconv.ParseUint(text, 0, 64)
 				if parseErr != nil || slice == 0 {
@@ -4364,7 +4323,7 @@ func runSamsungMGPInterleavedDiagnostic(t *testing.T, machine *Machine, budget u
 	return result
 }
 
-func callSamsungW340RexSetSignals(t *testing.T, machine *Machine, tcb, signals uint32) {
+func callSamsungW340RexSetSignals(t *testing.T, machine *Machine, tcb, signals uint32) uint64 {
 	t.Helper()
 	registers := make([]uint32, 17)
 	for index := range registers {
@@ -4380,12 +4339,7 @@ func callSamsungW340RexSetSignals(t *testing.T, machine *Machine, tcb, signals u
 	if !ok {
 		t.Fatal("selected backend has no execution-trap support")
 	}
-	board := system.SCHW340DC18BoardProfile()
-	hleTraps := make([]cpu.ExecutionTrap, 0, len(board.HLECalls))
-	for _, call := range board.HLECalls {
-		hleTraps = append(hleTraps, cpu.ExecutionTrap{Address: call.Address, Mode: call.Mode})
-	}
-	callTraps := append(append([]cpu.ExecutionTrap(nil), hleTraps...), cpu.ExecutionTrap{
+	hleTraps, callTraps := samsungW340RexSignalDiagnosticTraps(cpu.ExecutionTrap{
 		Address: registers[cpu.RegisterPC],
 		Mode:    resumeMode,
 	})
@@ -4405,6 +4359,17 @@ func callSamsungW340RexSetSignals(t *testing.T, machine *Machine, tcb, signals u
 	}
 	machine.pc = registers[cpu.RegisterPC]
 	machine.mode = resumeMode
+	return call.Instructions
+}
+
+func samsungW340RexSignalDiagnosticTraps(returnTrap cpu.ExecutionTrap) ([]cpu.ExecutionTrap, []cpu.ExecutionTrap) {
+	board := system.SCHW340DC18BoardProfile()
+	hleTraps := make([]cpu.ExecutionTrap, 0, len(board.HLECalls))
+	for _, call := range board.HLECalls {
+		hleTraps = append(hleTraps, cpu.ExecutionTrap{Address: call.Address, Mode: call.Mode})
+	}
+	callTraps := append(append([]cpu.ExecutionTrap(nil), hleTraps...), returnTrap)
+	return hleTraps, callTraps
 }
 
 func samsungW340MainAwaitingStartupAck(machine *Machine) bool {

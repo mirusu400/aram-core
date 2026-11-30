@@ -413,6 +413,35 @@ supplies its own non-proprietary empty-table header instead of inheriting that
 different downloader contract. This is persistent factory media, not RAM or
 control-flow injection.
 
+## Private SCH-W340 DC18 evidence gate
+
+The exact DC18 four-piece set now reaches a stable native service loop without a
+CPU or MMIO fault. At 600,000,000 retired instructions, the guest has completed
+its TFS4 format path and drawn the RF-backup/filesystem success screen. Main
+Task's signal mask `0x6` at that point is its ordinary event-dispatch loop, not a
+missing startup acknowledgement: bit `0x2` drains the native command queue and
+bit `0x4` runs the native watchdog-report path.
+
+The private readiness probe now calls the guest's own `rex_set_sigs` entry while
+retaining every exact-build HLE execution trap, then restores the complete CPU
+context and the profile trap set before resuming. A 700,000,000-instruction run
+proves the queued event schedules Main and UI work while TFS4 and GRAPH remain
+in their real REX waits, without a fault. Previously the probe replaced the
+profile traps with only its return trap; the resulting UI fatal loop was a
+diagnostic artifact rather than a firmware boundary. A public synthetic test
+guards the composed trap set and verifies that the temporary return-trap slice
+does not alias the persistent HLE slice.
+
+Persistent-media inspection after the initial run records 40 modified primary
+flash blocks and 479 NAND spare-page records. A 300,000,000-instruction power
+cycle adds no media changes, but the guest re-enters the same provisioning UI.
+The remaining boundary is therefore the native provisioning-completion state,
+not scheduler startup or an unhandled device access. No firmware, media image,
+memory dump, guest-code patch, private host path, or synthesized frame is part of
+this gate. Home-screen and keypad claims remain intentionally unmade until the
+exact board supplies evidence for the retained provisioning marker and keypad
+wiring.
+
 ## Current limit and next measured boundary
 
 The firmware-only vertical slice is now autonomous at the guest-code level.
