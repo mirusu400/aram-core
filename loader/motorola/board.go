@@ -74,10 +74,15 @@ func BootBoard(ctx context.Context, set firmwareset.Set, pkg Package, budget uin
 	if err = calypso.MapBootControls(bus, clock); err != nil {
 		return BoardResult{}, err
 	}
+	if profile.ID == C155R0484ProfileID {
+		if err = calypso.MapC155Melody(bus, clock); err != nil {
+			return BoardResult{}, err
+		}
+	}
 	if err = bus.MapMMIO("irda-uart", 0xffff5000, 0x14, calypso.NewUART()); err != nil {
 		return BoardResult{}, err
 	}
-	if err = bus.MapMMIO("modem-uart", 0xffff5800, 0x14, calypso.NewUART()); err != nil {
+	if err = bus.MapMMIO("modem-uart", 0xffff5800, 0x14, calypso.NewModemUART()); err != nil {
 		return BoardResult{}, err
 	}
 	if err = bus.MapMMIO("iota-spi", 0xfffe3000, 0x10, iota); err != nil {

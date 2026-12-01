@@ -85,6 +85,15 @@ func (b *registerBank) Write(offset uint32, width system.Width, value uint32) er
 		}
 		v := uint16(value)
 		switch address {
+		case 0xffffc000:
+			// CAL207 section 6.8. Once clocked, each channel's
+			// reset request completes and the bit returns high.
+			if v&4 != 0 {
+				return fmt.Errorf("GEA processing is not modeled")
+			}
+			if v&8 != 0 {
+				v |= 3
+			}
 		case 0xfffe1810:
 			b.values[0x11] = (b.values[0x11] &^ 2) | (v&1)<<1
 		case 0xfffe1811: // alarm and power-up are write-one-to-clear
@@ -171,6 +180,7 @@ func MapBootControls(bus *system.Bus, clock *BootClock) error {
 		{"pinmux", 0xfffef000, 0xe, []halfword{{4, 0, 0x7ff}, {6, 0, 0xfe}, {8, 0, 0xffff}, {0xa, 0, 0xfff}, {0xc, 0, 0xffff}}},
 		{"uart-select", 0xffff6000, 2, []halfword{{0, 0, 3}}},
 		{"dpll", 0xffff9800, 4, []halfword{{0, 0x2006, 0xfffc}}},
+		{"gea", 0xffffc000, 6, []halfword{{0, 3, 0x3f}, {2, 0, 0}, {4, 0, 0}}},
 		{"watchdog", 0xfffff800, 6, []halfword{{0, 2, 0xf80}, {2, 0xfffd, 0xffff}, {4, 0x8000, 0x80ff}}},
 		{"rhea", 0xfffff900, 6, []halfword{{0, 0xffe0, 0xffff}, {2, 0x3e0, 0x3ff}, {4, 3, 3}}},
 		{"interrupt", 0xfffffa00, 0x4c, irq},
