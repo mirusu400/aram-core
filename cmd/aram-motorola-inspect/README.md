@@ -17,6 +17,8 @@ C155 build 0.4.84 ships its language pack and carrier configuration (FLEX) in se
 
 For an F3 board run, `--f3-boot-rom PATH` supplies a local 32-byte LoCosto vector capture or the vector table from a 64 KiB chip ROM image. The F3 application and resource files remain required. The loader checks the vector instruction layout. The ROM digest in the report identifies the caller's input. After an electronic-paper refresh the report includes the latched electrode banks and any active outputs whose positions are unknown.
 
+The F3 `board.dsp` object counts the blocks and words transferred by the application. Its `word_pc` is a C54x program word address. On build 15.38.19R the downloaded DSP program branches to on-chip PROM0 at `0xa302`. The application and resource files supply no code there. The `epd_refreshes` counter shows whether the original firmware has refreshed the display.
+
 The command validates the container or vector structure and matches the complete input hashes against the built-in profiles for C139, C155, C215, C350, F3, and V60s. An exact match writes one JSON report to standard output. The `pieces` array gives sizes, SHA-256 digests and zero-based indexes in argument order.
 
 S-record reports include the declared entry address. P2K reports include the section count and encoded data-byte count, including repeated bytes across sections. C215 and V60s reset addresses are image-relative. F3 reports its code piece index and its linked reset addresses. All addresses are hexadecimal strings.

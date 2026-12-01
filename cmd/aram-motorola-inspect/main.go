@@ -54,9 +54,17 @@ type boardReport struct {
 	Width        int        `json:"screen_width,omitempty"`
 	Height       int        `json:"screen_height,omitempty"`
 	Resets       uint64     `json:"watchdog_resets,omitempty"`
-	EPDRefreshes uint64     `json:"epd_refreshes,omitempty"`
+	EPDRefreshes *uint64    `json:"epd_refreshes,omitempty"`
+	DSP          *dspReport `json:"dsp,omitempty"`
 	EPDBanks     *[8]uint32 `json:"epd_banks,omitempty"`
 	Unplaced     *[8]uint32 `json:"unplaced_electrodes,omitempty"`
+}
+
+type dspReport struct {
+	Blocks          uint32 `json:"downloaded_blocks"`
+	Words           uint32 `json:"downloaded_words"`
+	WordPC          string `json:"word_pc,omitempty"`
+	NeedsProgramROM bool   `json:"needs_program_rom"`
 }
 
 type options struct {
@@ -331,8 +339,14 @@ func inspect(family string, set firmwareset.Set, opts options) (report, error) {
 			}
 			r.screen = b.Screen
 			r.Board, probeErr = describeBoard(b.StartupTrace, b.PixelWrites, b.Screen, budget, err)
+			if probeErr == nil {
+				r.Board.EPDRefreshes = &b.EPDRefreshes
+				r.Board.DSP = &dspReport{Blocks: b.DSP.Blocks, Words: b.DSP.DownloadedWords, NeedsProgramROM: b.DSP.NeedsProgramROM}
+				if b.DSP.PC != 0 {
+					r.Board.DSP.WordPC = fmt.Sprintf("0x%04x", b.DSP.PC)
+				}
+			}
 			if probeErr == nil && b.EPDRefreshes > 0 {
-				r.Board.EPDRefreshes = b.EPDRefreshes
 				r.Board.EPDBanks = &b.EPDBanks
 				if b.UnplacedElectrodes != [8]uint32{} {
 					r.Board.Unplaced = &b.UnplacedElectrodes
