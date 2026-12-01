@@ -22,13 +22,13 @@ func (d *resetRegisters) Reset() error { clear(d.latched); d.watchdogKeyed = fal
 func resetRegister(addr uint32, width system.Width) bool {
 	if width == system.Width8 {
 		switch addr {
-		case 0xfffffd04, 0xfffef020, 0xfffe926d, 0xfffe921c, 0xfffef184:
+		case 0xfffffd04, 0xfffef020, 0xfffe926d, 0xfffe921c, 0xfffef184, 0xffff7280:
 			return true // DSP reset, debug selector and pad mux
 		}
 	}
 	if width == system.Width32 {
 		switch addr {
-		case 0x09700010, 0x09900030, 0x09e00010, 0xfffef01c, 0xfffef158, 0xfffef17c, 0xfffffb04, 0xfffffb10:
+		case 0x09700010, 0x09900030, 0x09e00010, 0xfffef01c, 0xfffef158, 0xfffef17c, 0xfffffb04, 0xfffffb10, 0xffffb810:
 			return true
 		}
 	}
@@ -48,7 +48,7 @@ func resetRegister(addr uint32, width system.Width) bool {
 		0xfffffd00, 0xfffffd02, 0xfffffd0c, 0xfffffd0e, 0xfffffd10,
 		0xfffffa00, 0xfffffa02, 0xfffffa08, 0xfffffa0a, 0xfffffa14,
 		0xfffffa80, 0xfffffa88, 0xfffffa94,
-		0xfffffb00, 0xfffffb02, 0xfffffb2e, 0xfffff900, 0xfffff902, 0xfffff904,
+		0xfffffb00, 0xfffffb02, 0xfffffb0e, 0xfffffb2e, 0xfffff900, 0xfffff902, 0xfffff904,
 		0xffffe802, 0xffffec00, 0xffffec04, 0xffffec06, 0xffffec08, 0xffffec0a,
 		0xfffe2000, 0xfffe2002, 0xfffe2010, 0xfffe2014, 0xfffe2016,
 		0xfffe201c, 0xfffe201e, 0xfffe2020, 0xfffe2022, 0xfffe2024, 0xfffe2026, 0xfffe2028,
@@ -91,6 +91,23 @@ func (d *resetRegisters) Write(offset uint32, width system.Width, v uint32) erro
 		return fmt.Errorf("undefined LoCosto register %#x/%d", a, width)
 	}
 	switch a {
+	case 0xfffffb0e:
+		// Upper half of EMIF_CS2: BTWST [9:6], MEM_MOD [2:0].
+		// Table 11-26 of SWPU092J reserves [5:3], including the bit
+		// touched by the guest's DSP driver.
+		v &= 0x3c7
+	case 0xfffffd00:
+		if d.latched[a]&1 != 0 && v&1 == 0 {
+			return fmt.Errorf("LoCosto ARM clock gated, awaiting wake interrupt")
+		}
+	case 0xffffb810:
+		// Cold boot sets API_RHEA_CNTL.ADAPT0. An aligned ARM word
+		// contains I2C1_SYSC and I2C1_CON as two little-endian halfwords.
+		// SRST self-clears; reserved SYSC and CON bits read zero.
+		if v>>16&^uint32(i2cEnable) != 0 {
+			return fmt.Errorf("unmodeled external I2C transfer %#x", v>>16)
+		}
+		v &= uint32(i2cEnable) << 16
 	case 0xfffff804, 0xfffff884:
 		// Each watchdog independently requires the consecutive disable keys.
 		switch {
@@ -140,6 +157,8 @@ func mapLoCostoResetDevices(bus *system.Bus) error {
 		{"dma", 0xffffe800, 0x40c}, {"watchdog", 0xfffff804, 2}, {"secure-watchdog", 0xfffff884, 2},
 		{"rhea", 0xfffff900, 6}, {"irq", 0xfffffa00, 0x60}, {"secure-irq", 0xfffffa80, 0x2a},
 		{"usim-irq-mask", 0xffffa810, 2}, {"drp-rx-irq-mask", 0xfffe0806, 2},
+		{"uart1-switch-config", 0xffff7280, 1},
+		{"i2c1-power", 0xffffb810, 4},
 		{"chip-debug", 0xfffef020, 1}, {"debug-test-select", 0xfffe921c, 1}, {"debug-view", 0xfffe926d, 1},
 		{"memif", 0xfffffb00, 0x30}, {"clock", 0xfffffd00, 0x12}, {"mpu", 0xffffff08, 2},
 	} {
