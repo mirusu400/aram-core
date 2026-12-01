@@ -74,7 +74,9 @@ func (n *NOR) block(offset uint32) (base, size uint32) {
 }
 
 func (n *NOR) Write(offset uint32, width system.Width, value uint32) error {
-	if width != system.Width16 {
+	// The parameter-block routine issues command bytes on DQ7:0.
+	// Array programming still takes a complete x16 data cycle.
+	if width != system.Width16 && (width != system.Width8 || n.setup == 0x40) {
 		return system.ErrInvalidWidth
 	}
 	if offset&1 != 0 || offset >= uint32(len(n.array)) {
