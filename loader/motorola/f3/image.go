@@ -33,8 +33,8 @@ type Layout struct {
 }
 
 // Normalize verifies exact source identity and emits a path-free layout. The
-// resource address remains deliberately unknown until a download protocol or
-// firmware reference supplies evidence for it.
+// resource address is supplied by profiles with an independently verified
+// download manifest.
 func Normalize(set firmwareset.Set, pkg Package) (Layout, error) {
 	return NormalizeWithRegistry(set, pkg, BuiltinRegistry())
 }
@@ -66,7 +66,7 @@ func NormalizeWithRegistry(set firmwareset.Set, pkg Package, registry Registry) 
 		},
 		Resource: Region{
 			Role: RoleResource, SourceIndex: resource.Index, Size: uint64(resource.Size), SHA256: resource.SHA256,
-			AddressKnown: false, Executable: false,
+			AddressKnown: profile.ResourceLoadAddress != 0, LoadAddress: profile.ResourceLoadAddress,
 		},
 		Reset: profile.Reset,
 	}, nil
@@ -105,24 +105,31 @@ func ReconstructResetImageWithRegistry(set firmwareset.Set, pkg Package, registr
 	if err != nil {
 		return ResetImage{}, err
 	}
-	piece, err := set.Piece(layout.Code.SourceIndex)
+	bytes, err := readRegion(set, layout.Code)
 	if err != nil {
 		return ResetImage{}, err
-	}
-	bytes := make([]byte, int(layout.Code.Size))
-	if _, err := piece.ReadAt(bytes, int64(layout.Code.SourceOffset)); err != nil {
-		return ResetImage{}, fmt.Errorf("read exact reset image: %w", err)
-	}
-	digest := sha256.Sum256(bytes)
-	hash := hex.EncodeToString(digest[:])
-	if hash != layout.Code.SHA256 {
-		return ResetImage{}, fmt.Errorf("reset image SHA-256 %s does not match exact piece identity", hash)
 	}
 	return ResetImage{
 		ProfileID: layout.Profile.ID, LoadAddress: layout.Code.LoadAddress,
 		EntryAddress: layout.Reset.ResetAddress, FirstInstruction: layout.Reset.FirstInstruction,
-		BranchTarget: layout.Reset.BranchTarget, SHA256: hash, Bytes: bytes,
+		BranchTarget: layout.Reset.BranchTarget, SHA256: layout.Code.SHA256, Bytes: bytes,
 	}, nil
+}
+
+func readRegion(set firmwareset.Set, region Region) ([]byte, error) {
+	piece, err := set.Piece(region.SourceIndex)
+	if err != nil {
+		return nil, err
+	}
+	data := make([]byte, int(region.Size))
+	if _, err = piece.ReadAt(data, int64(region.SourceOffset)); err != nil {
+		return nil, fmt.Errorf("read F3 %s image: %w", region.Role, err)
+	}
+	digest := sha256.Sum256(data)
+	if hex.EncodeToString(digest[:]) != region.SHA256 {
+		return nil, fmt.Errorf("F3 %s image SHA-256 does not match exact piece identity", region.Role)
+	}
+	return data, nil
 }
 
 type InstructionBoundary struct {

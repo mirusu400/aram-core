@@ -14,6 +14,9 @@ import (
 
 const MaxInstructions = 1_000_000
 
+// MaxBoardInstructions bounds whole-board cold boots, including RAM initialization.
+const MaxBoardInstructions = 100_000_000
+
 type Segment struct {
 	Address uint32
 	Bytes   []byte
@@ -56,6 +59,18 @@ func Run(ctx context.Context, segments []Segment, entry uint32, budget uint64) (
 		if err := bus.MapROM(fmt.Sprintf("rom-%d", index), seg.Address, seg.Bytes); err != nil {
 			return Result{}, err
 		}
+	}
+	return RunBus(ctx, bus, entry, budget)
+}
+
+// RunBus starts an ARM reset trace on an already configured board. Rejected
+// accesses carry the issuing instruction's address, including Thumb accesses.
+func RunBus(ctx context.Context, bus *system.Bus, entry uint32, budget uint64) (Result, error) {
+	if ctx == nil || bus == nil || budget == 0 || budget > MaxBoardInstructions || entry&3 != 0 {
+		return Result{}, fmt.Errorf("invalid board context, bus, entry, or budget")
+	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
 	}
 	core := interpreter.New()
 	defer core.Close()
