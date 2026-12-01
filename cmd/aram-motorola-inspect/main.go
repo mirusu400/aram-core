@@ -25,6 +25,7 @@ import (
 
 const usage = "usage: aram-motorola-inspect [--startup N | --boot N] [--screen output.png] [--language-pack LP.mot] [--flex FLEX.mot] [--f3-boot-rom ROM] <firmware-piece> [second-f3-piece]"
 const screenBudget = 220_000_000
+const c155ServiceScreenBudget = 340_000_000
 
 var errUnknown = errors.New("no exact built-in Motorola profile matches this firmware")
 
@@ -136,6 +137,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	} else if opts.board {
 		opts.budget = screenBudget
+		if opts.language != "" && opts.flex != "" {
+			opts.budget = c155ServiceScreenBudget
+		}
 	}
 	result, err := inspectFiles(flags.Args(), opts)
 	if err != nil {
