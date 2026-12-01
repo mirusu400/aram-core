@@ -71,8 +71,10 @@ The first scenario sleeps. The second synchronizes the timing unit, performs
 OCP writes to the DRP shared word `0x2ff0` and command register `0x0500`,
 and requests RF script 0 (REG_ON) at guest-supplied DRP address `0x20e4`.
 The functional TPU advances synchronously between programmed quarter-bit
-deadlines. RF script execution remains pending. A subsequent access to DRP
-registers or script memory reports this unresolved dependency.
+deadlines. The independent DRP2 sequencer recognizes the uploaded REG_ON
+implementation, powers its RF regulators and restores 34 receiver control
+words from the guest's SRAM calibration table after 337 quarter-bits. A
+different script upload remains pending and reports its entry on access.
 [TI TPU specifications, section 27](https://www.freecalypso.org/pub/GSM/Calypso/cal207_v1.05.pdf#page=134)
 and [TI LoCosto OCP transfer definitions](https://github.com/WA9ACE/PeekLinux/blob/24327182a829108dc2625a8c6ff4ad6e5e6d5a60/peek-build/m23/L1/layer1/drp/drp_main.c#L267-L382).
 
