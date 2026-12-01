@@ -108,3 +108,24 @@ func TestEPaperTransferConfiguration(t *testing.T) {
 		t.Fatal("accepted unsupported access width")
 	}
 }
+
+func TestEPaperPhoneIconsHaveIndependentElectrodes(t *testing.T) {
+	d := &epaperSPI{}
+	for _, addr := range []uint32{0xa0, 0xa2, 0xa4, 0xa6, 0xe0, 0xe2, 0xe4, 0xe6} {
+		d.panel.write(addr << 24)
+	}
+	for _, tc := range []struct {
+		status, action uint32
+		top, bottom    uint8
+	}{
+		{1 << 7, 0, 0, 255}, {0, 1 << 14, 255, 0},
+	} {
+		d.panel.write(0xa6000000 | tc.status)
+		d.panel.write(0xa2000000 | tc.action)
+		d.panel.write(0x80400000)
+		frame := d.Snapshot()
+		if !d.hasContent() || d.Unplaced() != [8]uint32{} || frame.RGBAAt(12, 40).R != tc.top || frame.RGBAAt(63, 184).R != tc.bottom {
+			t.Fatalf("phone electrodes were not independent for %#x/%#x", tc.status, tc.action)
+		}
+	}
+}
