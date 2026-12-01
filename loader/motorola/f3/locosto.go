@@ -11,6 +11,7 @@ import (
 // peripheral clock gating, GPIO muxes and idle interrupt/DMA configuration.
 // There are no pending external interrupts at power on.
 type resetRegisters struct {
+	clock         *locoClock
 	base          uint32
 	latched       map[uint32]uint32
 	watchdogKeyed bool
@@ -38,15 +39,12 @@ func resetRegister(addr uint32, width system.Width) bool {
 	switch {
 	case addr >= 0xfffef100 && addr <= 0xfffef1e6 && addr%2 == 0:
 		return true // pin multiplexing
-	case addr >= 0xfffffa20 && addr < 0xfffffa60 && addr%2 == 0:
-		return true // IRQ levels 0..31
 	case addr >= 0xfffffaa0 && addr < 0xfffffaaa && addr%2 == 0:
 		return true // secure IRQ levels 0..4
 	}
 	switch addr {
 	case 0xffff9800, 0xffffff08, 0xfffff804, 0xfffff884, 0xffffa810, 0xfffe0806,
 		0xfffffd00, 0xfffffd02, 0xfffffd0c, 0xfffffd0e, 0xfffffd10,
-		0xfffffa00, 0xfffffa02, 0xfffffa08, 0xfffffa0a, 0xfffffa14,
 		0xfffffa80, 0xfffffa88, 0xfffffa94,
 		0xfffffb00, 0xfffffb02, 0xfffffb0e, 0xfffffb2e, 0xfffff900, 0xfffff902, 0xfffff904,
 		0xffffe802, 0xffffec00, 0xffffec04, 0xffffec06, 0xffffec08, 0xffffec0a,
@@ -70,6 +68,11 @@ func (d *resetRegisters) Read(offset uint32, width system.Width) (uint32, error)
 		return 0, fmt.Errorf("undefined LoCosto register %#x/%d", a, width)
 	}
 	switch a {
+	case 0xfffffd00:
+		if d.clock.halt != nil && !d.clock.gated {
+			return d.latched[a] | 1, nil
+		}
+		return d.latched[a], nil
 	case 0xffff9800:
 		// Bit 0 is read-only lock status. Acquisition is synchronous in the
 		// functional model, with bit 4 selecting lock versus bypass.
@@ -79,7 +82,7 @@ func (d *resetRegisters) Read(offset uint32, width system.Width) (uint32, error)
 		// Output pins follow their latch. The idle board has no externally
 		// asserted GPIO input on these banks.
 		return d.latched[a+2] &^ d.latched[a+4] & 0xffff, nil
-	case 0xffffec08, 0xfffffa14, 0xfffffa94:
+	case 0xffffec08, 0xfffffa94:
 		return 0, nil // idle DMA reset requests and interrupt agreements have completed
 	}
 	return d.latched[a], nil
@@ -98,7 +101,8 @@ func (d *resetRegisters) Write(offset uint32, width system.Width, v uint32) erro
 		v &= 0x3c7
 	case 0xfffffd00:
 		if d.latched[a]&1 != 0 && v&1 == 0 {
-			return fmt.Errorf("LoCosto ARM clock gated, awaiting wake interrupt")
+			d.clock.gated = true
+			d.clock.halt.Request()
 		}
 	case 0xffffb810:
 		// Cold boot sets API_RHEA_CNTL.ADAPT0. An aligned ARM word
@@ -145,7 +149,7 @@ func (d *resetRegisters) Write(offset uint32, width system.Width, v uint32) erro
 	return nil
 }
 
-func mapLoCostoResetDevices(bus *system.Bus) error {
+func mapLoCostoResetDevices(bus *system.Bus, clock *locoClock) error {
 	for _, b := range []struct {
 		name       string
 		base, size uint32
@@ -155,14 +159,14 @@ func mapLoCostoResetDevices(bus *system.Bus) error {
 		{"gpio1", 0xfffe4800, 0x1a}, {"gpio2", 0xfffe5000, 0x1a}, {"gpio3", 0xfffe5800, 0x1a},
 		{"io-config", 0xfffef01c, 4}, {"pin-mux", 0xfffef100, 0xe8}, {"dpll", 0xffff9800, 2},
 		{"dma", 0xffffe800, 0x40c}, {"watchdog", 0xfffff804, 2}, {"secure-watchdog", 0xfffff884, 2},
-		{"rhea", 0xfffff900, 6}, {"irq", 0xfffffa00, 0x60}, {"secure-irq", 0xfffffa80, 0x2a},
+		{"rhea", 0xfffff900, 6}, {"secure-irq", 0xfffffa80, 0x2a},
 		{"usim-irq-mask", 0xffffa810, 2}, {"drp-rx-irq-mask", 0xfffe0806, 2},
 		{"uart1-switch-config", 0xffff7280, 1},
 		{"i2c1-power", 0xffffb810, 4},
 		{"chip-debug", 0xfffef020, 1}, {"debug-test-select", 0xfffe921c, 1}, {"debug-view", 0xfffe926d, 1},
 		{"memif", 0xfffffb00, 0x30}, {"clock", 0xfffffd00, 0x12}, {"mpu", 0xffffff08, 2},
 	} {
-		d := &resetRegisters{base: b.base, latched: make(map[uint32]uint32)}
+		d := &resetRegisters{base: b.base, latched: make(map[uint32]uint32), clock: clock}
 		if err := bus.MapMMIO(b.name, b.base, b.size, d); err != nil {
 			return err
 		}
