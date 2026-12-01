@@ -37,6 +37,9 @@ func TestBoardFlagCombinations(t *testing.T) {
 		{"--boot", "0", "piece"},
 		{"--boot", "1000000001", "piece"},
 		{"--screen=", "piece"},
+		{"--language-pack", "lp.mot", "piece"},
+		{"--boot", "1", "--flex=", "piece"},
+		{"--boot", "1", "--language-pack", "lp", "--f3-boot-rom", "vectors", "piece"},
 	} {
 		var out, diag bytes.Buffer
 		if code := run(args, &out, &diag); code != 2 || out.Len() != 0 {
