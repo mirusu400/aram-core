@@ -10,7 +10,7 @@ import (
 
 // NOR models the C139 top-boot and C155 bottom-boot parallel flash devices.
 // The private array survives a guest reset. Program and erase complete
-// synchronously. Identifier mode is supported on the C139 C3.
+// synchronously. Read-identifier commands affect only the addressed partition.
 type NOR struct {
 	array         []byte
 	unlocked      map[uint32]bool
@@ -99,25 +99,34 @@ func (n *NOR) Read(offset uint32, width system.Width) (uint32, error) {
 	}
 }
 
-// C3 datasheet table 6 and figure 6 use x16 word offsets relative to a block.
+// Both device identifier planes use x16 word offsets. Intel C3 table 6 uses
+// block-relative locations. W30 table 20 uses partition-relative locations
+// for the device and protection registers and block-relative lock status.
 func (n *NOR) identifier(offset uint32) (uint16, error) {
-	base, _ := n.block(offset)
+	block, _ := n.block(offset)
+	if offset == block+4 {
+		if n.unlocked[block] {
+			return 0, nil
+		}
+		return 1, nil
+	}
+	base := block
+	device := uint16(0x88c4)
+	if len(n.parts) > 1 {
+		base = offset / n.partitionSize * n.partitionSize
+		device = 0x8855
+	}
 	switch (offset - base) / 2 {
 	case 0:
 		return 0x89, nil
 	case 1:
-		return 0x88c4, nil // 32-Mbit top boot
-	case 2:
-		if n.unlocked[base] {
-			return 0, nil
-		}
-		return 1, nil
+		return device, nil
 	case 0x80:
-		return 0xfffe, nil // factory portion locked, user portion unlocked
+		return 0xfffe, nil // factory segment locked, user segment unlocked
 	case 0x85, 0x86, 0x87, 0x88:
-		return 0xffff, nil // factory-erased user portion
+		return 0xffff, nil // unprogrammed user segment
 	default:
-		return 0, fmt.Errorf("unavailable C3 identifier word at %#x", offset)
+		return 0, fmt.Errorf("unavailable NOR identifier word at %#x", offset)
 	}
 }
 
@@ -191,9 +200,6 @@ func (n *NOR) Write(offset uint32, width system.Width, value uint32) error {
 	case 0x70:
 		part.readMode = 0x70
 	case 0x90:
-		if len(n.parts) != 1 {
-			return fmt.Errorf("unsupported W30 identifier command")
-		}
 		part.readMode = 0x90
 	case 0x50:
 		part.status = norReady

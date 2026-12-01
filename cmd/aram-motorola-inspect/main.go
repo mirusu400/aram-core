@@ -23,40 +23,47 @@ import (
 	"github.com/mirusu400/aram-core/loader/motorola/v60s"
 )
 
-const usage = "usage: aram-motorola-inspect [--startup N | --boot N] [--screen output.png] <firmware-piece> [second-f3-piece]"
+const usage = "usage: aram-motorola-inspect [--startup N | --boot N] [--screen output.png] [--language-pack LP.mot] [--flex FLEX.mot] [--f3-boot-rom ROM] <firmware-piece> [second-f3-piece]"
 const screenBudget = 220_000_000
+const c155ServiceScreenBudget = 340_000_000
 
 var errUnknown = errors.New("no exact built-in Motorola profile matches this firmware")
 
 type report struct {
-	Model     string                      `json:"model"`
-	Build     string                      `json:"build"`
-	ProfileID string                      `json:"profile_id"`
-	Family    string                      `json:"family"`
-	Pieces    []firmwareset.PieceManifest `json:"pieces"`
-	Records   int                         `json:"record_count,omitempty"`
-	Sections  int                         `json:"section_count,omitempty"`
-	DataBytes uint64                      `json:"record_data_bytes,omitempty"`
-	Entry     string                      `json:"entry_address,omitempty"`
-	Reset     string                      `json:"reset_address,omitempty"`
-	Target    string                      `json:"reset_branch_target,omitempty"`
-	CodePiece *int                        `json:"code_piece_index,omitempty"`
-	Startup   *startupReport              `json:"startup,omitempty"`
-	Board     *boardReport                `json:"board,omitempty"`
-	screen    *image.RGBA
+	Model      string                      `json:"model"`
+	Build      string                      `json:"build"`
+	ProfileID  string                      `json:"profile_id"`
+	Family     string                      `json:"family"`
+	Pieces     []firmwareset.PieceManifest `json:"pieces"`
+	Records    int                         `json:"record_count,omitempty"`
+	Sections   int                         `json:"section_count,omitempty"`
+	DataBytes  uint64                      `json:"record_data_bytes,omitempty"`
+	Entry      string                      `json:"entry_address,omitempty"`
+	Reset      string                      `json:"reset_address,omitempty"`
+	Target     string                      `json:"reset_branch_target,omitempty"`
+	CodePiece  *int                        `json:"code_piece_index,omitempty"`
+	Startup    *startupReport              `json:"startup,omitempty"`
+	Board      *boardReport                `json:"board,omitempty"`
+	BootInputs map[string]string           `json:"boot_input_sha256,omitempty"`
+	screen     *image.RGBA
 }
 
 type boardReport struct {
 	startupReport
-	PixelWrites uint64 `json:"pixel_writes"`
-	Width       int    `json:"screen_width,omitempty"`
-	Height      int    `json:"screen_height,omitempty"`
-	Resets      uint64 `json:"watchdog_resets,omitempty"`
+	Elapsed      uint64     `json:"elapsed_ticks"`
+	PixelWrites  uint64     `json:"pixel_writes"`
+	Width        int        `json:"screen_width,omitempty"`
+	Height       int        `json:"screen_height,omitempty"`
+	Resets       uint64     `json:"watchdog_resets,omitempty"`
+	EPDRefreshes uint64     `json:"epd_refreshes,omitempty"`
+	EPDBanks     *[8]uint32 `json:"epd_banks,omitempty"`
+	Unplaced     *[8]uint32 `json:"unplaced_electrodes,omitempty"`
 }
 
 type options struct {
-	budget uint64
-	board  bool
+	budget                  uint64
+	board                   bool
+	language, flex, bootROM string
 }
 
 type startupReport struct {
@@ -87,15 +94,24 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("aram-motorola-inspect", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	startup := flags.String("startup", "", "startup instruction budget")
-	boot := flags.String("boot", "", "board instruction budget")
+	boot := flags.String("boot", "", "board virtual tick budget")
 	screen := flags.String("screen", "", "save the displayed frame as a PNG")
+	language := flags.String("language-pack", "", "C155 language pack")
+	flex := flags.String("flex", "", "C155 carrier configuration")
+	bootROM := flags.String("f3-boot-rom", "", "F3 LoCosto boot ROM or vector table")
 	if err := flags.Parse(args); err != nil || flags.NArg() < 1 || flags.NArg() > 2 {
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
 	provided := make(map[string]bool)
 	flags.Visit(func(f *flag.Flag) { provided[f.Name] = true })
-	opts := options{board: provided["boot"] || provided["screen"]}
+	opts := options{board: provided["boot"] || provided["screen"], language: *language, flex: *flex, bootROM: *bootROM}
+	hasPacks := provided["language-pack"] || provided["flex"]
+	if (hasPacks || provided["f3-boot-rom"]) && !opts.board || hasPacks && provided["f3-boot-rom"] ||
+		provided["language-pack"] && *language == "" || provided["flex"] && *flex == "" || provided["f3-boot-rom"] && *bootROM == "" {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
 	if provided["startup"] && opts.board || provided["screen"] && *screen == "" {
 		fmt.Fprintln(stderr, usage)
 		return 2
@@ -113,6 +129,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 	} else if opts.board {
 		opts.budget = screenBudget
+		if opts.language != "" && opts.flex != "" {
+			opts.budget = c155ServiceScreenBudget
+		}
 	}
 	result, err := inspectFiles(flags.Args(), opts)
 	if err != nil {
@@ -223,11 +242,17 @@ func address(n uint32) string { return fmt.Sprintf("0x%08x", n) }
 
 func inspect(family string, set firmwareset.Set, opts options) (report, error) {
 	budget := opts.budget
-	r := report{Family: family}
+	r := report{Family: family, BootInputs: make(map[string]string)}
 	var probeErr error
 	// Loader errors can wrap host I/O errors or describe input bytes. Only
 	// return format-level diagnostics at the command boundary.
 	bad := fmt.Errorf("could not validate %s structure", family)
+	if (opts.language != "" || opts.flex != "") && family != motorola.FamilySRecord {
+		return report{}, errors.New("language and flex files require C155")
+	}
+	if opts.bootROM != "" && family != f3.Family {
+		return report{}, errors.New("the LoCosto boot ROM requires an F3 code and resource pair")
+	}
 	switch family {
 	case motorola.FamilySRecord:
 		pkg, err := motorola.Inspect(set)
@@ -241,7 +266,13 @@ func inspect(family string, set firmwareset.Set, opts options) (report, error) {
 		r.Model, r.Build, r.ProfileID = profile.Model, profile.Build, profile.ID
 		r.Records, r.DataBytes, r.Entry = pkg.RecordCount, pkg.DataBytes, address(pkg.EntryAddress)
 		if opts.board {
-			b, err := motorola.BootBoard(context.Background(), set, pkg, budget)
+			if profile.Model != "C155" && (opts.language != "" || opts.flex != "") {
+				return report{}, errors.New("language and flex files require C155")
+			}
+			b, err := bootCompal(set, pkg, opts, r.BootInputs)
+			if err != nil {
+				return report{}, err
+			}
 			r.screen = b.Screen
 			r.Board, probeErr = describeBoard(b.StartupTrace, b.PixelWrites, b.Screen, budget, err)
 			if probeErr == nil {
@@ -298,9 +329,19 @@ func inspect(family string, set firmwareset.Set, opts options) (report, error) {
 		codeIndex := pkg.Pieces[f3.RoleCode].Index
 		r.CodePiece = &codeIndex
 		if opts.board {
-			b, err := f3.BootBoard(context.Background(), set, pkg, budget)
+			b, err := bootF3(set, pkg, opts, r.BootInputs)
+			if err != nil {
+				return report{}, err
+			}
 			r.screen = b.Screen
 			r.Board, probeErr = describeBoard(b.StartupTrace, b.PixelWrites, b.Screen, budget, err)
+			if probeErr == nil && b.EPDRefreshes > 0 {
+				r.Board.EPDRefreshes = b.EPDRefreshes
+				r.Board.EPDBanks = &b.EPDBanks
+				if b.UnplacedElectrodes != [8]uint32{} {
+					r.Board.Unplaced = &b.UnplacedElectrodes
+				}
+			}
 		} else if budget > 0 {
 			r.Startup, probeErr = describeStartup(f3.ProbeStartup(context.Background(), set, pkg, budget))
 		}
@@ -340,7 +381,7 @@ func describeBoard(trace motorola.StartupTrace, writes uint64, frame *image.RGBA
 		s.Retired, s.PC = trace.CPU.Instructions, address(trace.CPU.PC)
 	}
 	s.Budget = budget
-	r := &boardReport{startupReport: *s, PixelWrites: writes}
+	r := &boardReport{startupReport: *s, Elapsed: trace.Elapsed, PixelWrites: writes}
 	if frame != nil {
 		r.Width, r.Height = frame.Bounds().Dx(), frame.Bounds().Dy()
 	}

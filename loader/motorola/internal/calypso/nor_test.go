@@ -171,3 +171,29 @@ func TestC3ReadIdentifier(t *testing.T) {
 		t.Fatalf("array mode after reset: %#x, %v", got, err)
 	}
 }
+
+func TestW30PartitionIdentifiers(t *testing.T) {
+	n, err := NewC155NOR(make([]byte, 8<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	const partition = 0x80000
+	if err = n.Write(partition+0x100, system.Width16, 0x90); err != nil {
+		t.Fatal(err)
+	}
+	for _, sample := range []struct{ offset, value uint32 }{{0, 0}, {partition, 0x89}, {partition + 2, 0x8855}, {partition + 0x100, 0xfffe}, {partition + 0x10a, 0xffff}, {partition + 0x10004, 1}} {
+		got, err := n.Read(sample.offset, system.Width16)
+		if err != nil || got != sample.value {
+			t.Fatalf("identifier at %#x: %#x, %v", sample.offset, got, err)
+		}
+	}
+	if _, err = n.Read(partition+0x10000, system.Width16); err == nil {
+		t.Fatal("partition identifier aliased at a block offset")
+	}
+	if err = n.Write(partition, system.Width16, 0xff); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := n.Read(partition, system.Width16); err != nil || got != 0 {
+		t.Fatalf("array mode: %#x, %v", got, err)
+	}
+}
