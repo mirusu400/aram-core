@@ -545,12 +545,22 @@ func (b *Bus) MapROM(name string, address uint32, data []byte) error {
 }
 
 func (b *Bus) MapMMIO(name string, address, size uint32, device Device) error {
+	return b.mapDevice(name, address, size, device, cpu.PermissionRead|cpu.PermissionWrite)
+}
+
+// MapXIP maps a command-driven memory such as parallel NOR flash. Fetches use
+// the device's current read mode, including status responses, on every access.
+func (b *Bus) MapXIP(name string, address, size uint32, device Device) error {
+	return b.mapDevice(name, address, size, device, cpu.PermissionRead|cpu.PermissionWrite|cpu.PermissionExecute)
+}
+
+func (b *Bus) mapDevice(name string, address, size uint32, device Device, permissions cpu.Permissions) error {
 	if device == nil {
 		return fmt.Errorf("MMIO region %q has no device: %w", name, ErrInvalidRegion)
 	}
 	return b.mapRegion(region{
 		name: name, address: address, size: size,
-		permissions: cpu.PermissionRead | cpu.PermissionWrite,
+		permissions: permissions,
 		kind:        regionMMIO, device: device,
 	})
 }
