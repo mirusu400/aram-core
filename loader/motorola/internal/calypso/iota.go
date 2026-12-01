@@ -13,6 +13,7 @@ type IotaSPI struct {
 	txHi, txLo, rx, nextRX          uint16
 	page                            int
 	regs                            [2][32]uint16
+	testTrim                        uint16
 	enabled                         uint16
 }
 
@@ -24,8 +25,9 @@ func NewIotaSPI() *IotaSPI {
 func (d *IotaSPI) Reset() error {
 	*d = IotaSPI{setup1: 0x30}
 	// Cold start by power key, battery installed, no charger.
-	d.regs[0][31] = 1
-	d.regs[1][30] = 7
+	d.regs[0][31] = 0x31 // ONBSTS set; both active-low power inputs released
+	d.regs[1][29] = 1
+	d.regs[1][30] = 0x1f
 	return nil
 }
 
@@ -101,9 +103,9 @@ func (d *IotaSPI) command(word uint16) error {
 		case addr == 27:
 			d.nextRX = d.regs[0][27] << 6
 			d.regs[0][27] = 0 // reading interrupt status acknowledges it
-		case d.page == 0 && (addr == 31 || addr == 24):
+		case d.page == 0 && (addr == 31 || addr == 30 || addr == 24 || addr == 26 || addr == 28 || addr == 29):
 			d.nextRX = d.regs[0][addr] << 6
-		case d.page == 1 && (addr == 30 || addr == 31 || addr == 29 || addr == 23):
+		case d.page == 1 && (addr == 30 || addr == 31 || addr == 29 || addr == 23 || addr == 20 || addr == 13):
 			d.nextRX = d.regs[1][addr] << 6
 		default:
 			return fmt.Errorf("unsupported Iota read page %d register %d", d.page, addr)
@@ -111,18 +113,52 @@ func (d *IotaSPI) command(word uint16) error {
 		return nil
 	}
 	if addr == 1 {
-		switch val & 3 {
+		switch val {
 		case 1:
 			d.page = 0
 		case 2:
 			d.page = 1
+		case 0x10:
+			// Both original builds select the private trim page through the
+			// gated TAP instruction. Only the observed trim latch is exposed.
+			if d.regs[1][19] != 1 || d.regs[1][20] != 0x1b {
+				return fmt.Errorf("Iota trim page is not enabled")
+			}
+			d.page = 4
 		default:
 			return fmt.Errorf("unsupported Iota page selection %#x", val)
 		}
-		d.regs[0][1] = val & 3
+		d.regs[0][1] = val
 		return nil
 	}
 	switch {
+	case d.page == 0 && addr == 30:
+		// DEVOFF arms the power sequencer. Stopping here preserves the
+		// distinction between a requested shutdown and a running handset.
+		if val&3 != 0 {
+			return fmt.Errorf("Iota voltage regulator transition requested %#x", val&3)
+		}
+		d.regs[0][30] = 0
+	case d.page == 4 && addr == 30:
+		d.testTrim = val
+	case d.page == 1 && addr == 19:
+		d.regs[1][19] = val & 1 // TAPCTRL.WRTEN
+	case d.page == 1 && addr == 20:
+		if d.regs[1][19] != 0 {
+			d.regs[1][20] = val & 0x3f
+		}
+	case d.page == 0 && (addr == 13 || addr == 26 || addr == 28 || addr == 29):
+		switch addr {
+		case 13:
+			val &= 0xff // eight monitoring ADC channel enables
+		case 26:
+			val &= 0x2e // ADC, charger and power key events
+		case 28:
+			val &= 0x1fb // battery/temperature dividers
+		case 29:
+			val &= 0xff // battery charging control
+		}
+		d.regs[0][addr] = val
 	case d.page == 0 && (addr == 4 || addr == 5):
 		// TOGBR1/2 use adjacent reset/set strobes, one pair per function.
 		shift := uint(0)
@@ -140,7 +176,7 @@ func (d *IotaSPI) command(word uint16) error {
 				d.enabled |= mask
 			}
 		}
-	case d.page == 1 && (addr == 30 || addr == 31 || addr == 29 || addr == 23 || addr == 21):
+	case d.page == 1 && (addr == 30 || addr == 31 || addr == 29 || addr == 23 || addr == 21 || addr == 13):
 		d.regs[1][addr] = val
 	default:
 		return fmt.Errorf("unsupported Iota write page %d register %d value %#x", d.page, addr, val)

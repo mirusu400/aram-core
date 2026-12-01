@@ -70,7 +70,16 @@ func TestC139NORBootProgram(t *testing.T) {
 	if _, err := NewNOR(make([]byte, 8<<20)); err == nil {
 		t.Fatal("unidentified chip accepted")
 	}
-	if err := n.Write(addr, system.Width8, 0xff); err == nil {
-		t.Fatal("byte command accepted")
+	if err := n.Write(0x3fc000, system.Width8, 0x60); err != nil {
+		t.Fatal(err)
+	}
+	if err := n.Write(0x3fc000, system.Width8, 0xd0); err != nil {
+		t.Fatal(err)
+	}
+	if !n.unlocked[0x3fc000] {
+		t.Fatal("byte unlock did not select parameter block")
+	}
+	if err := n.Write(addr+1, system.Width8, 0xff); err == nil {
+		t.Fatal("high-lane command accepted")
 	}
 }

@@ -11,9 +11,9 @@ import (
 // loader. Register banks follow TI CAL207 v1.05, section 33. The transmitter
 // drains synchronously and there is no external RX or modem-control input.
 type UART struct {
-	lcr, efr, mdr, dll, dlh, ier byte
-	mcr, tcr, scr                byte
-	fifo, txIRQ                  bool
+	lcr, efr, mdr, dll, dlh, ier   byte
+	mcr, tcr, scr, tlr, spr, xoff2 byte
+	fifo, txIRQ                    bool
 }
 
 func NewUART() *UART { return &UART{mdr: 7} }
@@ -73,7 +73,9 @@ func (u *UART) Read(offset uint32, width system.Width) (uint32, error) {
 	case 3:
 		return uint32(u.lcr), nil
 	case 4:
-		if u.lcr != 0xbf { return uint32(u.mcr), nil }
+		if u.lcr != 0xbf {
+			return uint32(u.mcr), nil
+		}
 	case 5:
 		if u.lcr != 0xbf {
 			return 0x60, nil // both TX stages empty, RX data-ready clear
@@ -81,7 +83,20 @@ func (u *UART) Read(offset uint32, width system.Width) (uint32, error) {
 	case 8:
 		return uint32(u.mdr), nil
 	case 6:
-		if u.efr&0x10 != 0 && u.mcr&0x40 != 0 { return uint32(u.tcr),nil }
+		if u.efr&0x10 != 0 && u.mcr&0x40 != 0 {
+			return uint32(u.tcr), nil
+		}
+		if u.lcr != 0xbf {
+			return 0, nil
+		} // modem inputs deasserted
+	case 7:
+		if u.efr&0x10 != 0 && u.mcr&0x40 != 0 {
+			return uint32(u.tlr), nil
+		}
+		if u.lcr == 0xbf {
+			return uint32(u.xoff2), nil
+		}
+		return uint32(u.spr), nil
 	case 0x10:
 		return uint32(u.scr), nil
 	}
@@ -136,7 +151,9 @@ func (u *UART) Write(offset uint32, width system.Width, value uint32) error {
 		return nil
 	case 4:
 		if u.lcr != 0xbf {
-			if u.efr&0x10 == 0 { b = u.mcr&0xe0 | b&0x1f }
+			if u.efr&0x10 == 0 {
+				b = u.mcr&0xe0 | b&0x1f
+			}
 			u.mcr = b
 			return nil
 		}
@@ -147,6 +164,15 @@ func (u *UART) Write(offset uint32, width system.Width, value uint32) error {
 		}
 	case 0x10:
 		u.scr = b & 0x3f
+		return nil
+	case 7:
+		if u.efr&0x10 != 0 && u.mcr&0x40 != 0 {
+			u.tlr = b
+		} else if u.lcr == 0xbf {
+			u.xoff2 = b
+		} else {
+			u.spr = b
+		}
 		return nil
 	case 8:
 		if b == 0 || b == 7 {
