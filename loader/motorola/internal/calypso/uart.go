@@ -120,7 +120,7 @@ func (u *UART) Write(offset uint32, width system.Width, value uint32) error {
 			if u.ier&0x10 == 0 {
 				u.dll = b
 			}
-		} else if u.mdr&7 == 0 {
+		} else if u.mdr == 0 || (u.modem && u.mdr == 2) {
 			u.txIRQ = u.ier&2 != 0
 		} else {
 			break

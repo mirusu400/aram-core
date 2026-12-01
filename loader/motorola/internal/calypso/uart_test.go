@@ -69,3 +69,18 @@ func TestUARTBootBanks(t *testing.T) {
 		t.Fatal("unknown register")
 	}
 }
+
+func TestModemAutobaudTransmitter(t *testing.T) {
+	u := NewModemUART()
+	for _, w := range [][2]uint32{{8, 2}, {3, 3}, {1, 2}, {0, 0x44}} {
+		if err := u.Write(w[0], system.Width8, w[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if status, err := u.Read(5, system.Width8); err != nil || status != 0x60 {
+		t.Fatalf("TX status %#x, %v", status, err)
+	}
+	if cause, err := u.Read(2, system.Width8); err != nil || cause != 2 {
+		t.Fatalf("THR interrupt %#x, %v", cause, err)
+	}
+}
