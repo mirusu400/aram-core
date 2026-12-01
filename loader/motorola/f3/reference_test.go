@@ -102,9 +102,8 @@ func TestPrivateExactReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if board.CPU.Reason != cpu.StopFault || board.CPU.Instructions != 1130593 || board.Elapsed != board.CPU.Instructions ||
-		board.Fault == nil || board.Fault.PC != 0x061c8100 || board.Fault.Address != 0xfffffd00 ||
-		board.Fault.Width != 2 || board.Fault.Permission != cpu.PermissionWrite ||
+	if board.CPU.Reason != cpu.StopBudget || board.CPU.Instructions != 1130594 || board.Elapsed != 2_000_000 ||
+		board.Fault != nil || board.CPU.PC != 0x061c8104 ||
 		board.Screen != nil || board.PixelWrites != 0 || board.EPDRefreshes != 0 || board.EPDBanks != [8]uint32{} {
 		t.Fatalf("unexpected F3 board stop: %+v, fault %+v", board.CPU, board.Fault)
 	}
@@ -125,7 +124,7 @@ func TestPrivateExactReference(t *testing.T) {
 		binary.LittleEndian.PutUint32(vectors[offset:], 0xe28ff302)
 	}
 	concrete, err := BootBoardWithBootROM(context.Background(), set, pkg, 2_000_000, vectors)
-	if err != nil || concrete.Fault == nil || concrete.Fault.Address != board.Fault.Address || concrete.CPU.Instructions != board.CPU.Instructions || concrete.Fault.PC != board.Fault.PC {
+	if err != nil || concrete.Fault != nil || concrete.CPU != board.CPU || concrete.Elapsed != board.Elapsed {
 		t.Fatalf("concrete guest execution diverged: %+v vs %+v (%v)", concrete.CPU, board.CPU, err)
 	}
 	if vectorPath := os.Getenv("ARAM_MOTOROLA_F3_BOOT_ROM"); vectorPath != "" {
@@ -137,7 +136,7 @@ func TestPrivateExactReference(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if withROM.CPU.Instructions != board.CPU.Instructions || withROM.Fault == nil || withROM.Fault.Address != board.Fault.Address {
+		if withROM.Fault != nil || withROM.CPU != board.CPU || withROM.Elapsed != board.Elapsed {
 			t.Fatalf("supplied boot vectors diverged after patch-list probe: %+v", withROM.CPU)
 		}
 		t.Logf("with caller-supplied LoCosto vectors: %+v", withROM.CPU)

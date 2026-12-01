@@ -11,19 +11,26 @@ import (
 const tpuControlBase = 0xfffff000
 
 type timingUnit struct {
+	clock                       *locoClock
+	irqMask                     uint16
 	ctrl, offset, synchro, qbit uint16
 	page                        int
 	program                     [2][512]uint16
 	tsp                         [32]uint8
 }
 
-func (t *timingUnit) Reset() error { *t = timingUnit{ctrl: 0x81}; return nil }
+func (t *timingUnit) Reset() error {
+	*t = timingUnit{ctrl: 0x81, irqMask: 7, clock: t.clock}
+	return nil
+}
 
 func (t *timingUnit) Read(off uint32, w system.Width) (uint32, error) {
 	if w != system.Width16 {
 		return 0, system.ErrInvalidWidth
 	}
 	switch off {
+	case 2:
+		return uint32(t.irqMask), nil
 	case 0:
 		return uint32(t.ctrl) | uint32(t.page)<<1, nil
 	case 0xc:
@@ -38,6 +45,10 @@ func (t *timingUnit) Read(off uint32, w system.Width) (uint32, error) {
 func (t *timingUnit) Write(off uint32, w system.Width, v uint32) error {
 	if w != system.Width16 {
 		return system.ErrInvalidWidth
+	}
+	if off == 2 && v&^7 == 0 {
+		t.irqMask = uint16(v)
+		return nil
 	}
 	if off != 0 || v&^0x487 != 0 {
 		return fmt.Errorf("unmodeled TPU register %#x write %#x", off, v)
@@ -67,13 +78,19 @@ func (w tpuWindow) Write(off uint32, width system.Width, value uint32) error {
 }
 
 // run executes one supplied scenario in quarter-bit order. The functional
-// model advances to each TPU deadline within this call. It does not schedule
+// model advances to each TPU deadline within this call. The board clock schedules
 // periodic TDMA interrupts. SLEEP clears ENABLE until the MCU supplies a page.
 func (t *timingUnit) run(bus cpu.MemoryBus) error {
 	if t.ctrl&0x405 != 0x404 {
 		return nil
 	}
 	t.page ^= 1
+	if t.clock != nil && t.irqMask&2 == 0 {
+		t.clock.edge |= 1 << 5
+		if err := t.clock.signal(); err != nil {
+			return err
+		}
+	}
 	for pc, op := range t.program[t.page] {
 		arg := op & 0x1fff
 		switch op >> 13 {

@@ -34,10 +34,10 @@ type tritonI2C struct {
 	chip                   triton
 }
 
-func mapTritonI2C(bus *system.Bus) error {
+func mapTritonI2C(bus *system.Bus) (*tritonI2C, error) {
 	d := new(tritonI2C)
 	d.Reset()
-	return bus.MapMMIO("triton-i2c", tritonI2CBase, 0x20, d)
+	return d, bus.MapMMIO("triton-i2c", tritonI2CBase, 0x20, d)
 }
 
 func (d *tritonI2C) Reset() error {
