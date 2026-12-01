@@ -51,6 +51,12 @@ func BootBoard(ctx context.Context, set firmwareset.Set, pkg Package, budget uin
 }
 
 func NewBoard(ctx context.Context, set firmwareset.Set, pkg Package) (*Board, error) {
+	return NewBoardWithPacks(ctx, set, pkg, BoardPacks{})
+}
+
+// NewBoardWithPacks initializes the handset flash from its main software and
+// exact service packs before executing the reset vector.
+func NewBoardWithPacks(ctx context.Context, set firmwareset.Set, pkg Package, packs BoardPacks) (*Board, error) {
 	if ctx == nil {
 		return nil, fmt.Errorf("missing Compal board context")
 	}
@@ -75,6 +81,9 @@ func NewBoard(ctx context.Context, set firmwareset.Set, pkg Package) (*Board, er
 			return nil, fmt.Errorf("image exceeds onboard flash")
 		}
 		copy(flash[seg.Address:], seg.Bytes)
+	}
+	if err = packs.load(ctx, profile, im, flash); err != nil {
+		return nil, err
 	}
 	bus := system.NewBus()
 	newFlash := calypso.NewNOR
@@ -175,20 +184,22 @@ func (b *Board) Run(ctx context.Context, budget uint64) (BoardResult, error) {
 		return BoardResult{}, fmt.Errorf("invalid Compal board session or budget")
 	}
 	var trace StartupTrace
-	var retired uint64
-	for retired < budget {
-		r, err := b.session.Run(ctx, budget-retired)
+	var retired, elapsed uint64
+	for elapsed < budget {
+		r, err := b.session.Run(ctx, budget-elapsed)
 		if err != nil {
 			return BoardResult{}, err
 		}
 		trace = r
 		retired += trace.CPU.Instructions
+		elapsed += trace.Elapsed
 		if !errors.Is(trace.CPU.Err, calypso.ErrWatchdogReset) {
 			break
 		}
 		// A reset-triggering STR is reported before retirement by the diagnostic bus.
 		if trace.Fault != nil {
 			retired++
+			elapsed++
 		}
 		if err = b.Reset(ctx); err != nil {
 			return BoardResult{}, err
@@ -196,6 +207,7 @@ func (b *Board) Run(ctx context.Context, budget uint64) (BoardResult, error) {
 		trace = StartupTrace{CPU: cpu.Result{PC: b.entry, Reason: cpu.StopBudget}}
 	}
 	trace.CPU.Instructions = retired
+	trace.Elapsed = elapsed
 	result := BoardResult{StartupTrace: trace, PixelWrites: b.panel.PixelWrites(), Resets: b.resets}
 	if b.panel.HasContent() {
 		result.Screen = b.panel.Snapshot()
