@@ -12,6 +12,7 @@ import (
 // drains synchronously and there is no external RX or modem-control input.
 type UART struct {
 	lcr, efr, mdr, dll, dlh, ier byte
+	mcr, tcr, scr                byte
 	fifo, txIRQ                  bool
 }
 
@@ -23,6 +24,19 @@ func (u *UART) Reset() error {
 }
 
 func (u *UART) Read(offset uint32, width system.Width) (uint32, error) {
+	// C155 uses unaligned ARM7 LDRs to read LCR and IER. The ARM bus
+	// fetches an aligned word; the core then rotates the desired lane down.
+	if offset == 0 && width == system.Width32 {
+		var word uint32
+		for lane := uint32(0); lane < 4; lane++ {
+			value, err := u.Read(lane, system.Width8)
+			if err != nil {
+				return 0, err
+			}
+			word |= value << (lane * 8)
+		}
+		return word, nil
+	}
 	// The C139 loader enables enhanced access with a halfword RMW of
 	// the adjacent EFR and LCR registers. Other word accesses are unknown.
 	if offset == 2 && width == system.Width16 && u.lcr == 0xbf {
@@ -36,7 +50,8 @@ func (u *UART) Read(offset uint32, width system.Width) (uint32, error) {
 		if u.lcr&0x80 != 0 {
 			return uint32(u.dll), nil
 		}
-		// RX has no data. The boot loader checks LSR before reading.
+		// An empty receiver drives zero; reading it supplies no new data.
+		return 0, nil
 	case 1:
 		if u.lcr&0x80 != 0 {
 			return uint32(u.dlh), nil
@@ -57,12 +72,18 @@ func (u *UART) Read(offset uint32, width system.Width) (uint32, error) {
 		return id, nil
 	case 3:
 		return uint32(u.lcr), nil
+	case 4:
+		if u.lcr != 0xbf { return uint32(u.mcr), nil }
 	case 5:
 		if u.lcr != 0xbf {
 			return 0x60, nil // both TX stages empty, RX data-ready clear
 		}
 	case 8:
 		return uint32(u.mdr), nil
+	case 6:
+		if u.efr&0x10 != 0 && u.mcr&0x40 != 0 { return uint32(u.tcr),nil }
+	case 0x10:
+		return uint32(u.scr), nil
 	}
 	return 0, fmt.Errorf("unsupported Calypso UART read at %#x (LCR %#x)", offset, u.lcr)
 }
@@ -112,6 +133,20 @@ func (u *UART) Write(offset uint32, width system.Width, value uint32) error {
 		return nil
 	case 3:
 		u.lcr = b
+		return nil
+	case 4:
+		if u.lcr != 0xbf {
+			if u.efr&0x10 == 0 { b = u.mcr&0xe0 | b&0x1f }
+			u.mcr = b
+			return nil
+		}
+	case 6:
+		if u.efr&0x10 != 0 && u.mcr&0x40 != 0 {
+			u.tcr = b
+			return nil
+		}
+	case 0x10:
+		u.scr = b & 0x3f
 		return nil
 	case 8:
 		if b == 0 || b == 7 {
