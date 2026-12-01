@@ -25,6 +25,10 @@ type BoardResult struct {
 // BootBoard starts the exact F3 flash pair at its reset vector with the
 // LoCosto board attached. All state is local to this invocation.
 func BootBoard(ctx context.Context, set firmwareset.Set, pkg Package, budget uint64) (BoardResult, error) {
+	return bootBoard(ctx, set, pkg, budget, nil)
+}
+
+func bootBoard(ctx context.Context, set firmwareset.Set, pkg Package, budget uint64, vectors []byte) (BoardResult, error) {
 	if ctx == nil || budget == 0 || budget > MaxBoardInstructions {
 		return BoardResult{}, fmt.Errorf("F3 board requires a context and a budget in 1..%d", MaxBoardInstructions)
 	}
@@ -36,6 +40,9 @@ func BootBoard(ctx context.Context, set firmwareset.Set, pkg Package, budget uin
 		return BoardResult{}, err
 	}
 	bus := system.NewBus()
+	if err := mapBootVectors(bus, vectors); err != nil {
+		return BoardResult{}, err
+	}
 	flash := newBootFlash()
 	for _, region := range []Region{layout.Code, layout.Resource} {
 		if !region.AddressKnown {
