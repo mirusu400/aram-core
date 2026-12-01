@@ -34,6 +34,28 @@ func TestC155FlashPartitions(t *testing.T) {
 	}
 }
 
+func TestW30MaskedWordProgram(t *testing.T) {
+	const at = 0x70fa74
+	n, err := NewC155NOR(bytes.Repeat([]byte{0xff}, 8<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []uint32{0x60, 0xd0, 0x40, 0xfff0, 0x40, 0xfcff} {
+		if err := n.Write(at, system.Width16, value); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if status, err := n.Read(at, system.Width16); err != nil || status != norReady {
+		t.Fatalf("status %#x, %v", status, err)
+	}
+	if err := n.Write(at, system.Width16, 0xff); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := n.Read(at, system.Width16); err != nil || got != 0xfcf0 {
+		t.Fatalf("programmed word %#x, %v", got, err)
+	}
+}
+
 func TestC139NORBootProgram(t *testing.T) {
 	const addr = 0x370004
 	source := bytes.Repeat([]byte{0xff}, 4<<20)

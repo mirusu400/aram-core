@@ -145,3 +145,19 @@ func TestInterruptWriteZeroClearsOnlySelectedEdges(t *testing.T) {
 		t.Fatalf("pending %#x, %v", c.pending, err)
 	}
 }
+
+func TestIRQRestoresClockEnable(t *testing.T) {
+	c := NewBootClock(NewIotaSPI())
+	if err := MapBootControls(system.NewBus(), c); err != nil {
+		t.Fatal(err)
+	}
+	var line irqCapture
+	c.ConnectCPU(&line)
+	if err := c.resetControl.Write(0, system.Width16, 0x1080); err != nil || c.resetControl.values[0]&1 != 0 {
+		t.Fatalf("clock enable after BIG_SLEEP: %v", err)
+	}
+	c.pending = 1 << 4
+	if err := c.irq.Write(8, system.Width16, 0xffef); err != nil || c.resetControl.values[0]&1 == 0 || !line {
+		t.Fatalf("IRQ failed to restore clock: %v", err)
+	}
+}

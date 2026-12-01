@@ -174,11 +174,13 @@ func (n *NOR) Write(offset uint32, width system.Width, value uint32) error {
 				break
 			}
 			old := binary.LittleEndian.Uint16(n.array[offset:])
-			if uint16(value)&^old != 0 {
+			// On W30, ones in a program word inhibit the pulse for those
+			// cells (Intel W30 section 11.1). FDI uses this for byte writes.
+			if len(n.parts) == 1 && uint16(value)&^old != 0 {
 				part.status |= 0x10
 				break
 			}
-			binary.LittleEndian.PutUint16(n.array[offset:], uint16(value))
+			binary.LittleEndian.PutUint16(n.array[offset:], old&uint16(value))
 		}
 		part.setup, part.readMode = 0, 0x70
 		return nil
