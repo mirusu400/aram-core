@@ -43,6 +43,15 @@ func TestUARTBootBanks(t *testing.T) {
 	write(3, system.Width8, 0xbf)
 	read(0, system.Width8, 7)
 	read(2, system.Width16, 0xbf10)
+	read(0, system.Width32, 0xbf100007)
+	write(3, system.Width8, 3)
+	write(4, system.Width8, 0x40)
+	write(6, system.Width8, 15)
+	read(6, system.Width8, 15)
+	write(4, system.Width8, 0x0f)
+	if _, err := u.Read(6,system.Width8); err == nil { t.Fatal("TCR visible with access disabled") }
+	write(0x10,system.Width8,0)
+	read(0,system.Width32,0x03c10200)
 	if err := u.Reset(); err != nil {
 		t.Fatal(err)
 	}
