@@ -51,4 +51,23 @@ func TestTimingPagesAndDRPDispatch(t *testing.T) {
 			t.Fatalf("pending RF data at %#x: %v", addr, err)
 		}
 	}
+	if err := d.AdvanceQuarterBits(regOnDuration + 1); err != nil || d.regOnPC == 0 || d.rfPowered {
+		t.Fatalf("unknown script completed: %+v, %v", d, err)
+	}
+}
+
+func TestRegOnSettlingTimeAndReset(t *testing.T) {
+	d := &drpLoader{regOnPC: 0x20e4, regOnRemaining: regOnDuration}
+	for i := range d.receiverShadow {
+		d.receiverShadow[i] = uint16(i + 1)
+	}
+	if err := d.AdvanceQuarterBits(regOnDuration - 1); err != nil || d.rfPowered || d.regOnPC == 0 || d.receiver[33] != 0 {
+		t.Fatalf("premature RF power on: %+v, %v", d, err)
+	}
+	if err := d.AdvanceQuarterBits(10); err != nil || !d.rfPowered || d.regOnPC != 0 || d.receiver != d.receiverShadow {
+		t.Fatalf("RF power on: %+v, %v", d, err)
+	}
+	if err := d.Reset(); err != nil || d.rfPowered || d.receiver[33] != 0 {
+		t.Fatalf("RF power after reset: %+v, %v", d, err)
+	}
 }
