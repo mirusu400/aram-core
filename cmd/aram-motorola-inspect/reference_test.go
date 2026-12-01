@@ -101,7 +101,8 @@ func TestPrivateC139BootScreen(t *testing.T) {
 	}
 	dest := filepath.Join(t.TempDir(), "idle.png")
 	r := privateReport(t, "--screen", dest, path)
-	if r.Board == nil || r.Board.Stop != "budget" || r.Board.Retired != screenBudget ||
+	if r.Board == nil || r.Board.Stop != "budget" || r.Board.Elapsed != screenBudget ||
+		r.Board.Retired == 0 || r.Board.Retired > r.Board.Elapsed ||
 		r.Board.Resets != 1 || r.Board.Width != 96 || r.Board.Height != 64 || r.Startup != nil {
 		t.Fatalf("unexpected board state: %+v", r.Board)
 	}
@@ -113,6 +114,27 @@ func TestPrivateC139BootScreen(t *testing.T) {
 	img, err := png.Decode(f)
 	if err != nil || img.Bounds().Dx() != 96 || img.Bounds().Dy() != 64 {
 		t.Fatalf("invalid C139 capture: %v", err)
+	}
+}
+
+func TestPrivateC155BootInputs(t *testing.T) {
+	base := os.Getenv("ARAM_MOTOROLA_C155_REFERENCE")
+	lp := os.Getenv("ARAM_MOTOROLA_C155_LANGUAGE_PACK")
+	flex := os.Getenv("ARAM_MOTOROLA_C155_FLEX")
+	if base == "" || lp == "" || flex == "" {
+		t.Skip("C155 service files are not configured")
+	}
+	dest := filepath.Join(t.TempDir(), "insert-sim.png")
+	r := privateReport(t, "--screen", dest, "--language-pack", lp, "--flex", flex, base)
+	if r.Board == nil || r.Board.Stop != "budget" || r.Board.Elapsed != c155ServiceScreenBudget ||
+		r.Board.Resets != 1 || r.Board.Width != 98 || r.Board.Height != 67 ||
+		r.BootInputs["language_pack"] != "68232401b76b9365e0fd760a3354324f86e5880f7b7530c4ae4d2bce5958f0bf" ||
+		r.BootInputs["flex"] != "3ff8b7778160f607c350dd340396c1c90e559d6f75d67b4484ac67b5c973d0f8" {
+		t.Fatalf("unexpected C155 companion manifest or board state: %+v", r)
+	}
+	var out, diag bytes.Buffer
+	if code := run([]string{"--boot", "1", "--language-pack", flex, base}, &out, &diag); code != 1 || out.Len() != 0 || strings.Contains(diag.String(), flex) {
+		t.Fatalf("unexpected response for a misplaced service file: %d %q", code, &diag)
 	}
 }
 

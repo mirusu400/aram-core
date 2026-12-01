@@ -96,3 +96,32 @@ func TestC155OriginalServicePacks(t *testing.T) {
 		})
 	}
 }
+
+func TestC155OriginalBootScreens(t *testing.T) {
+	packs := BoardPacks{
+		Language: referenceSet(t, "ARAM_MOTOROLA_C155_LANGUAGE_REFERENCE"),
+		Flex:     referenceSet(t, "ARAM_MOTOROLA_C155_FLEX_REFERENCE"),
+	}
+	board := openReferenceBoard(t, "C155", packs)
+	const insertSIM = "0575c71348379644d0e07a1ae6d2f71dcf7100651ab6a673ee7f6c6d63e0ecf2"
+	for _, stage := range []struct {
+		name                   string
+		cycles, resets, writes uint64
+		hash                   string
+	}{
+		{"formatting FMGR", 60_000_000, 0, 13_132, "56f36d81ba51cde85f3cd7a2a0fc35e897b4b35d9bcea32c74207096355f5575"},
+		{"power-on animation", 186_000_000, 1, 26_264, "bef7514f8a9b7c26eab4cf1797cfc484a6e98b480a9a8d00f788c5d1901a8eab"},
+		{"insert SIM", 94_000_000, 1, 85_358, insertSIM},
+		{"insert SIM still displayed", 120_000_000, 1, 85_358, insertSIM},
+		{"watchdog remains serviced", 340_000_000, 1, 85_808, insertSIM},
+	} {
+		r, err := board.Run(context.Background(), stage.cycles)
+		if err != nil || r.CPU.Err != nil || r.CPU.Reason != cpu.StopBudget || r.Elapsed != stage.cycles || r.Resets != stage.resets || r.PixelWrites != stage.writes || r.Screen == nil {
+			t.Fatalf("%s: state=%+v, elapsed=%d, resets=%d, writes=%d, err=%v", stage.name, r.CPU, r.Elapsed, r.Resets, r.PixelWrites, err)
+		}
+		got := fmt.Sprintf("%x", sha256.Sum256(r.Screen.Pix))
+		if r.Screen.Rect.Dx() != 98 || r.Screen.Rect.Dy() != 67 || got != stage.hash {
+			t.Fatalf("%s: bounds %v, RGBA %s", stage.name, r.Screen.Rect, got)
+		}
+	}
+}
