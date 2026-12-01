@@ -90,7 +90,41 @@ func makeEPaperGeometry() *image.Gray {
 	electrodeLine(g, 87, 0, 0, electrodeStroke{43, 16, 51, 16}, 1)
 	rect(155, image.Rect(151, 11, 157, 22))
 	rect(155, image.Rect(153, 9, 155, 11))
+	// Positions follow the photographed glass. The shapes are independent
+	// schematics; each is driven by one measured SSD1621 output.
+	phone := []string{
+		".#####.", "##...##", "#.###.#", "#.#.#.#", "#.###.#", "#.....#",
+		"#..#..#", "#.#.#.#", "#..#..#", "#.#.#.#", ".#####.",
+	}
+	electrodeIcon(g, 79, image.Rect(4, 40, 23, 76), phone)     // A6:7 status phone
+	electrodeIcon(g, 38, image.Rect(55, 184, 74, 220), phone)  // A2:14 call action
+	electrodeIcon(g, 82, image.Rect(43, 36, 61, 53), []string{ // A6:10 home
+		"...#...", "..###..", ".#####.", "#######", ".##.##.", ".##.##.",
+	})
+	electrodeIcon(g, 83, image.Rect(25, 59, 40, 74), []string{ // A6:11 mute
+		"##...##", ".##.##.", "..###..", "..###..", ".##.##.", "##...##",
+	})
+	electrodeIcon(g, 159, image.Rect(116, 53, 134, 78), []string{ // E4:15 lock
+		"..###..", ".#...#.", ".#...#.", "#######", "###.###", "###.###", "#######",
+	})
+	electrodeIcon(g, 149, image.Rect(160, 40, 176, 56), []string{ // E4:5 status clock
+		"..###..", ".#.#.#.", "#..#..#", "#..##.#", "#.....#", ".#...#.", "..###..",
+	})
+	electrodeIcon(g, 44, image.Rect(30, 191, 52, 216), []string{ // A2:20 message
+		"...#...", "..#.#..", ".#...#.", "#######", "##...##", "#.#.#.#", "#..#..#", "#######",
+	})
 	return g
+}
+
+func electrodeIcon(g *image.Gray, pin uint8, bounds image.Rectangle, rows []string) {
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+		row := rows[(y-bounds.Min.Y)*len(rows)/bounds.Dy()]
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			if row[(x-bounds.Min.X)*len(row)/bounds.Dx()] == '#' {
+				g.SetGray(x, y, color.Gray{pin})
+			}
+		}
+	}
 }
 
 func electrodeLine(g *image.Gray, pin uint8, x, y int, s electrodeStroke, radius int) {
