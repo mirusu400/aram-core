@@ -73,6 +73,9 @@ func bootBoard(ctx context.Context, set firmwareset.Set, pkg Package, budget uin
 	if err = mapTritonI2C(bus); err != nil {
 		return BoardResult{}, err
 	}
+	if err = mapLoCostoUART(bus); err != nil {
+		return BoardResult{}, err
+	}
 	drp := &drpLoader{words: make(map[uint32]uint16)}
 	if err = mapDRPLoader(bus, drp); err != nil {
 		return BoardResult{}, err
