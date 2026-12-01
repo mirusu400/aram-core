@@ -105,7 +105,12 @@ func NewBoard(ctx context.Context, set firmwareset.Set, pkg Package) (*Board, er
 	if err = calypso.MapBootControls(bus, clock); err != nil {
 		return nil, err
 	}
-	irda, modem := calypso.NewUART(), calypso.NewUART()
+	if profile.ID == C155R0484ProfileID {
+		if err = calypso.MapC155Melody(bus, clock); err != nil {
+			return nil, err
+		}
+	}
+	irda, modem := calypso.NewUART(), calypso.NewModemUART()
 	if err = bus.MapMMIO("irda-uart", 0xffff5000, 0x14, irda); err != nil {
 		return nil, err
 	}
