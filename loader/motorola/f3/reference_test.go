@@ -102,13 +102,14 @@ func TestPrivateExactReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if board.CPU.Reason != cpu.StopBudget || board.CPU.Instructions != 1130594 || board.Elapsed != 2_000_000 ||
+	if board.CPU.Reason != cpu.StopBudget || board.CPU.Instructions != 1133105 || board.Elapsed != 2_000_000 ||
 		board.Fault != nil || board.CPU.PC != 0x061c8104 ||
+		board.DSP != (DSPStatus{DownloadedWords: 7911, Blocks: 16, PC: 0xa302, NeedsProgramROM: true}) ||
 		board.Screen != nil || board.PixelWrites != 0 || board.EPDRefreshes != 0 || board.EPDBanks != [8]uint32{} {
 		t.Fatalf("unexpected F3 board stop: %+v, fault %+v", board.CPU, board.Fault)
 	}
 	// Partial instruction budgets cannot expose a made-up intermediate R5.
-	const before = 835724
+	const before = 838235
 	partial, err := BootBoard(context.Background(), set, pkg, before+4)
 	if err != nil || partial.Fault == nil || partial.Fault.PC != 0x061ba530 || partial.CPU.Instructions != before {
 		t.Fatalf("interrupted proof %+v, %v", partial.CPU, err)

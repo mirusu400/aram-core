@@ -16,6 +16,7 @@ const MaxBoardInstructions = romprobe.MaxBoardInstructions
 // BoardResult carries the CPU stop. Screen stays nil until the EPD commits a
 // frame sent by the guest.
 type BoardResult struct {
+	DSP DSPStatus
 	StartupTrace
 	Screen             *image.RGBA
 	PixelWrites        uint64 // The segmented EPD receives bank writes, so this remains zero.
@@ -70,7 +71,8 @@ func bootBoard(ctx context.Context, set firmwareset.Set, pkg Package, budget uin
 	if err = bus.MapRAM("locosto-sram", 0x08000000, 320*1024); err != nil {
 		return BoardResult{}, err
 	}
-	if err = bus.MapRAM("locosto-dsp-api", 0xffd00000, 16*1024*2); err != nil {
+	dsp := new(leadDSP)
+	if err = bus.MapMMIO("locosto-dsp-api", dspBase, uint32(len(dsp.ram)), dsp); err != nil {
 		return BoardResult{}, err
 	}
 	clock := &locoClock{}
@@ -99,8 +101,8 @@ func bootBoard(ctx context.Context, set firmwareset.Set, pkg Package, budget uin
 	}
 	clock.tpu, clock.drp = tpu, drp
 	tpu.clock = clock
-	trace, err := runF3Board(ctx, boardBus{bus, tpu, drp}, layout.Reset.ResetAddress, budget, vectors != nil, clock)
-	result := BoardResult{StartupTrace: trace, EPDRefreshes: epd.Refreshes(), EPDBanks: epd.Banks(), UnplacedElectrodes: epd.Unplaced()}
+	trace, err := runF3Board(ctx, boardBus{Bus: bus, tpu: tpu, drp: drp, dsp: dsp}, layout.Reset.ResetAddress, budget, vectors != nil, clock)
+	result := BoardResult{DSP: dsp.DSPStatus, StartupTrace: trace, EPDRefreshes: epd.Refreshes(), EPDBanks: epd.Banks(), UnplacedElectrodes: epd.Unplaced()}
 	if result.UnplacedElectrodes == [8]uint32{} && epd.hasContent() {
 		result.Screen = epd.Snapshot()
 	}
@@ -114,6 +116,7 @@ type boardBus struct {
 	*system.Bus
 	tpu *timingUnit
 	drp *drpLoader
+	dsp *leadDSP
 }
 
 func flashBusAddress(addr uint32, width int) uint32 {
@@ -151,6 +154,9 @@ func (b boardBus) Write(addr uint32, data []byte, perm cpu.Permissions) error {
 	}
 	if err := b.Bus.Write(flashBusAddress(addr, len(data)), data, perm); err != nil {
 		return err
+	}
+	if addr == 0xfffffd04 && len(data) == 1 {
+		return b.dsp.resetLine(data[0]&2 != 0)
 	}
 	if addr == 0xffff0500 && b.drp.regOnPC != 0 {
 		return b.drp.dispatchRegOn(b.Bus)
