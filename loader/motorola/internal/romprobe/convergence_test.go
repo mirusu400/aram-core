@@ -10,6 +10,47 @@ import (
 	"github.com/mirusu400/aram-core/system"
 )
 
+type convergenceClock struct {
+	ticks uint64
+	quiet bool
+}
+
+func (*convergenceClock) ConnectCPU(system.InterruptLineSink) {}
+func (c *convergenceClock) Advance(ticks uint64) error        { c.ticks += ticks; return nil }
+func (c *convergenceClock) CanProveReadOnly(uint64) bool      { return c.quiet }
+
+func TestClockedReadConvergence(t *testing.T) {
+	code := []byte{1, 0, 0x8f, 0xe2, 0x10, 0xff, 0x2f, 0xe1, // ARM -> Thumb
+		0x00, 0x20, 0x01, 0x88, 0x00, 0x21, 0x00, 0xbe} // MOVS R0,#0; LDRH; overwrite R1; BKPT
+	for _, quiet := range []bool{true, false} {
+		bus := system.NewBus()
+		if err := bus.MapROM("code", 0x2000, code); err != nil {
+			t.Fatal(err)
+		}
+		clock := &convergenceClock{quiet: quiet}
+		s, err := NewSession(context.Background(), bus, 0x2000, clock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		stop, err := s.Run(context.Background(), 32)
+		if err != nil || stop.Fault == nil || clock.ticks != 3 || stop.Elapsed != 3 {
+			t.Fatalf("initial fault %+v, %v", stop, err)
+		}
+		proof, err := s.ResolveRead(context.Background(), stop.Fault, HalfwordDomain{0, 1, 8}, 2, 29, bus.Read)
+		if err != nil || (proof != nil) != quiet {
+			t.Fatalf("quiet %t, got %+v, %v", quiet, proof, err)
+		}
+		if quiet {
+			if s.retired.total != 5 || clock.ticks != 5 {
+				t.Fatalf("proof clocks %d retired %d", clock.ticks, s.retired.total)
+			}
+		} else if s.retired.total != 3 || clock.ticks != 3 {
+			t.Fatal("failed proof advanced clock")
+		}
+	}
+}
+
 func TestConstrainedHalfwordConvergence(t *testing.T) {
 	const base = uint32(0x2000)
 	for _, tc := range []struct {
