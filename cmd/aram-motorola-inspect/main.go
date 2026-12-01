@@ -8,6 +8,8 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"os"
 	"strconv"
@@ -21,7 +23,8 @@ import (
 	"github.com/mirusu400/aram-core/loader/motorola/v60s"
 )
 
-const usage = "usage: aram-motorola-inspect [--startup N] <firmware-piece> [second-f3-piece]"
+const usage = "usage: aram-motorola-inspect [--startup N | --boot N] [--screen output.png] <firmware-piece> [second-f3-piece]"
+const screenBudget = 220_000_000
 
 var errUnknown = errors.New("no exact built-in Motorola profile matches this firmware")
 
@@ -39,6 +42,21 @@ type report struct {
 	Target    string                      `json:"reset_branch_target,omitempty"`
 	CodePiece *int                        `json:"code_piece_index,omitempty"`
 	Startup   *startupReport              `json:"startup,omitempty"`
+	Board     *boardReport                `json:"board,omitempty"`
+	screen    *image.RGBA
+}
+
+type boardReport struct {
+	startupReport
+	PixelWrites uint64 `json:"pixel_writes"`
+	Width       int    `json:"screen_width,omitempty"`
+	Height      int    `json:"screen_height,omitempty"`
+	Resets      uint64 `json:"watchdog_resets,omitempty"`
+}
+
+type options struct {
+	budget uint64
+	board  bool
 }
 
 type startupReport struct {
@@ -69,20 +87,34 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("aram-motorola-inspect", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	startup := flags.String("startup", "", "startup instruction budget")
+	boot := flags.String("boot", "", "board instruction budget")
+	screen := flags.String("screen", "", "save the displayed frame as a PNG")
 	if err := flags.Parse(args); err != nil || flags.NArg() < 1 || flags.NArg() > 2 {
 		fmt.Fprintln(stderr, usage)
 		return 2
 	}
-	var budget uint64
-	if flags.NFlag() > 0 {
+	provided := make(map[string]bool)
+	flags.Visit(func(f *flag.Flag) { provided[f.Name] = true })
+	opts := options{board: provided["boot"] || provided["screen"]}
+	if provided["startup"] && opts.board || provided["screen"] && *screen == "" {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	if provided["startup"] || provided["boot"] {
+		value, limit, name := *startup, uint64(motorola.MaxStartupInstructions), "startup"
+		if opts.board {
+			value, limit, name = *boot, motorola.MaxBoardInstructions, "board"
+		}
 		var err error
-		budget, err = strconv.ParseUint(*startup, 10, 64)
-		if err != nil || budget == 0 || budget > motorola.MaxStartupInstructions {
-			fmt.Fprintf(stderr, "startup budget must be an integer in 1..%d\n", motorola.MaxStartupInstructions)
+		opts.budget, err = strconv.ParseUint(value, 10, 64)
+		if err != nil || opts.budget == 0 || opts.budget > limit {
+			fmt.Fprintf(stderr, "%s budget must be an integer in 1..%d\n", name, limit)
 			return 2
 		}
+	} else if opts.board {
+		opts.budget = screenBudget
 	}
-	result, err := inspectFiles(flags.Args(), budget)
+	result, err := inspectFiles(flags.Args(), opts)
 	if err != nil {
 		fmt.Fprintln(stderr, err)
 		return 1
@@ -93,10 +125,37 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "could not write inspection report")
 		return 1
 	}
+	if provided["screen"] {
+		if err := saveScreen(*screen, result.screen); err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
 	return 0
 }
 
-func inspectFiles(paths []string, budget uint64) (report, error) {
+func saveScreen(path string, frame *image.RGBA) error {
+	if frame == nil {
+		return errors.New("the board has not produced a display frame")
+	}
+	var data bytes.Buffer
+	if err := png.Encode(&data, frame); err != nil {
+		return errors.New("could not encode the display frame")
+	}
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0666)
+	if err != nil {
+		return errors.New("could not create a new screen file")
+	}
+	_, err = data.WriteTo(f)
+	closeErr := f.Close()
+	if err != nil || closeErr != nil {
+		os.Remove(path)
+		return errors.New("could not write the screen file")
+	}
+	return nil
+}
+
+func inspectFiles(paths []string, opts options) (report, error) {
 	var sources []firmwareset.Source
 	for i, path := range paths {
 		info, err := os.Stat(path)
@@ -122,7 +181,7 @@ func inspectFiles(paths []string, budget uint64) (report, error) {
 	if err != nil {
 		return report{}, errors.New("could not read complete firmware set")
 	}
-	result, err := inspect(family, set, budget)
+	result, err := inspect(family, set, opts)
 	if err != nil {
 		return report{}, err
 	}
@@ -162,7 +221,8 @@ func detect(sources []firmwareset.Source) (string, error) {
 
 func address(n uint32) string { return fmt.Sprintf("0x%08x", n) }
 
-func inspect(family string, set firmwareset.Set, budget uint64) (report, error) {
+func inspect(family string, set firmwareset.Set, opts options) (report, error) {
+	budget := opts.budget
 	r := report{Family: family}
 	var probeErr error
 	// Loader errors can wrap host I/O errors or describe input bytes. Only
@@ -180,7 +240,14 @@ func inspect(family string, set firmwareset.Set, budget uint64) (report, error) 
 		}
 		r.Model, r.Build, r.ProfileID = profile.Model, profile.Build, profile.ID
 		r.Records, r.DataBytes, r.Entry = pkg.RecordCount, pkg.DataBytes, address(pkg.EntryAddress)
-		if budget > 0 {
+		if opts.board {
+			b, err := motorola.BootBoard(context.Background(), set, pkg, budget)
+			r.screen = b.Screen
+			r.Board, probeErr = describeBoard(b.StartupTrace, b.PixelWrites, b.Screen, budget, err)
+			if probeErr == nil {
+				r.Board.Resets = b.Resets
+			}
+		} else if budget > 0 {
 			r.Startup, probeErr = describeStartup(motorola.ProbeStartup(context.Background(), set, pkg, budget))
 		}
 	case p2k.FamilyP2KSHX:
@@ -230,7 +297,11 @@ func inspect(family string, set firmwareset.Set, budget uint64) (report, error) 
 		r.Reset, r.Target = address(pkg.Reset.ResetAddress), address(pkg.Reset.BranchTarget)
 		codeIndex := pkg.Pieces[f3.RoleCode].Index
 		r.CodePiece = &codeIndex
-		if budget > 0 {
+		if opts.board {
+			b, err := f3.BootBoard(context.Background(), set, pkg, budget)
+			r.screen = b.Screen
+			r.Board, probeErr = describeBoard(b.StartupTrace, b.PixelWrites, b.Screen, budget, err)
+		} else if budget > 0 {
 			r.Startup, probeErr = describeStartup(f3.ProbeStartup(context.Background(), set, pkg, budget))
 		}
 	default:
@@ -239,11 +310,39 @@ func inspect(family string, set firmwareset.Set, budget uint64) (report, error) 
 	if probeErr != nil {
 		return report{}, probeErr
 	}
-	if budget > 0 {
+	if opts.board {
+		if r.Board == nil {
+			return report{}, fmt.Errorf("board execution is unavailable for %s", r.Model)
+		}
+	} else if budget > 0 {
 		if r.Startup == nil {
 			return report{}, fmt.Errorf("startup probe is unavailable for %s", r.Model)
 		}
 		r.Startup.Budget = budget
+	}
+	return r, nil
+}
+
+func describeBoard(trace motorola.StartupTrace, writes uint64, frame *image.RGBA, budget uint64, err error) (*boardReport, error) {
+	if err != nil {
+		return nil, errors.New("could not initialize firmware board")
+	}
+	s, err := describeStartup(trace, nil)
+	if err != nil {
+		switch trace.CPU.Reason {
+		case cpu.StopFault:
+			s = &startupReport{Stop: "cpu_fault"}
+		case cpu.StopRequested:
+			s = &startupReport{Stop: "requested"}
+		default:
+			return nil, err
+		}
+		s.Retired, s.PC = trace.CPU.Instructions, address(trace.CPU.PC)
+	}
+	s.Budget = budget
+	r := &boardReport{startupReport: *s, PixelWrites: writes}
+	if frame != nil {
+		r.Width, r.Height = frame.Bounds().Dx(), frame.Bounds().Dy()
 	}
 	return r, nil
 }

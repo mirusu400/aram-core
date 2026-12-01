@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"errors"
+	"image"
+	"image/color"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -24,6 +27,47 @@ func TestCLIUsage(t *testing.T) {
 		if got := run(tc.args, &out, &diag); got != tc.code || !strings.Contains(out.String()+diag.String(), usage) {
 			t.Fatalf("exit %d, expected %d with usage", got, tc.code)
 		}
+	}
+}
+
+func TestBoardFlagCombinations(t *testing.T) {
+	for _, args := range [][]string{
+		{"--startup", "1", "--screen", "screen.png", "piece"},
+		{"--startup", "1", "--boot", "2", "piece"},
+		{"--boot", "0", "piece"},
+		{"--boot", "1000000001", "piece"},
+		{"--screen=", "piece"},
+	} {
+		var out, diag bytes.Buffer
+		if code := run(args, &out, &diag); code != 2 || out.Len() != 0 {
+			t.Fatalf("%v produced exit %d and stdout %q", args, code, &out)
+		}
+	}
+}
+
+func TestSaveScreen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "frame.png")
+	if err := saveScreen(path, nil); err == nil {
+		t.Fatal("exported an absent frame")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("empty capture created a file")
+	}
+	frame := image.NewRGBA(image.Rect(0, 0, 2, 1))
+	frame.SetRGBA(1, 0, color.RGBA{G: 255, A: 255})
+	if err := saveScreen(path, frame); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveScreen(path, image.NewRGBA(frame.Rect)); err == nil {
+		t.Fatal("overwrote an existing file")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := png.Decode(bytes.NewReader(data))
+	if err != nil || got.Bounds() != frame.Bounds() || color.RGBAModel.Convert(got.At(1, 0)) != frame.RGBAAt(1, 0) {
+		t.Fatalf("PNG capture changed the guest pixels: %v", err)
 	}
 }
 

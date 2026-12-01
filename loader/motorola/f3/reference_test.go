@@ -107,4 +107,18 @@ func TestPrivateExactReference(t *testing.T) {
 		board.Screen != nil || board.PixelWrites != 0 {
 		t.Fatalf("unexpected F3 board stop: %+v, fault %+v", board.CPU, board.Fault)
 	}
+	if vectorPath := os.Getenv("ARAM_MOTOROLA_F3_BOOT_ROM"); vectorPath != "" {
+		rom, err := os.ReadFile(vectorPath)
+		if err != nil {
+			t.Fatal("read local LoCosto vectors failed")
+		}
+		withROM, err := BootBoardWithBootROM(context.Background(), set, pkg, 2_000_000, rom)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if withROM.CPU.Instructions <= board.CPU.Instructions {
+			t.Fatalf("supplied boot vectors did not pass patch-list probe: %+v", withROM.CPU)
+		}
+		t.Logf("with caller-supplied LoCosto vectors: %+v", withROM.CPU)
+	}
 }
