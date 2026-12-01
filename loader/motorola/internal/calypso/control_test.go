@@ -161,3 +161,48 @@ func TestIRQRestoresClockEnable(t *testing.T) {
 		t.Fatalf("IRQ failed to restore clock: %v", err)
 	}
 }
+
+func TestWatchdogClockDivider(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		watchdog bool
+		ptv      uint16
+		cycles   uint64
+	}{
+		{"ordinary timer", false, 0, 112}, {"prescaled timer", false, 2, 448}, {"watchdog uses fixed divider", true, 0, 14336},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := NewBootClock(NewIotaSPI())
+			if err := MapBootControls(system.NewBus(), c); err != nil {
+				t.Fatal(err)
+			}
+			if !tc.watchdog {
+				for _, key := range []uint32{0xf5, 0xa0} {
+					if err := c.wdog.Write(4, system.Width16, key); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if err := c.wdog.Write(2, system.Width16, 1); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.wdog.Write(0, system.Width16, 0x80|uint32(tc.ptv)<<9); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.Advance(tc.cycles - 1); err != nil || c.wdog.values[2] != 1 {
+				t.Fatalf("early tick: %v %#x", err, c.wdog.values[2])
+			}
+			if err := c.Advance(1); err != nil || c.wdog.values[2] != 0 {
+				t.Fatalf("first tick: %v %#x", err, c.wdog.values[2])
+			}
+			err := c.Advance(tc.cycles)
+			if tc.watchdog {
+				if !errors.Is(err, ErrWatchdogReset) {
+					t.Fatalf("reset on timeout: %v", err)
+				}
+			} else if err != nil || c.pending&1 == 0 || c.wdog.values[0]&0x80 != 0 {
+				t.Fatalf("one-shot timer: %v %#x %#x", err, c.pending, c.wdog.values[0])
+			}
+		})
+	}
+}
