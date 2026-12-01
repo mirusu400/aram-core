@@ -694,7 +694,7 @@ func (b *Backend) stepARM() (*cpu.StopReason, error) {
 					return nil, readErr
 				}
 				if rd == cpu.RegisterPC {
-					b.branchExchange(uint32(value))
+					b.loadPC(uint32(value))
 				} else {
 					b.regs[rd] = uint32(value)
 				}
@@ -704,7 +704,7 @@ func (b *Backend) stepARM() (*cpu.StopReason, error) {
 					return nil, readErr
 				}
 				if rd == cpu.RegisterPC {
-					b.branchExchange(value)
+					b.loadPC(value)
 				} else {
 					b.regs[rd] = value
 				}
@@ -826,7 +826,7 @@ func (b *Backend) stepARM() (*cpu.StopReason, error) {
 					b.regs[cpu.RegisterPC] = loadedPC &^ 3
 				}
 			} else {
-				b.branchExchange(loadedPC)
+				b.loadPC(loadedPC)
 			}
 		}
 		return nil, nil
@@ -845,6 +845,20 @@ func (b *Backend) stepARM() (*cpu.StopReason, error) {
 	default:
 		return nil, b.unsupportedARM(pc, instruction)
 	}
+}
+
+// ARMv5T introduced state exchange for loads to PC. On ARMv4T the load
+// retains the current instruction set and uses its instruction alignment.
+func (b *Backend) loadPC(target uint32) {
+	if b.armv4TLoads {
+		if b.mode == cpu.ModeThumb {
+			b.regs[cpu.RegisterPC] = target &^ 1
+		} else {
+			b.regs[cpu.RegisterPC] = target &^ 3
+		}
+		return
+	}
+	b.branchExchange(target)
 }
 
 func (b *Backend) branchExchange(target uint32) {

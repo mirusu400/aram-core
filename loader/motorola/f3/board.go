@@ -2,6 +2,7 @@ package f3
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 	"image"
 
@@ -72,10 +73,15 @@ func BootBoard(ctx context.Context, set firmwareset.Set, pkg Package, budget uin
 	if err = mapTritonI2C(bus); err != nil {
 		return BoardResult{}, err
 	}
-	if err = mapDRPLoader(bus); err != nil {
+	drp := &drpLoader{words: make(map[uint32]uint16)}
+	if err = mapDRPLoader(bus, drp); err != nil {
 		return BoardResult{}, err
 	}
-	trace, err := romprobe.RunBus(ctx, boardBus{bus}, layout.Reset.ResetAddress, budget)
+	tpu, err := mapTimingUnit(bus)
+	if err != nil {
+		return BoardResult{}, err
+	}
+	trace, err := romprobe.RunBus(ctx, boardBus{bus, tpu, drp}, layout.Reset.ResetAddress, budget)
 	result := BoardResult{StartupTrace: trace, EPDRefreshes: epd.Refreshes(), EPDBanks: epd.Banks(), UnplacedElectrodes: epd.Unplaced()}
 	if result.UnplacedElectrodes == [8]uint32{} && epd.hasContent() {
 		result.Screen = epd.Snapshot()
@@ -86,7 +92,11 @@ func BootBoard(ctx context.Context, set firmwareset.Set, pkg Package, budget uin
 // On the F3's x16 external bus a halfword selects a physical NOR word.
 // Its multivendor identification routine actually issues STRH at 0x06005555.
 // Other bus targets retain their normal alignment checks.
-type boardBus struct{ *system.Bus }
+type boardBus struct {
+	*system.Bus
+	tpu *timingUnit
+	drp *drpLoader
+}
 
 func flashBusAddress(addr uint32, width int) uint32 {
 	if width == 2 && addr >= f3FlashBase && addr < f3FlashBase+f3FlashSize {
@@ -96,9 +106,39 @@ func flashBusAddress(addr uint32, width int) uint32 {
 }
 
 func (b boardBus) Read(addr uint32, data []byte, perm cpu.Permissions) error {
+	if err := b.checkDRP(addr); err != nil {
+		return err
+	}
 	return b.Bus.Read(flashBusAddress(addr, len(data)), data, perm)
 }
 
+// REG_ON runs on the RF processor independently of the ARM. Its analog
+// effects and completion are unresolved. Any subsequent ARM or TPU access
+// to DRP state must stop before returning a stale register or shared RAM word.
+func (b boardBus) checkDRP(addr uint32) error {
+	if addr >= 0xffff0000 && addr < 0xffff5000 && b.drp.regOnPC != 0 {
+		return fmt.Errorf("pending DRP2 REG_ON at %#x (first instruction %#08x)", b.drp.regOnPC, b.drp.regOnIR)
+	}
+	return nil
+}
+
 func (b boardBus) Write(addr uint32, data []byte, perm cpu.Permissions) error {
-	return b.Bus.Write(flashBusAddress(addr, len(data)), data, perm)
+	if err := b.checkDRP(addr); err != nil {
+		return err
+	}
+	if err := b.Bus.Write(flashBusAddress(addr, len(data)), data, perm); err != nil {
+		return err
+	}
+	if addr == 0xffff0500 && b.drp.regOnPC != 0 {
+		var word [4]byte
+		if err := b.Bus.Read(0xffff0000+b.drp.regOnPC, word[:], cpu.PermissionRead); err != nil {
+			return err
+		}
+		b.drp.regOnIR = binary.LittleEndian.Uint32(word[:])
+	}
+	// The sequencer can issue bus transactions after the MCU store completes.
+	if addr == tpuControlBase {
+		return b.tpu.run(b)
+	}
+	return nil
 }
