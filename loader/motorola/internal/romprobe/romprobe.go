@@ -40,8 +40,10 @@ func (f *Fault) Unwrap() error { return f.cause }
 func (f *Fault) ExternalAbort() bool { return false }
 
 type Result struct {
-	CPU   cpu.Result
-	Fault *Fault
+	// Elapsed is the virtual instruction budget used, including gated clock time.
+	Elapsed uint64
+	CPU     cpu.Result
+	Fault   *Fault
 }
 
 // Run starts a fresh ARM interpreter in supervisor mode with IRQ/FIQ masked.
@@ -94,7 +96,19 @@ func runBoard(ctx context.Context, bus cpu.MemoryBus, entry uint32, budget uint6
 }
 
 // Session retains the core and its actual ARM/Thumb state between execution slices.
+type retirementCounter struct {
+	system.ExecutionRunner
+	total uint64
+}
+
+func (r *retirementCounter) Run(ctx context.Context, addr uint32, mode cpu.Mode, budget uint64) cpu.Result {
+	result := r.ExecutionRunner.Run(ctx, addr, mode, budget)
+	r.total += result.Instructions
+	return result
+}
+
 type Session struct {
+	retired *retirementCounter
 	core    *interpreter.Backend
 	runner  system.ExecutionRunner
 	pc      uint32
@@ -118,17 +132,25 @@ func NewSession(ctx context.Context, bus cpu.MemoryBus, entry uint32, clock Boar
 		core.Close()
 		return nil, err
 	}
-	var runner system.ExecutionRunner = core
+	counter := &retirementCounter{ExecutionRunner: core}
+	var runner system.ExecutionRunner = counter
 	if clock != nil {
-		timed, err := system.NewClockedRunner(core, core, system.DefaultClockedRunnerQuantum, clock)
+		timed, err := system.NewClockedRunner(core, counter, system.DefaultClockedRunnerQuantum, clock)
 		if err != nil {
 			core.Close()
 			return nil, err
 		}
 		runner = timed
-		clock.ConnectCPU(core)
+		if gated, ok := clock.(interface{ ConnectCPUHalt(*system.CPUHaltLine) }); ok {
+			halt := system.NewCPUHaltLine(core, core.Stop)
+			timed.SetCPUHalt(halt)
+			gated.ConnectCPUHalt(halt)
+			clock.ConnectCPU(halt)
+		} else {
+			clock.ConnectCPU(core)
+		}
 	}
-	return &Session{core: core, runner: runner, pc: entry, mode: cpu.ModeARM}, nil
+	return &Session{retired: counter, core: core, runner: runner, pc: entry, mode: cpu.ModeARM}, nil
 }
 
 func (s *Session) Close() error {
@@ -147,7 +169,10 @@ func (s *Session) Run(ctx context.Context, budget uint64) (Result, error) {
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
+	start := s.retired.total
 	result := Result{CPU: s.runner.Run(ctx, s.pc, s.mode, budget)}
+	result.Elapsed = result.CPU.Instructions
+	result.CPU.Instructions = s.retired.total - start
 	errors.As(result.CPU.Err, &result.Fault)
 	if result.CPU.Reason == cpu.StopBudget || result.CPU.Reason == cpu.StopRequested {
 		s.pc = result.CPU.PC

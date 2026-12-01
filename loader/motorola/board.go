@@ -184,20 +184,22 @@ func (b *Board) Run(ctx context.Context, budget uint64) (BoardResult, error) {
 		return BoardResult{}, fmt.Errorf("invalid Compal board session or budget")
 	}
 	var trace StartupTrace
-	var retired uint64
-	for retired < budget {
-		r, err := b.session.Run(ctx, budget-retired)
+	var retired, elapsed uint64
+	for elapsed < budget {
+		r, err := b.session.Run(ctx, budget-elapsed)
 		if err != nil {
 			return BoardResult{}, err
 		}
 		trace = r
 		retired += trace.CPU.Instructions
+		elapsed += trace.Elapsed
 		if !errors.Is(trace.CPU.Err, calypso.ErrWatchdogReset) {
 			break
 		}
 		// A reset-triggering STR is reported before retirement by the diagnostic bus.
 		if trace.Fault != nil {
 			retired++
+			elapsed++
 		}
 		if err = b.Reset(ctx); err != nil {
 			return BoardResult{}, err
@@ -205,6 +207,7 @@ func (b *Board) Run(ctx context.Context, budget uint64) (BoardResult, error) {
 		trace = StartupTrace{CPU: cpu.Result{PC: b.entry, Reason: cpu.StopBudget}}
 	}
 	trace.CPU.Instructions = retired
+	trace.Elapsed = elapsed
 	result := BoardResult{StartupTrace: trace, PixelWrites: b.panel.PixelWrites(), Resets: b.resets}
 	if b.panel.HasContent() {
 		result.Screen = b.panel.Snapshot()
