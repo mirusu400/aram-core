@@ -64,7 +64,7 @@ func TestC139OriginalBootScreens(t *testing.T) {
 		{"SIM card absent", 60_000_000, 1, 104_448, "60e02c217df58a8cc76a7cd09918dea62a2ad27e866f264a88e5c0fb01066934"},
 	} {
 		r, err := b.Run(context.Background(), stage.instructions)
-		if err != nil || r.CPU.Err != nil || r.CPU.Reason != cpu.StopBudget || r.CPU.Instructions != stage.instructions || r.Resets != stage.resets || r.PixelWrites != stage.writes || r.Screen == nil {
+		if err != nil || r.CPU.Err != nil || r.CPU.Reason != cpu.StopBudget || r.Elapsed != stage.instructions || r.CPU.Instructions > r.Elapsed || r.CPU.Instructions == 0 || r.Resets != stage.resets || r.PixelWrites != stage.writes || r.Screen == nil {
 			t.Fatalf("%s: state=%+v reset=%d writes=%d, %v", stage.name, r.CPU, r.Resets, r.PixelWrites, err)
 		}
 		if r.Screen.Rect.Dx() != 96 || r.Screen.Rect.Dy() != 64 || fmt.Sprintf("%x", sha256.Sum256(r.Screen.Pix)) != stage.rgba {
