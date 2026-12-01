@@ -82,6 +82,10 @@ func bootBoard(ctx context.Context, set firmwareset.Set, pkg Package, budget uin
 	if err = bus.MapMMIO("locosto-inth", 0xfffffa00, 0x60, clock); err != nil {
 		return BoardResult{}, err
 	}
+	clock.lcd.Reset()
+	if err = bus.MapMMIO("parallel-lcd", 0xffffa000, 10, &clock.lcd); err != nil {
+		return BoardResult{}, err
+	}
 	if err = mapLoCostoResetDevices(bus, clock); err != nil {
 		return BoardResult{}, err
 	}
