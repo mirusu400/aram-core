@@ -90,8 +90,9 @@ Thumb execution, identical passive bus accesses, and a byte-identical final
 CPU context for every candidate. The guest's five instructions compare the
 halfword, follow its rejection path, and restore the saved register from the
 stack. If the proof fails or the caller's budget ends inside the interval, the
-board reports the original fault. At 836,279 instructions the next guest
-access reads MEMIF at `0xfffffb0e` from Thumb PC `0x061c3dc2`.
+board reports the original fault. The concrete-vector and proven paths both
+reach the ARM clock-gate request at `0xfffffd00`, Thumb PC `0x061c8100`,
+after 1,130,593 retired instructions. The panel has received no refresh.
 
 `BootBoardWithBootROM` accepts a local 32-byte LoCosto vector capture or
 the first eight vector words of a 64 KiB local boot ROM image. The caller
