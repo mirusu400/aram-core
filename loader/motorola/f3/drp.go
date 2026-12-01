@@ -10,9 +10,13 @@ import (
 // sequencer is stopped the host loads control words, script offsets and SRAM.
 // The modeled device is LoCosto revision 1.1 with the eFuse-valid bit clear.
 // This selects the nominal calibration tables in the guest's drp_efuse_init.
-type drpLoader struct{ words map[uint32]uint16 }
+type drpLoader struct {
+	words   map[uint32]uint16
+	regOnPC uint32 // entry of an independently dispatched, unresolved script
+	regOnIR uint32
+}
 
-func (d *drpLoader) Reset() error { clear(d.words); return nil }
+func (d *drpLoader) Reset() error { clear(d.words); d.regOnPC = 0; d.regOnIR = 0; return nil }
 func (d *drpLoader) Read(off uint32, w system.Width) (uint32, error) {
 	if w != system.Width16 {
 		return 0, system.ErrInvalidWidth
@@ -33,7 +37,14 @@ func (d *drpLoader) Write(off uint32, w system.Width, v uint32) error {
 		return system.ErrInvalidWidth
 	}
 	if off == 0x500 && v&0x80 != 0 {
-		return fmt.Errorf("DRP2 script %d requires a sequencer", v&15)
+		if v&15 != 0 {
+			return fmt.Errorf("unmodeled DRP2 script %d", v&15)
+		}
+		entry := uint32(d.words[0x508]) | uint32(d.words[0x50a])<<16
+		if entry < 0x2000 || entry > 0x2ffc || entry&3 != 0 {
+			return fmt.Errorf("invalid DRP2 REG_ON entry %#x", entry)
+		}
+		d.regOnPC = entry
 	}
 	if !drpConfigOffset(off) {
 		return fmt.Errorf("unmodeled DRP2 configuration register %#x", off)
@@ -59,8 +70,8 @@ func drpConfigOffset(off uint32) bool {
 	return true
 }
 
-func mapDRPLoader(bus *system.Bus) error {
-	if err := bus.MapMMIO("drp2", 0xffff0000, 0x2000, &drpLoader{words: make(map[uint32]uint16)}); err != nil {
+func mapDRPLoader(bus *system.Bus, d *drpLoader) error {
+	if err := bus.MapMMIO("drp2", 0xffff0000, 0x2000, d); err != nil {
 		return err
 	}
 	// The sequencer uses its own addresses for these two regions. These are
