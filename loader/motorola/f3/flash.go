@@ -77,6 +77,13 @@ func (f *bootFlash) Read(off uint32, w system.Width) (uint32, error) {
 				if !f.unlocked[base] {
 					word = 1
 				}
+			case 0x80:
+				// M58WR016KU electronic signature, table 8: the
+				// factory number is locked; the user OTP is open.
+				word = 0x0002
+			case 0x81, 0x82, 0x83, 0x84:
+				return 0, fmt.Errorf("M58WR factory device number is unavailable at signature word %#x", (addr&0x7ffff)>>1)
+
 			case 7: // reserved word sampled by the multivendor probe
 			default:
 				return 0, fmt.Errorf("unknown M58WR signature word %#x", addr>>1)
