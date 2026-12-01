@@ -44,6 +44,16 @@ The result's screen stays nil while there is no guest display update.
 [TI LoCosto startup assembly](https://github.com/WA9ACE/PeekLinux/blob/24327182a829108dc2625a8c6ff4ad6e5e6d5a60/peek-build/m23/csw-system/init_common/int_loc_1_15.s)
 and [F3 panel measurements](https://wiki.steve-m.de/epaper_display).
 
+U601 is a TWL3031 Triton-Lite. A diode from VBAT and a 10 µF capacitor
+supply its VBACKUP pin. A fresh board starts with the capacitor discharged.
+The RTC calendar and alarm dates reset to January 1, and RTC status bit 7
+records the loss of backup power until the guest acknowledges it. The F3
+reads this flag at `0x06149352` and copies it to `0x0803f125` during its
+register sweep. The RTC generates interrupts for enabled alarms and timers.
+The P1 interrupt controller acknowledges both status bytes when either is
+written. [Motorola F3 schematic, sheet 4](https://firmware.center/firmware/Motorola/FONE%20F3%20%28D_GSM%29/Service%20Docs/Sch_F3_A2_C_L3_Rev.A_8488629Z01.pdf#page=4)
+and [TI T3031 datasheet v1.5, sections 12 and 13, in the LoCosto documentation archive](https://www.freecalypso.org/pub/GSM/LoCosto/PSL1DOC.tar.xz).
+
 The board now executes the application's ST x16 NOR identification, block
 unlock, erase, and word-program operations. It starts with erased NOR outside
 the two verified images, including the four file-system blocks at
@@ -71,8 +81,10 @@ The first scenario sleeps. The second synchronizes the timing unit, performs
 OCP writes to the DRP shared word `0x2ff0` and command register `0x0500`,
 and requests RF script 0 (REG_ON) at guest-supplied DRP address `0x20e4`.
 The functional TPU advances synchronously between programmed quarter-bit
-deadlines. RF script execution remains pending. A subsequent access to DRP
-registers or script memory reports this unresolved dependency.
+deadlines. The independent DRP2 sequencer recognizes the uploaded REG_ON
+implementation, powers its RF regulators and restores 34 receiver control
+words from the guest's SRAM calibration table after 337 quarter-bits. A
+different script upload remains pending and reports its entry on access.
 [TI TPU specifications, section 27](https://www.freecalypso.org/pub/GSM/Calypso/cal207_v1.05.pdf#page=134)
 and [TI LoCosto OCP transfer definitions](https://github.com/WA9ACE/PeekLinux/blob/24327182a829108dc2625a8c6ff4ad6e5e6d5a60/peek-build/m23/L1/layer1/drp/drp_main.c#L267-L382).
 

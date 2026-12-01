@@ -78,6 +78,25 @@ func TestTritonBootTransactions(t *testing.T) {
 	if one(0x1e) != 0x80 {
 		t.Fatal("VBATOK status")
 	}
+	for _, address := range []uint16{0x03, 0x04, 0x0b, 0x0c} {
+		if got := one(address); got != 1 {
+			t.Fatalf("cold RTC date register %#x = %#x, want 1", address, got)
+		}
+	}
+	if got := one(0x15); got != 0x27 {
+		t.Fatalf("cold RTC reset length = %#x, want 0x27", got)
+	}
+	if one(0x11) != 0x80 || one(0x11) != 0x80 {
+		t.Fatal("reading RTC status cleared the power-on reset indication")
+	}
+	tx(2, 0x7f11, true)
+	if one(0x11) != 0x80 {
+		t.Fatal("an unrelated RTC status write changed POWER_UP")
+	}
+	tx(2, 0x8011, true)
+	if one(0x11) != 0 {
+		t.Fatal("RTC status retained the acknowledged POWER_UP flag")
+	}
 	tx(2, 0x1235, false)
 	tx(2, 0x3436, true)
 	tx(1, 0x35, false)
@@ -87,6 +106,13 @@ func TestTritonBootTransactions(t *testing.T) {
 		t.Fatal("packed receive byte order")
 	}
 	tx(2, 0x00ff, true)
+	for _, address := range []uint16{0xf4, 0xf5} {
+		d.chip.regs[0][0xf4], d.chip.regs[0][0xf5] = 0x20, 0x04
+		tx(2, address, true) // The written byte is zero.
+		if one(0xf4) != 0 || one(0xf5) != 0 {
+			t.Fatalf("write to %#x failed to acknowledge both P1 interrupt banks", address)
+		}
+	}
 	if one(0x35) != 0 {
 		t.Fatal("register aliased another page")
 	}
