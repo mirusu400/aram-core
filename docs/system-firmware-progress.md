@@ -153,11 +153,11 @@ with canonical image SHA-256
 
 The S7 entry is `0x00000000`. Its original first ARM word is `0xea000225`; the
 portable interpreter executes that reset branch and reaches `0x0000089c` after
-one retired guest instruction. This is a loader and reset-vector gate only. No
-Motorola SoC, RAM aperture, flash controller, interrupt controller, keypad, or
-display behavior has been inferred from the container, so it is not a handset
-boot claim. The next measured boundary is identifying the C139 processor and
-board address map from independent evidence before executing beyond reset.
+one retired guest instruction. With the 15 normalized S-record segments mapped
+read-only, the interpreter retires one more instruction. The next instruction
+at `0x000008a0` attempts a 16-bit read at `0xfffffd02`. This is also the
+first unmapped address read during C155 startup. The hardware register and
+its reset value require independent evidence.
 
 ## Private Motorola C155 loader/reset gate
 
@@ -174,6 +174,13 @@ boundary: the instruction at `0x00000050` attempts a 16-bit read from
 `0xfffffd02`. The gate leaves that address unmapped instead of inventing a
 device response. No processor identity, physical flash alias, writable RAM,
 interrupt, keypad, or display behavior is claimed.
+
+For either build, obtain the package with `motorola.Inspect(set)` and call
+`motorola.ProbeStartup(ctx, set, pkg, budget)` with a budget from 1 through
+1,000,000 retired instructions. The probe enters ARM supervisor mode with IRQ
+and FIQ masked and maps the S-record segments at their declared addresses.
+The result includes the retired count in `CPU.Instructions` and the causal
+instruction address in `Fault.PC` for a rejected access.
 
 ## Private Motorola V60s flat-JTAG evidence gate
 

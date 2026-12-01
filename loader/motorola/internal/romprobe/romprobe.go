@@ -1,0 +1,91 @@
+// Package romprobe executes a bounded startup trace over read-only image segments.
+package romprobe
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+
+	"github.com/mirusu400/aram-core/cpu"
+	"github.com/mirusu400/aram-core/cpu/interpreter"
+	"github.com/mirusu400/aram-core/system"
+)
+
+const MaxInstructions = 1_000_000
+
+type Segment struct {
+	Address uint32
+	Bytes   []byte
+}
+
+// Fault attributes the first rejected physical bus access to its guest instruction.
+// Value is the little-endian value of a rejected store.
+type Fault struct {
+	PC, Address, Value uint32
+	Width              int
+	Permission         cpu.Permissions
+	Mode               cpu.Mode
+	cause              error
+}
+
+func (f *Fault) Error() string { return fmt.Sprintf("guest PC %#x: %v", f.PC, f.cause) }
+func (f *Fault) Unwrap() error { return f.cause }
+
+// ExternalAbort keeps the diagnostic stop visible to the host before the CPU
+// can vector into a guest data- or prefetch-abort handler.
+func (f *Fault) ExternalAbort() bool { return false }
+
+type Result struct {
+	CPU   cpu.Result
+	Fault *Fault
+}
+
+// Run starts a fresh ARM interpreter in supervisor mode with IRQ/FIQ masked.
+// CPU contains the backend's stop reason and retired count. Setup errors are
+// returned separately. The model-specific caller supplies the image's ARM entry.
+func Run(ctx context.Context, segments []Segment, entry uint32, budget uint64) (Result, error) {
+	if ctx == nil || budget == 0 || budget > MaxInstructions || entry&3 != 0 || len(segments) == 0 {
+		return Result{}, fmt.Errorf("invalid ROM probe context, budget, entry, or segments")
+	}
+	bus := system.NewBus()
+	for index, seg := range segments {
+		if err := ctx.Err(); err != nil {
+			return Result{}, err
+		}
+		if err := bus.MapROM(fmt.Sprintf("rom-%d", index), seg.Address, seg.Bytes); err != nil {
+			return Result{}, err
+		}
+	}
+	core := interpreter.New()
+	defer core.Close()
+	if err := core.AttachSystemBus(diagnosticBus{bus}); err != nil {
+		return Result{}, err
+	}
+	if err := core.WriteRegister(cpu.RegisterCPSR, 0xd3); err != nil {
+		return Result{}, err
+	}
+	result := Result{CPU: core.Run(ctx, entry, cpu.ModeARM, budget)}
+	errors.As(result.CPU.Err, &result.Fault)
+	return result, nil
+}
+
+// Only expose the scalar bus interface, so every guest access reaches the
+// context-bearing methods even when the interpreter enables its cache.
+type diagnosticBus struct{ cpu.MemoryBus }
+
+func (b diagnosticBus) ReadContext(c cpu.MemoryAccessContext, addr uint32, dst []byte, perm cpu.Permissions) error {
+	if err := b.Read(addr, dst, perm); err != nil {
+		return &Fault{PC: c.InstructionAddress, Address: addr, Mode: c.Mode, Width: len(dst), Permission: perm, cause: err}
+	}
+	return nil
+}
+
+func (b diagnosticBus) WriteContext(c cpu.MemoryAccessContext, addr uint32, src []byte, perm cpu.Permissions) error {
+	if err := b.Write(addr, src, perm); err != nil {
+		var word [4]byte
+		copy(word[:], src)
+		return &Fault{PC: c.InstructionAddress, Address: addr, Mode: c.Mode, Width: len(src), Permission: perm, Value: binary.LittleEndian.Uint32(word[:]), cause: err}
+	}
+	return nil
+}
