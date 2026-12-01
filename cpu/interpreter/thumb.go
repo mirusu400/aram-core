@@ -585,7 +585,7 @@ func (b *Backend) runThumbBatch(limit uint64) (uint64, *cpu.StopReason, error) {
 				if readErr != nil {
 					return executed, nil, readErr
 				}
-				b.branchExchange(value)
+				b.loadPC(value)
 				address += 4
 			}
 			b.regs[cpu.RegisterSP] = start + (address - first)

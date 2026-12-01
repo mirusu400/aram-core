@@ -10,7 +10,7 @@ import (
 
 // NOR models the C139 top-boot and C155 bottom-boot parallel flash devices.
 // The private array survives a guest reset. Program and erase complete
-// synchronously. Only the read-array and status read modes are implemented.
+// synchronously. Identifier mode is supported on the C139 C3.
 type NOR struct {
 	array         []byte
 	unlocked      map[uint32]bool
@@ -19,9 +19,9 @@ type NOR struct {
 }
 
 type norPartition struct {
-	status     byte
-	readStatus bool
-	setup      byte
+	status   byte
+	readMode byte
+	setup    byte
 }
 
 const norReady = 0x80
@@ -63,7 +63,22 @@ func (n *NOR) Read(offset uint32, width system.Width) (uint32, error) {
 		return 0, fmt.Errorf("invalid NOR read offset %#x", offset)
 	}
 	part := &n.parts[offset/n.partitionSize]
-	if part.readStatus {
+	if part.readMode == 0x90 {
+		word, err := n.identifier(offset &^ 1)
+		if err != nil {
+			return 0, err
+		}
+		switch width {
+		case system.Width8:
+			return uint32(byte(word >> (8 * (offset & 1)))), nil
+		case system.Width16:
+			return uint32(word), nil
+		default:
+			high, err := n.identifier(offset + 2)
+			return uint32(word) | uint32(high)<<16, err
+		}
+	}
+	if part.readMode == 0x70 {
 		// The status word is presented on DQ7:0 of each x16 bus cycle.
 		switch {
 		case width == system.Width32:
@@ -81,6 +96,28 @@ func (n *NOR) Read(offset uint32, width system.Width) (uint32, error) {
 		return uint32(binary.LittleEndian.Uint16(n.array[offset:])), nil
 	default:
 		return binary.LittleEndian.Uint32(n.array[offset:]), nil
+	}
+}
+
+// C3 datasheet table 6 and figure 6 use x16 word offsets relative to a block.
+func (n *NOR) identifier(offset uint32) (uint16, error) {
+	base, _ := n.block(offset)
+	switch (offset - base) / 2 {
+	case 0:
+		return 0x89, nil
+	case 1:
+		return 0x88c4, nil // 32-Mbit top boot
+	case 2:
+		if n.unlocked[base] {
+			return 0, nil
+		}
+		return 1, nil
+	case 0x80:
+		return 0xfffe, nil // factory portion locked, user portion unlocked
+	case 0x85, 0x86, 0x87, 0x88:
+		return 0xffff, nil // factory-erased user portion
+	default:
+		return 0, fmt.Errorf("unavailable C3 identifier word at %#x", offset)
 	}
 }
 
@@ -143,14 +180,19 @@ func (n *NOR) Write(offset uint32, width system.Width, value uint32) error {
 			}
 			binary.LittleEndian.PutUint16(n.array[offset:], uint16(value))
 		}
-		part.setup, part.readStatus = 0, true
+		part.setup, part.readMode = 0, 0x70
 		return nil
 	}
 	switch command {
 	case 0xff:
-		part.readStatus = false
+		part.readMode = 0
 	case 0x70:
-		part.readStatus = true
+		part.readMode = 0x70
+	case 0x90:
+		if len(n.parts) != 1 {
+			return fmt.Errorf("unsupported W30 identifier command")
+		}
+		part.readMode = 0x90
 	case 0x50:
 		part.status = norReady
 	case 0x60, 0x20, 0x40:

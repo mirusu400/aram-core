@@ -64,3 +64,22 @@ The exact application retires 815,429 instructions before reading the TPU
 control register at `0xfffff000`, from Thumb PC `0x061bb3ec`.
 [TI DRP2 register definitions](https://github.com/WA9ACE/PeekLinux/blob/24327182a829108dc2625a8c6ff4ad6e5e6d5a60/peek-build/m23/L1/layer1/drp/drp_api.h)
 and [TI DRP initialization and eFuse handling](https://github.com/WA9ACE/PeekLinux/blob/24327182a829108dc2625a8c6ff4ad6e5e6d5a60/peek-build/m23/L1/layer1/drp/drp_main.c#L5020-L5116).
+
+The guest programs the LoCosto timing and processing unit (TPU) through
+`0xfffff000` and its banked 512-word scenario window at `0xffff9000`.
+The first scenario sleeps. The second synchronizes the timing unit, performs
+OCP writes to the DRP shared word `0x2ff0` and command register `0x0500`,
+and requests RF script 0 (REG_ON) at guest-supplied DRP address `0x20e4`.
+The functional TPU advances synchronously between programmed quarter-bit
+deadlines. RF script execution remains pending. A subsequent access to DRP
+registers or script memory reports this unresolved dependency.
+[TI TPU specifications, section 27](https://www.freecalypso.org/pub/GSM/Calypso/cal207_v1.05.pdf#page=134)
+and [TI LoCosto OCP transfer definitions](https://github.com/WA9ACE/PeekLinux/blob/24327182a829108dc2625a8c6ff4ad6e5e6d5a60/peek-build/m23/L1/layer1/drp/drp_main.c#L267-L382).
+
+The ARM continues DSP patch initialization independently. At Thumb PC
+`0x061ba530`, after 835,724 instructions, it reads a 16-bit DSP patch header
+from address zero. The first slot in the six-element patch pointer table is
+NULL. This data access would read the chip boot ROM's reset-vector halfword.
+The application downloads provide no boot ROM for this address. The SROM
+distributed with PeekLinux maps separately at `0x08050000`. No panel
+transaction has occurred at the observed stop.

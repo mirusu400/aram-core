@@ -101,8 +101,8 @@ func TestPrivateExactReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if board.CPU.Reason != cpu.StopFault || board.CPU.Instructions != 815429 ||
-		board.Fault == nil || board.Fault.PC != 0x061bb3ec || board.Fault.Address != 0xfffff000 ||
+	if board.CPU.Reason != cpu.StopFault || board.CPU.Instructions != 835724 ||
+		board.Fault == nil || board.Fault.PC != 0x061ba530 || board.Fault.Address != 0 ||
 		board.Fault.Width != 2 || board.Fault.Permission != cpu.PermissionRead ||
 		board.Screen != nil || board.PixelWrites != 0 {
 		t.Fatalf("unexpected F3 board stop: %+v, fault %+v", board.CPU, board.Fault)
