@@ -8,6 +8,32 @@ import (
 	"github.com/mirusu400/aram-core/system"
 )
 
+func TestC155FlashPartitions(t *testing.T) {
+	source := bytes.Repeat([]byte{0xff}, 8<<20)
+	source[0], source[1] = 0x71, 0x47
+	n, err := NewC155NOR(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []uint32{0x60, 0xd0, 0x50, 0x40, 0x0210} {
+		if err := n.Write(0x7e0000, system.Width16, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for at, want := range map[uint32]uint32{0: 0x4771, 0x7e0000: 0x80} {
+		got, err := n.Read(at, system.Width16)
+		if err != nil || got != want {
+			t.Fatalf("at %#x got %#x %v", at, got, err)
+		}
+	}
+	for at, want := range map[uint32]uint32{0x3fff: 0x2000, 0xffff: 0x2000, 0x10000: 0x10000, 0x7fe000: 0x10000} {
+		_, sz := n.block(at)
+		if sz != want {
+			t.Fatalf("wrong block size %#x for %#x", sz, at)
+		}
+	}
+}
+
 func TestC139NORBootProgram(t *testing.T) {
 	const addr = 0x370004
 	source := bytes.Repeat([]byte{0xff}, 4<<20)

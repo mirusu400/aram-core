@@ -115,7 +115,7 @@ func (d *IotaSPI) command(word uint16) error {
 			d.regs[0][27] = 0 // reading interrupt status acknowledges it
 		case d.page == 0 && (addr == 31 || addr == 30 || addr == 24 || addr == 26 || addr == 28 || addr == 29):
 			d.nextRX = d.regs[0][addr] << 6
-		case d.page == 1 && (addr == 30 || addr == 31 || addr == 29 || addr == 23 || addr == 20 || addr == 13):
+		case d.page == 1 && (addr == 30 || addr == 31 || addr == 29 || addr == 23 || addr == 24 || addr == 20 || addr == 13):
 			d.nextRX = d.regs[1][addr] << 6
 		default:
 			return fmt.Errorf("unsupported Iota read page %d register %d", d.page, addr)
@@ -186,7 +186,7 @@ func (d *IotaSPI) command(word uint16) error {
 				d.enabled |= mask
 			}
 		}
-	case d.page == 1 && (addr == 30 || addr == 31 || addr == 29 || addr == 23 || addr == 21 || addr == 13):
+	case d.page == 1 && (addr == 30 || addr == 31 || addr == 29 || addr == 23 || addr == 24 || addr == 21 || addr == 13):
 		d.regs[1][addr] = val
 	default:
 		return fmt.Errorf("unsupported Iota write page %d register %d value %#x", d.page, addr, val)
