@@ -2,7 +2,6 @@ package f3
 
 import (
 	"context"
-	"encoding/binary"
 	"fmt"
 	"image"
 
@@ -122,9 +121,8 @@ func (b boardBus) Read(addr uint32, data []byte, perm cpu.Permissions) error {
 	return b.Bus.Read(flashBusAddress(addr, len(data)), data, perm)
 }
 
-// REG_ON runs on the RF processor independently of the ARM. Its analog
-// effects and completion are unresolved. Any subsequent ARM or TPU access
-// to DRP state must stop before returning a stale register or shared RAM word.
+// REG_ON runs independently of the ARM. Until completion, accesses that
+// depend on its intermediate RF state cannot return a stale value.
 func (b boardBus) checkDRP(addr uint32) error {
 	if addr >= 0xffff0000 && addr < 0xffff5000 && b.drp.regOnPC != 0 {
 		return fmt.Errorf("pending DRP2 REG_ON at %#x (first instruction %#08x)", b.drp.regOnPC, b.drp.regOnIR)
@@ -140,11 +138,7 @@ func (b boardBus) Write(addr uint32, data []byte, perm cpu.Permissions) error {
 		return err
 	}
 	if addr == 0xffff0500 && b.drp.regOnPC != 0 {
-		var word [4]byte
-		if err := b.Bus.Read(0xffff0000+b.drp.regOnPC, word[:], cpu.PermissionRead); err != nil {
-			return err
-		}
-		b.drp.regOnIR = binary.LittleEndian.Uint32(word[:])
+		return b.drp.dispatchRegOn(b.Bus)
 	}
 	// The sequencer can issue bus transactions after the MCU store completes.
 	if addr == tpuControlBase {
