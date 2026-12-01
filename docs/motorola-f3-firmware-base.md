@@ -81,8 +81,18 @@ The ARM continues DSP patch initialization independently. At Thumb PC
 from address zero. The first slot in the six-element patch pointer table is
 NULL. This data access would read the chip boot ROM's reset-vector halfword.
 The application downloads provide no boot ROM for this address. The SROM
-distributed with PeekLinux maps separately at `0x08050000`. No panel
-transaction has occurred at the observed stop.
+distributed with PeekLinux maps separately at `0x08050000`.
+
+The documented ARM reset branch has a nonzero displacement into the 64 KiB
+boot ROM. For this single halfword read, the board runs all 16,381 candidate
+displacements in a separate interpreter. It permits only interrupt-masked
+Thumb execution, identical passive bus accesses, and a byte-identical final
+CPU context for every candidate. The guest's five instructions compare the
+halfword, follow its rejection path, and restore the saved register from the
+stack. If the proof fails or the caller's budget ends inside the interval, the
+board reports the original fault. The concrete-vector and proven paths both
+reach the ARM clock-gate request at `0xfffffd00`, Thumb PC `0x061c8100`,
+after 1,130,593 retired instructions. The panel has received no refresh.
 
 `BootBoardWithBootROM` accepts a local 32-byte LoCosto vector capture or
 the first eight vector words of a 64 KiB local boot ROM image. The caller
@@ -100,7 +110,13 @@ memory controller, selects the MCU's UART, configures 13x asynchronous serial
 mode, and sends trace bytes. The functional unconnected UART drains
 synchronously. TI SWPU092J tables 3-21, 11-26 and chapter 19 describe the
 TIPB width adapter, CS2 control and UART wrapper. In a compatibility run
-using the published Peek vectors, the F3 application retired 1,130,593
-instructions and cleared the BIG_SLEEP bit from ARM PC `0x061c8100`.
-The clock-gate write marks the point where the guest waits for a wake event.
+using the published Peek vectors, the F3 application retired 1,130,594
+instructions including the store that cleared the BIG_SLEEP bit from ARM PC `0x061c8100`.
+The ARM remains at the following instruction while the board clock advances.
+The functional timebase uses one 52 MHz tick per instruction, 48 ticks per
+GSM quarter-bit and 5,000 quarter-bits per frame. The LoCosto TPU masks
+all three interrupt outputs at reset. At the first sleep, the firmware
+has enabled frame events at the main interrupt controller and kept them
+masked at the TPU itself. The ABB I2C interrupt also remains deasserted.
+A two-million-tick run has no panel refresh.
 [Peek board's captured ROM vectors](https://github.com/WA9ACE/PeekLinux/blob/24327182a829108dc2625a8c6ff4ad6e5e6d5a60/qemu/hw/peek.c).

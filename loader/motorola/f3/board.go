@@ -73,10 +73,17 @@ func bootBoard(ctx context.Context, set firmwareset.Set, pkg Package, budget uin
 	if err = bus.MapRAM("locosto-dsp-api", 0xffd00000, 16*1024*2); err != nil {
 		return BoardResult{}, err
 	}
-	if err = mapLoCostoResetDevices(bus); err != nil {
+	clock := &locoClock{}
+	if err = clock.Reset(); err != nil {
 		return BoardResult{}, err
 	}
-	if err = mapTritonI2C(bus); err != nil {
+	if err = bus.MapMMIO("locosto-inth", 0xfffffa00, 0x60, clock); err != nil {
+		return BoardResult{}, err
+	}
+	if err = mapLoCostoResetDevices(bus, clock); err != nil {
+		return BoardResult{}, err
+	}
+	if clock.i2c, err = mapTritonI2C(bus); err != nil {
 		return BoardResult{}, err
 	}
 	if err = mapLoCostoUART(bus); err != nil {
@@ -90,7 +97,9 @@ func bootBoard(ctx context.Context, set firmwareset.Set, pkg Package, budget uin
 	if err != nil {
 		return BoardResult{}, err
 	}
-	trace, err := romprobe.RunBus(ctx, boardBus{bus, tpu, drp}, layout.Reset.ResetAddress, budget)
+	clock.tpu, clock.drp = tpu, drp
+	tpu.clock = clock
+	trace, err := runF3Board(ctx, boardBus{bus, tpu, drp}, layout.Reset.ResetAddress, budget, vectors != nil, clock)
 	result := BoardResult{StartupTrace: trace, EPDRefreshes: epd.Refreshes(), EPDBanks: epd.Banks(), UnplacedElectrodes: epd.Unplaced()}
 	if result.UnplacedElectrodes == [8]uint32{} && epd.hasContent() {
 		result.Screen = epd.Snapshot()
@@ -118,7 +127,13 @@ func (b boardBus) Read(addr uint32, data []byte, perm cpu.Permissions) error {
 	if err := b.checkDRP(addr); err != nil {
 		return err
 	}
-	return b.Bus.Read(flashBusAddress(addr, len(data)), data, perm)
+	if err := b.Bus.Read(flashBusAddress(addr, len(data)), data, perm); err != nil {
+		return fetchExceptionVector(addr, data, perm, err)
+	}
+	if addr >= tritonI2CBase && addr < tritonI2CBase+0x20 {
+		return b.tpu.clock.sampleI2C()
+	}
+	return nil
 }
 
 // REG_ON runs independently of the ARM. Until completion, accesses that
@@ -139,6 +154,9 @@ func (b boardBus) Write(addr uint32, data []byte, perm cpu.Permissions) error {
 	}
 	if addr == 0xffff0500 && b.drp.regOnPC != 0 {
 		return b.drp.dispatchRegOn(b.Bus)
+	}
+	if addr >= tritonI2CBase && addr < tritonI2CBase+0x20 {
+		return b.tpu.clock.sampleI2C()
 	}
 	// The sequencer can issue bus transactions after the MCU store completes.
 	if addr == tpuControlBase {

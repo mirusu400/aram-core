@@ -4,6 +4,7 @@ package f3
 
 import (
 	"context"
+	"encoding/binary"
 	"errors"
 	"os"
 	"path/filepath"
@@ -101,11 +102,30 @@ func TestPrivateExactReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if board.CPU.Reason != cpu.StopFault || board.CPU.Instructions != 835724 ||
-		board.Fault == nil || board.Fault.PC != 0x061ba530 || board.Fault.Address != 0 ||
-		board.Fault.Width != 2 || board.Fault.Permission != cpu.PermissionRead ||
-		board.Screen != nil || board.PixelWrites != 0 {
+	if board.CPU.Reason != cpu.StopBudget || board.CPU.Instructions != 1130594 || board.Elapsed != 2_000_000 ||
+		board.Fault != nil || board.CPU.PC != 0x061c8104 ||
+		board.Screen != nil || board.PixelWrites != 0 || board.EPDRefreshes != 0 || board.EPDBanks != [8]uint32{} {
 		t.Fatalf("unexpected F3 board stop: %+v, fault %+v", board.CPU, board.Fault)
+	}
+	// Partial instruction budgets cannot expose a made-up intermediate R5.
+	const before = 835724
+	partial, err := BootBoard(context.Background(), set, pkg, before+4)
+	if err != nil || partial.Fault == nil || partial.Fault.PC != 0x061ba530 || partial.CPU.Instructions != before {
+		t.Fatalf("interrupted proof %+v, %v", partial.CPU, err)
+	}
+	joined, err := BootBoard(context.Background(), set, pkg, before+5)
+	if err != nil || joined.CPU.Reason != cpu.StopBudget || joined.CPU.PC != 0x061c3d4a || joined.CPU.Instructions != before+5 || joined.Elapsed != before+5 {
+		t.Fatalf("common boundary %+v, %v", joined.CPU, err)
+	}
+	// Compare with a concrete architectural input in the test harness.
+	vectors := make([]byte, BootVectorSize)
+	binary.LittleEndian.PutUint32(vectors, 0xea003ffd)
+	for offset := 4; offset < len(vectors); offset += 4 {
+		binary.LittleEndian.PutUint32(vectors[offset:], 0xe28ff302)
+	}
+	concrete, err := BootBoardWithBootROM(context.Background(), set, pkg, 2_000_000, vectors)
+	if err != nil || concrete.Fault != nil || concrete.CPU != board.CPU || concrete.Elapsed != board.Elapsed {
+		t.Fatalf("concrete guest execution diverged: %+v vs %+v (%v)", concrete.CPU, board.CPU, err)
 	}
 	if vectorPath := os.Getenv("ARAM_MOTOROLA_F3_BOOT_ROM"); vectorPath != "" {
 		rom, err := os.ReadFile(vectorPath)
@@ -116,8 +136,8 @@ func TestPrivateExactReference(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if withROM.CPU.Instructions <= board.CPU.Instructions {
-			t.Fatalf("supplied boot vectors did not pass patch-list probe: %+v", withROM.CPU)
+		if withROM.Fault != nil || withROM.CPU != board.CPU || withROM.Elapsed != board.Elapsed {
+			t.Fatalf("supplied boot vectors diverged after patch-list probe: %+v", withROM.CPU)
 		}
 		t.Logf("with caller-supplied LoCosto vectors: %+v", withROM.CPU)
 	}
