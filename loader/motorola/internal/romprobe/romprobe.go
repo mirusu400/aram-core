@@ -65,7 +65,7 @@ func Run(ctx context.Context, segments []Segment, entry uint32, budget uint64) (
 
 // RunBus starts an ARM reset trace on an already configured board. Rejected
 // accesses carry the issuing instruction's address, including Thumb accesses.
-func RunBus(ctx context.Context, bus *system.Bus, entry uint32, budget uint64) (Result, error) {
+func RunBus(ctx context.Context, bus cpu.MemoryBus, entry uint32, budget uint64) (Result, error) {
 	if ctx == nil || bus == nil || budget == 0 || budget > MaxBoardInstructions || entry&3 != 0 {
 		return Result{}, fmt.Errorf("invalid board context, bus, entry, or budget")
 	}

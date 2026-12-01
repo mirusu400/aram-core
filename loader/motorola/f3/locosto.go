@@ -20,9 +20,15 @@ func (d *resetRegisters) Reset() error { clear(d.latched); d.watchdogKeyed = fal
 
 // Unimplemented addresses and access widths cause a bus fault.
 func resetRegister(addr uint32, width system.Width) bool {
+	if width == system.Width8 {
+		switch addr {
+		case 0xfffffd04, 0xfffef020, 0xfffe926d, 0xfffe921c, 0xfffef184:
+			return true // DSP reset, debug selector and pad mux
+		}
+	}
 	if width == system.Width32 {
 		switch addr {
-		case 0x09700010, 0x09900030, 0x09e00010, 0xfffef01c, 0xfffef158, 0xfffffb04, 0xfffffb10:
+		case 0x09700010, 0x09900030, 0x09e00010, 0xfffef01c, 0xfffef158, 0xfffef17c, 0xfffffb04, 0xfffffb10:
 			return true
 		}
 	}
@@ -38,7 +44,7 @@ func resetRegister(addr uint32, width system.Width) bool {
 		return true // secure IRQ levels 0..4
 	}
 	switch addr {
-	case 0xffff9800, 0xffffff08, 0xfffff804, 0xfffff884,
+	case 0xffff9800, 0xffffff08, 0xfffff804, 0xfffff884, 0xffffa810, 0xfffe0806,
 		0xfffffd00, 0xfffffd02, 0xfffffd0c, 0xfffffd0e, 0xfffffd10,
 		0xfffffa00, 0xfffffa02, 0xfffffa08, 0xfffffa0a, 0xfffffa14,
 		0xfffffa80, 0xfffffa88, 0xfffffa94,
@@ -133,6 +139,8 @@ func mapLoCostoResetDevices(bus *system.Bus) error {
 		{"io-config", 0xfffef01c, 4}, {"pin-mux", 0xfffef100, 0xe8}, {"dpll", 0xffff9800, 2},
 		{"dma", 0xffffe800, 0x40c}, {"watchdog", 0xfffff804, 2}, {"secure-watchdog", 0xfffff884, 2},
 		{"rhea", 0xfffff900, 6}, {"irq", 0xfffffa00, 0x60}, {"secure-irq", 0xfffffa80, 0x2a},
+		{"usim-irq-mask", 0xffffa810, 2}, {"drp-rx-irq-mask", 0xfffe0806, 2},
+		{"chip-debug", 0xfffef020, 1}, {"debug-test-select", 0xfffe921c, 1}, {"debug-view", 0xfffe926d, 1},
 		{"memif", 0xfffffb00, 0x30}, {"clock", 0xfffffd00, 0x12}, {"mpu", 0xffffff08, 2},
 	} {
 		d := &resetRegisters{base: b.base, latched: make(map[uint32]uint32)}
