@@ -31,6 +31,13 @@ func TestIotaMCUPort(t *testing.T) {
 	write(0, 0x31)
 	write(2, 1)
 	send(1<<6|2, write16) // USP page 0
+	// Vbat and the other ADC channel outputs are read-only.
+	for addr := uint32(15); addr <= 22; addr++ {
+		send(0x155<<6|addr<<1, write16)
+		send(addr<<1|1, read16)
+		send(addr<<1|1, read16)
+		read(0xc, 0)
+	}
 	send(31<<1|1, read16)
 	read(0xc, 0)
 	send(31<<1|1, read16)

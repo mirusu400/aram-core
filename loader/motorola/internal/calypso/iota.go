@@ -113,7 +113,7 @@ func (d *IotaSPI) command(word uint16) error {
 		case addr == 27:
 			d.nextRX = d.regs[0][27] << 6
 			d.regs[0][27] = 0 // reading interrupt status acknowledges it
-		case d.page == 0 && (addr == 31 || addr == 30 || addr == 24 || addr == 26 || addr == 28 || addr == 29):
+		case d.page == 0 && (addr >= 15 && addr <= 22 || addr == 31 || addr == 30 || addr == 24 || addr == 26 || addr == 28 || addr == 29):
 			d.nextRX = d.regs[0][addr] << 6
 		case d.page == 1 && (addr == 30 || addr == 31 || addr == 29 || addr == 23 || addr == 24 || addr == 20 || addr == 13):
 			d.nextRX = d.regs[1][addr] << 6
@@ -142,6 +142,10 @@ func (d *IotaSPI) command(word uint16) error {
 		return nil
 	}
 	switch {
+	case d.page == 0 && addr >= 15 && addr <= 22:
+		// The ADC owns these result registers. A serial write does not
+		// replace a converted sample (SWRS021 section 5.3.2).
+		return nil
 	case d.page == 0 && addr == 30:
 		// DEVOFF arms the power sequencer. Stopping here preserves the
 		// distinction between a requested shutdown and a running handset.
