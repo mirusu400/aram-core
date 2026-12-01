@@ -73,7 +73,9 @@ func (u *UART) Read(offset uint32, width system.Width) (uint32, error) {
 	case 3:
 		return uint32(u.lcr), nil
 	case 4:
-		if u.lcr != 0xbf { return uint32(u.mcr), nil }
+		if u.lcr != 0xbf {
+			return uint32(u.mcr), nil
+		}
 	case 5:
 		if u.lcr != 0xbf {
 			return 0x60, nil // both TX stages empty, RX data-ready clear
@@ -81,7 +83,9 @@ func (u *UART) Read(offset uint32, width system.Width) (uint32, error) {
 	case 8:
 		return uint32(u.mdr), nil
 	case 6:
-		if u.efr&0x10 != 0 && u.mcr&0x40 != 0 { return uint32(u.tcr),nil }
+		if u.efr&0x10 != 0 && u.mcr&0x40 != 0 {
+			return uint32(u.tcr), nil
+		}
 	case 0x10:
 		return uint32(u.scr), nil
 	}
@@ -136,7 +140,9 @@ func (u *UART) Write(offset uint32, width system.Width, value uint32) error {
 		return nil
 	case 4:
 		if u.lcr != 0xbf {
-			if u.efr&0x10 == 0 { b = u.mcr&0xe0 | b&0x1f }
+			if u.efr&0x10 == 0 {
+				b = u.mcr&0xe0 | b&0x1f
+			}
 			u.mcr = b
 			return nil
 		}
