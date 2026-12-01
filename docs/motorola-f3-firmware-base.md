@@ -83,3 +83,14 @@ NULL. This data access would read the chip boot ROM's reset-vector halfword.
 The application downloads provide no boot ROM for this address. The SROM
 distributed with PeekLinux maps separately at `0x08050000`. No panel
 transaction has occurred at the observed stop.
+
+`BootBoardWithBootROM` accepts a local 32-byte LoCosto vector capture or
+the first eight vector words of a 64 KiB local boot ROM image. The caller
+supplies the chip revision and provenance by choosing the input. Validation
+checks the ARM reset branch lands in the ROM and all seven exception vectors
+redirect to internal SRAM. The boot area and the physical boot ROM alias
+expose precisely these bytes at `0x00000000` and `0x09000000`. To exercise
+this optional path in the private test, set `ARAM_MOTOROLA_F3_BOOT_ROM`.
+TI's LoCosto Technical Reference Manual SWPU092J covers the two aliases in
+table 7-4, protected ROM accesses in §7.3.4, and the vector layout in §30.4.6.
+[TI LoCosto reference documentation archive](https://www.freecalypso.org/pub/GSM/LoCosto/FGW/).
