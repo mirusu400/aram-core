@@ -16,6 +16,7 @@ const mcuFrameTicks = 5000 * ticksPerQBit
 // IRQ28 is the dedicated ABB I2C controller's level-sensitive interrupt.
 
 type locoClock struct {
+	watchdogs          [2]*locoWatchdog
 	halt               *system.CPUHaltLine
 	gated              bool
 	cpu                system.InterruptLineSink
@@ -96,6 +97,13 @@ func (c *locoClock) pending() uint32 {
 }
 
 func (c *locoClock) Advance(ticks uint64) error {
+	for _, w := range c.watchdogs {
+		if w != nil {
+			if err := w.Advance(ticks); err != nil {
+				return err
+			}
+		}
+	}
 	if c.tpu != nil && c.tpu.ctrl&0x401 == 0x400 {
 		c.phase += ticks
 		if c.phase >= mcuFrameTicks {
@@ -119,6 +127,11 @@ func (c *locoClock) Advance(ticks uint64) error {
 // CanProveReadOnly reports whether a short, read-only guest sequence can be
 // replayed without a clock transition changing its architectural inputs.
 func (c *locoClock) CanProveReadOnly(ticks uint64) bool {
+	for _, w := range c.watchdogs {
+		if w != nil && w.active && ticks >= w.ticks {
+			return false
+		}
+	}
 	if c.gated || c.source != [2]int{-1, -1} || c.pending()&^c.mask != 0 {
 		return false
 	}

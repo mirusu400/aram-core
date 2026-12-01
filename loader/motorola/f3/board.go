@@ -88,6 +88,11 @@ func bootBoard(ctx context.Context, set firmwareset.Set, pkg Package, budget uin
 	if clock.i2c, err = mapTritonI2C(bus); err != nil {
 		return BoardResult{}, err
 	}
+	keys := &locoKeypad{}
+	keys.Reset()
+	if err = bus.MapMMIO("locosto-keypad", 0xfffeb800, 0x1a, keys); err != nil {
+		return BoardResult{}, err
+	}
 	if err = mapLoCostoUART(bus); err != nil {
 		return BoardResult{}, err
 	}
