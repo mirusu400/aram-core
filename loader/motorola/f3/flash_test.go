@@ -88,3 +88,29 @@ func TestDRPLoader(t *testing.T) {
 		t.Fatal("undefined register returned data")
 	}
 }
+
+func TestFlashProtectionRegister(t *testing.T) {
+	f := newBootFlash()
+	const bank = 0x80000
+	if err := f.Write(bank, system.Width16, 0x90); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		off   uint32
+		width system.Width
+		want  uint32
+	}{
+		{bank + 0x100, system.Width16, 2}, {bank + 0x101, system.Width8, 0},
+		{0x100, system.Width16, 0xffff},
+	} {
+		got, err := f.Read(tc.off, tc.width)
+		if err != nil || got != tc.want {
+			t.Fatalf("offset %#x: got %#x, want %#x, err=%v", tc.off, got, tc.want, err)
+		}
+	}
+	for _, off := range []uint32{bank + 0x102, bank + 0x108, bank + 0x10a, bank + 0x118, bank + 0x11a} {
+		if _, err := f.Read(off, system.Width16); err == nil {
+			t.Fatalf("no source for signature at %#x", off)
+		}
+	}
+}
