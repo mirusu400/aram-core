@@ -9,6 +9,7 @@ import (
 // clock. At the 52 MHz MCU configuration used by both images a GSM frame
 // (60/13 ms) spans 240000 cycles. Virtual time uses one cycle per instruction.
 type BootClock struct {
+	halt           *system.CPUHaltLine
 	resetBanks     []*registerBank
 	resetControl   *registerBank
 	wdog           *registerBank
@@ -29,6 +30,7 @@ type BootClock struct {
 
 func NewBootClock(iota *IotaSPI) *BootClock                   { return &BootClock{iota: iota} }
 func (c *BootClock) ConnectCPU(core system.InterruptLineSink) { c.cpu = core }
+func (c *BootClock) ConnectCPUHalt(h *system.CPUHaltLine)     { c.halt = h }
 func (c *BootClock) Advance(retired uint64) error {
 	c.elapsed += retired
 	// Release the power key after a one-second press. Both the PMIC and key
@@ -128,6 +130,9 @@ func (c *BootClock) updateIRQ() error {
 				c.irqActive = true
 			}
 		}
+	}
+	if c.irqActive {
+		c.resetControl.values[0] |= 1
 	}
 	return c.cpu.SetInterruptLine(cpu.InterruptIRQ, c.irqActive)
 }
