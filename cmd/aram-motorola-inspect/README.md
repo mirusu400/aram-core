@@ -8,9 +8,14 @@ go run ./cmd/aram-motorola-inspect code.bin resource.bin
 go run ./cmd/aram-motorola-inspect --startup 100 firmware.mot
 go run ./cmd/aram-motorola-inspect --screen C139-idle.png firmware.mot
 go run ./cmd/aram-motorola-inspect --boot 60000000 --screen C139-formatting.png firmware.mot
+go run ./cmd/aram-motorola-inspect --screen C155.png --language-pack LP12_C155_0484.mot --flex FLEX_90_61_M304.mot C155_0.4.84.mot
 ```
 
 Place `--` before a relative filename that starts with a dash, for example `--startup 1 -- -firmware.mot`.
+
+C155 build 0.4.84 ships its language pack and carrier configuration (FLEX) in separate S-records. Supply the matching files with `--language-pack` and `--flex` when running the board. Missing partitions power up erased. The base image on its own displays a language-pack error. The JSON report records the SHA-256 of each supplied companion.
+
+For an F3 board run, `--f3-boot-rom PATH` supplies a local 32-byte LoCosto vector capture or the vector table from a 64 KiB chip ROM image. The F3 application and resource files remain required. The loader checks the vector instruction layout. The ROM digest in the report identifies the caller's input. After an electronic-paper refresh the report includes the latched electrode banks and any active outputs whose positions are unknown.
 
 The command validates the container or vector structure and matches the complete input hashes against the built-in profiles for C139, C155, C215, C350, F3, and V60s. An exact match writes one JSON report to standard output. The `pieces` array gives sizes, SHA-256 digests and zero-based indexes in argument order.
 
