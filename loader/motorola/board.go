@@ -51,6 +51,12 @@ func BootBoard(ctx context.Context, set firmwareset.Set, pkg Package, budget uin
 }
 
 func NewBoard(ctx context.Context, set firmwareset.Set, pkg Package) (*Board, error) {
+	return NewBoardWithPacks(ctx, set, pkg, BoardPacks{})
+}
+
+// NewBoardWithPacks initializes the handset flash from its main software and
+// exact service packs before executing the reset vector.
+func NewBoardWithPacks(ctx context.Context, set firmwareset.Set, pkg Package, packs BoardPacks) (*Board, error) {
 	if ctx == nil {
 		return nil, fmt.Errorf("missing Compal board context")
 	}
@@ -75,6 +81,9 @@ func NewBoard(ctx context.Context, set firmwareset.Set, pkg Package) (*Board, er
 			return nil, fmt.Errorf("image exceeds onboard flash")
 		}
 		copy(flash[seg.Address:], seg.Bytes)
+	}
+	if err = packs.load(ctx, profile, im, flash); err != nil {
+		return nil, err
 	}
 	bus := system.NewBus()
 	newFlash := calypso.NewNOR
