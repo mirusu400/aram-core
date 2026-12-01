@@ -8,6 +8,7 @@ import (
 
 	"github.com/mirusu400/aram-core/cpu"
 	"github.com/mirusu400/aram-core/cpu/interpreter"
+	"github.com/mirusu400/aram-core/system"
 )
 
 // HalfwordDomain describes a missing, side-effect-free ROM halfword whose
@@ -83,7 +84,9 @@ func (b *trialBus) Write(uint32, []byte, cpu.Permissions) error {
 // expose passive code or plain memory, and must reject MMIO. No candidate is
 // ever mapped onto the live bus. A short budget retains the original fault.
 func (s *Session) ResolveRead(ctx context.Context, fault *Fault, domain HalfwordDomain, window, remaining uint64, pureRead func(uint32, []byte, cpu.Permissions) error) (*cpu.Result, error) {
-	if ctx == nil || s.core == nil || s.runner != s.core || !s.stopped || pureRead == nil {
+	// Clockless sessions may still wrap the CPU to count retired instructions.
+	_, clocked := s.runner.(*system.ClockedRunner)
+	if ctx == nil || s.core == nil || clocked || !s.stopped || pureRead == nil {
 		return nil, nil
 	}
 	if fault == nil || fault.Address != domain.Address || fault.Width != 2 ||
