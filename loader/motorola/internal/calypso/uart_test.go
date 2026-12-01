@@ -49,9 +49,9 @@ func TestUARTBootBanks(t *testing.T) {
 	write(6, system.Width8, 15)
 	read(6, system.Width8, 15)
 	write(4, system.Width8, 0x0f)
-	if _, err := u.Read(6, system.Width8); err == nil {
-		t.Fatal("TCR visible with access disabled")
-	}
+	read(6, system.Width8, 0) // MSR, not the trigger register
+	write(7, system.Width8, 0xc0)
+	read(7, system.Width8, 0xc0)
 	write(0x10, system.Width8, 0)
 	read(0, system.Width32, 0x03c10200)
 	if err := u.Reset(); err != nil {
