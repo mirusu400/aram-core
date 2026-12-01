@@ -90,8 +90,9 @@ Thumb execution, identical passive bus accesses, and a byte-identical final
 CPU context for every candidate. The guest's five instructions compare the
 halfword, follow its rejection path, and restore the saved register from the
 stack. If the proof fails or the caller's budget ends inside the interval, the
-board reports the original fault. At 836,279 instructions the next guest
-access reads MEMIF at `0xfffffb0e` from Thumb PC `0x061c3dc2`.
+board reports the original fault. The concrete-vector and proven paths both
+reach the ARM clock-gate request at `0xfffffd00`, Thumb PC `0x061c8100`,
+after 1,130,593 retired instructions. The panel has received no refresh.
 
 `BootBoardWithBootROM` accepts a local 32-byte LoCosto vector capture or
 the first eight vector words of a 64 KiB local boot ROM image. The caller
@@ -103,3 +104,13 @@ this optional path in the private test, set `ARAM_MOTOROLA_F3_BOOT_ROM`.
 TI's LoCosto Technical Reference Manual SWPU092J covers the two aliases in
 table 7-4, protected ROM accesses in §7.3.4, and the vector layout in §30.4.6.
 [TI LoCosto reference documentation archive](https://www.freecalypso.org/pub/GSM/LoCosto/FGW/).
+
+With caller-supplied compatible vectors, the application sets up the external
+memory controller, selects the MCU's UART, configures 13x asynchronous serial
+mode, and sends trace bytes. The functional unconnected UART drains
+synchronously. TI SWPU092J tables 3-21, 11-26 and chapter 19 describe the
+TIPB width adapter, CS2 control and UART wrapper. In a compatibility run
+using the published Peek vectors, the F3 application retired 1,130,593
+instructions and cleared the BIG_SLEEP bit from ARM PC `0x061c8100`.
+The clock-gate write marks the point where the guest waits for a wake event.
+[Peek board's captured ROM vectors](https://github.com/WA9ACE/PeekLinux/blob/24327182a829108dc2625a8c6ff4ad6e5e6d5a60/qemu/hw/peek.c).

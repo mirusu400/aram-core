@@ -102,10 +102,10 @@ func TestPrivateExactReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if board.CPU.Reason != cpu.StopFault || board.CPU.Instructions != 836279 ||
-		board.Fault == nil || board.Fault.PC != 0x061c3dc2 || board.Fault.Address != 0xfffffb0e ||
-		board.Fault.Width != 2 || board.Fault.Permission != cpu.PermissionRead ||
-		board.Screen != nil || board.PixelWrites != 0 {
+	if board.CPU.Reason != cpu.StopFault || board.CPU.Instructions != 1130593 || board.Elapsed != board.CPU.Instructions ||
+		board.Fault == nil || board.Fault.PC != 0x061c8100 || board.Fault.Address != 0xfffffd00 ||
+		board.Fault.Width != 2 || board.Fault.Permission != cpu.PermissionWrite ||
+		board.Screen != nil || board.PixelWrites != 0 || board.EPDRefreshes != 0 || board.EPDBanks != [8]uint32{} {
 		t.Fatalf("unexpected F3 board stop: %+v, fault %+v", board.CPU, board.Fault)
 	}
 	// Partial instruction budgets cannot expose a made-up intermediate R5.
@@ -115,7 +115,7 @@ func TestPrivateExactReference(t *testing.T) {
 		t.Fatalf("interrupted proof %+v, %v", partial.CPU, err)
 	}
 	joined, err := BootBoard(context.Background(), set, pkg, before+5)
-	if err != nil || joined.CPU.Reason != cpu.StopBudget || joined.CPU.PC != 0x061c3d4a || joined.CPU.Instructions != before+5 {
+	if err != nil || joined.CPU.Reason != cpu.StopBudget || joined.CPU.PC != 0x061c3d4a || joined.CPU.Instructions != before+5 || joined.Elapsed != before+5 {
 		t.Fatalf("common boundary %+v, %v", joined.CPU, err)
 	}
 	// Compare with a concrete architectural input in the test harness.

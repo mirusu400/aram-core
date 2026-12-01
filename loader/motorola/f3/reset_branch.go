@@ -36,7 +36,7 @@ func runF3Board(ctx context.Context, board boardBus, entry uint32, budget uint64
 	for {
 		result, err := s.Run(ctx, budget-retired)
 		retired += result.CPU.Instructions
-		result.CPU.Instructions = retired
+		result.CPU.Instructions, result.Elapsed = retired, retired
 		if err != nil || result.Fault == nil {
 			return result, err
 		}
@@ -49,7 +49,7 @@ func runF3Board(ctx context.Context, board boardBus, entry uint32, budget uint64
 		if retired == budget {
 			// The common context was reached on the caller's last instruction.
 			proof.Instructions = retired
-			return romprobe.Result{CPU: *proof}, nil
+			return romprobe.Result{CPU: *proof, Elapsed: retired}, nil
 		}
 	}
 }

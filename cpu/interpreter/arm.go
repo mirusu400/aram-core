@@ -94,6 +94,12 @@ func (b *Backend) runARMInstrumented(limit uint64) (uint64, *cpu.StopReason, err
 	var executed uint64
 	var faultsWithoutRetirement uint32
 	for executed < limit && b.mode == cpu.ModeARM {
+		// A board peripheral can stop its own CPU clock during a store.
+		// Leave the successor unexecuted until the clock is restored.
+		if b.stopped.Load() {
+			break
+		}
+
 		if wholeSystem {
 			if b.takePendingInterrupt() {
 				continue
