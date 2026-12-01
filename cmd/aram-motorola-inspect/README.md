@@ -13,7 +13,7 @@ go run ./cmd/aram-motorola-inspect --screen C155.png --language-pack LP12_C155_0
 
 Place `--` before a relative filename that starts with a dash, for example `--startup 1 -- -firmware.mot`.
 
-C155 build 0.4.84 ships its language pack and carrier configuration (FLEX) in separate S-records. Supply the matching files with `--language-pack` and `--flex` when running the board. Missing partitions power up erased. The base image on its own displays a language-pack error. The JSON report records the SHA-256 of each supplied companion.
+C155 build 0.4.84 ships its language pack and carrier configuration (FLEX) in separate S-records. Supply the matching files with `--language-pack` and `--flex` when running the board. With LP12 and FLEX M304, the phone formats its filesystem, restarts, plays the Motorola animation and displays “Вставьте SIM” (Insert SIM). A screen capture with both companions defaults to 340 million virtual ticks. The base image on its own displays a language-pack error. The JSON report records the SHA-256 of each supplied companion.
 
 For an F3 board run, `--f3-boot-rom PATH` supplies a local 32-byte LoCosto vector capture or the vector table from a 64 KiB chip ROM image. The F3 application and resource files remain required. The loader checks the vector instruction layout. The ROM digest in the report identifies the caller's input. After an electronic-paper refresh the report includes the latched electrode banks and any active outputs whose positions are unknown.
 
@@ -27,6 +27,6 @@ For C139, C155, and F3, `--startup N` runs up to N instructions from reset with 
 
 `--boot N` runs the C139, C155, or F3 board from reset for up to one billion virtual ticks. The JSON `board` object reports elapsed ticks, retired CPU instructions, the CPU stop, guest display writes, watchdog resets when present, and dimensions when a frame is available. Time can advance while the CPU clock is gated. A hardware access that the board cannot service ends execution and appears in the report.
 
-`--screen PATH` saves the current guest display to a new PNG. It runs for 220 million virtual ticks by default. Use `--boot N` to capture another point in the boot sequence. On a fresh C139 E86.1.0.01, 60 million ticks shows filesystem formatting. By 220 million the handset has restarted, played the Motorola animation and reached the SIM-absent screen. Each invocation begins with a fresh in-memory flash image.
+`--screen PATH` saves the current guest display to a new PNG. The default for C139 is 220 million virtual ticks. Use `--boot N` to capture another point in the boot sequence. On a fresh C139 E86.1.0.01, 60 million ticks shows filesystem formatting. By 220 million the handset has restarted, played the Motorola animation and reached the SIM-absent screen. Each invocation begins with a fresh in-memory flash image.
 
 Exit code 0 indicates a successful report or help, including a reported memory fault. Exit code 1 indicates an inspection, probe, or output error, and 2 indicates invalid arguments. When no frame is available, requesting a PNG writes the board report, leaves the destination untouched and exits with 1. Diagnostics use piece indexes, model names, and format names.
