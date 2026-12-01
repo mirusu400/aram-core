@@ -76,3 +76,13 @@ func TestIotaMCUPort(t *testing.T) {
 		t.Fatal("unsupported transfer width")
 	}
 }
+
+func TestIotaAuxDAC(t *testing.T) {
+	d := NewIotaSPI()
+	if err := d.command(12<<1 | 0x2a5<<6); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.command(12<<1 | 1); err != nil || d.nextRX != 0x2a5<<6 {
+		t.Fatalf("10-bit DAC readback = %#x, %v", d.nextRX, err)
+	}
+}

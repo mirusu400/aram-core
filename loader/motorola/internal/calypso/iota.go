@@ -113,7 +113,7 @@ func (d *IotaSPI) command(word uint16) error {
 		case addr == 27:
 			d.nextRX = d.regs[0][27] << 6
 			d.regs[0][27] = 0 // reading interrupt status acknowledges it
-		case d.page == 0 && (addr >= 15 && addr <= 22 || addr == 31 || addr == 30 || addr == 24 || addr == 26 || addr == 28 || addr == 29):
+		case d.page == 0 && (addr == 12 || addr >= 15 && addr <= 22 || addr == 31 || addr == 30 || addr == 24 || addr == 26 || addr == 28 || addr == 29):
 			d.nextRX = d.regs[0][addr] << 6
 		case d.page == 1 && (addr == 30 || addr == 31 || addr == 29 || addr == 23 || addr == 24 || addr == 20 || addr == 13):
 			d.nextRX = d.regs[1][addr] << 6
@@ -161,7 +161,7 @@ func (d *IotaSPI) command(word uint16) error {
 		if d.regs[1][19] != 0 {
 			d.regs[1][20] = val & 0x3f
 		}
-	case d.page == 0 && (addr == 13 || addr == 26 || addr == 28 || addr == 29):
+	case d.page == 0 && (addr == 12 || addr == 13 || addr == 26 || addr == 28 || addr == 29):
 		switch addr {
 		case 13:
 			val &= 0xff // eight monitoring ADC channel enables
