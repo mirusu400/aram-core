@@ -16,6 +16,8 @@ type BuildProfile struct {
 	Build        string
 	PieceHashes  map[Role]string
 	Reset        ResetVector
+	// ResourceLoadAddress is the verified flash destination, or zero if unknown.
+	ResourceLoadAddress uint32
 }
 
 func (p BuildProfile) validate() error {
@@ -111,11 +113,12 @@ func (r Registry) Match(pkg Package) (BuildProfile, error) {
 
 func BuiltinRegistry() Registry {
 	registry, err := NewRegistry(BuildProfile{
-		ID:           R3T621153819RProfileID,
-		Family:       Family,
-		Manufacturer: "Motorola",
-		Model:        "F3",
-		Build:        "R3T621_G_15.38.19R",
+		ID:                  R3T621153819RProfileID,
+		Family:              Family,
+		Manufacturer:        "Motorola",
+		Model:               "F3",
+		Build:               "R3T621_G_15.38.19R",
+		ResourceLoadAddress: 0x0600e000,
 		PieceHashes: map[Role]string{
 			RoleCode:     "c93da43f9a86c12ff7305d79daca00b9388d556bed492d30bf398c5b2380c839",
 			RoleResource: "5d92e5390f9c58abdfb3ab9e3ab7161e063c641877de215702d9f9b32607e349",
