@@ -66,6 +66,23 @@ func Run(ctx context.Context, segments []Segment, entry uint32, budget uint64) (
 // RunBus starts an ARM reset trace on an already configured board. Rejected
 // accesses carry the issuing instruction's address, including Thumb accesses.
 func RunBus(ctx context.Context, bus *system.Bus, entry uint32, budget uint64) (Result, error) {
+	return runBoard(ctx, bus, entry, budget, nil)
+}
+
+// BoardClock connects a machine's clocked peripherals to CPU interrupt inputs.
+type BoardClock interface {
+	system.ClockedDevice
+	ConnectCPU(system.InterruptLineSink)
+}
+
+func RunClockedBus(ctx context.Context, bus *system.Bus, entry uint32, budget uint64, clock BoardClock) (Result, error) {
+	if clock == nil {
+		return Result{}, fmt.Errorf("missing board clock")
+	}
+	return runBoard(ctx, bus, entry, budget, clock)
+}
+func runBoard(ctx context.Context, bus *system.Bus, entry uint32, budget uint64, clock BoardClock) (Result, error) {
+
 	if ctx == nil || bus == nil || budget == 0 || budget > MaxBoardInstructions || entry&3 != 0 {
 		return Result{}, fmt.Errorf("invalid board context, bus, entry, or budget")
 	}
@@ -80,7 +97,16 @@ func RunBus(ctx context.Context, bus *system.Bus, entry uint32, budget uint64) (
 	if err := core.WriteRegister(cpu.RegisterCPSR, 0xd3); err != nil {
 		return Result{}, err
 	}
-	result := Result{CPU: core.Run(ctx, entry, cpu.ModeARM, budget)}
+	var runner system.ExecutionRunner = core
+	if clock != nil {
+		clock.ConnectCPU(core)
+		timed, err := system.NewClockedRunner(core, core, system.DefaultClockedRunnerQuantum, clock)
+		if err != nil {
+			return Result{}, err
+		}
+		runner = timed
+	}
+	result := Result{CPU: runner.Run(ctx, entry, cpu.ModeARM, budget)}
 	errors.As(result.CPU.Err, &result.Fault)
 	return result, nil
 }
