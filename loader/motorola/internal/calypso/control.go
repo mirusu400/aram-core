@@ -2,10 +2,14 @@
 package calypso
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/mirusu400/aram-core/system"
 )
+
+// ErrWatchdogReset signals the MCU reset output on expiry or a failed key sequence.
+var ErrWatchdogReset = errors.New("Calypso watchdog reset")
 
 // The configuration halfwords below follow TI CAL207 (v1.05) and the
 // CalypsoLite map in CAL000. Unknown addresses remain bus faults.
@@ -14,6 +18,7 @@ type halfword struct {
 }
 type registerBank struct {
 	irq          *BootClock
+	sleep        *BootClock
 	powerKey     bool
 	base         uint32
 	defs         []halfword
@@ -31,16 +36,35 @@ func (b *registerBank) Reset() error {
 	b.watchdogLoad = 0xfffd
 	return nil
 }
+func (b *registerBank) byteBus() bool { return b.base == 0xfffe1800 || b.base == 0xfffe8800 }
+
+func (b *registerBank) byteLane(offset uint32) bool {
+	switch b.base {
+	case 0xfffe3800, 0xfffe6800:
+		return offset == 0
+	case 0xfffffd00:
+		return offset == 4
+	case 0xfffffa00:
+		return offset == 0x14
+	case 0xfffe4800:
+		return offset == 0xa || offset == 0xe || offset == 0x10 || offset == 0x12
+	default:
+		return b.byteBus()
+	}
+}
+
 func (b *registerBank) Read(offset uint32, width system.Width) (uint32, error) {
 	if b.irq != nil && (width == system.Width16 || (offset == 0x10 && width == system.Width8)) {
 		switch offset {
 		case 0:
-			return uint32(b.irq.pending), nil
+			return b.irq.pending & 0xffff, nil
 		case 2:
-			return 0, nil
+			return b.irq.pending >> 16, nil
 		case 0x10:
 			if b.irq.irqActive {
-				b.irq.pending &^= 1 << b.irq.source
+				if b.irq.source != 19 {
+					b.irq.pending &^= 1 << b.irq.source
+				}
 				return uint32(b.irq.source), nil
 			}
 			return 0, nil
@@ -54,10 +78,15 @@ func (b *registerBank) Read(offset uint32, width system.Width) (uint32, error) {
 	if b.powerKey && b.base == 0xfffe4800 && offset == 0xa && b.values[0xc]&(1<<4) == 0 {
 		v &^= 1 << 4
 	}
-	if width == system.Width8 && ((b.irq != nil && offset == 0x14) || (b.base == 0xfffffd00 && offset == 4) || (b.base == 0xfffe4800 && (offset == 0xa || offset == 0xe || offset == 0x10 || offset == 0x12)) || b.base == 0xfffe1800) {
+	if width == system.Width8 && b.byteLane(offset) {
 		return uint32(uint8(v)), nil
 	}
-	if width == system.Width16 && b.base != 0xfffe1800 {
+	if width == system.Width16 && b.sleep != nil && offset == 0x1a {
+		b.values[0x1a] = 0
+		b.sleep.pending &^= 1 << 19
+		return uint32(v), b.sleep.updateIRQ()
+	}
+	if width == system.Width16 && !b.byteBus() {
 		return uint32(v), nil
 	}
 	if width == system.Width32 {
@@ -76,8 +105,20 @@ func (b *registerBank) Read(offset uint32, width system.Width) (uint32, error) {
 }
 func (b *registerBank) Write(offset uint32, width system.Width, value uint32) error {
 	address := b.base + offset
-	if (b.base == 0xfffe1800 && width != system.Width8) || (b.base != 0xfffe1800 && width != system.Width16 && !(width == system.Width8 && (address == 0xfffffd04 || address == 0xfffe4810 || address == 0xfffe4812 || address == 0xfffe480e || address == 0xfffffa14))) {
+	if !(width == system.Width16 && !b.byteBus() || width == system.Width8 && b.byteLane(offset)) {
 		return fmt.Errorf("unsupported Calypso register write at %#x width %d", address, width)
+	}
+	if b.irq != nil && (offset == 0 || offset == 2) {
+		// CAL207 section 16.4: writing zero clears an edge capture.
+		if offset == 0 {
+			b.irq.pending &= (value & 0xffff) | 0xffff0000
+		} else {
+			b.irq.pending &= (value << 16) | 0xffff
+		}
+		if b.irq.ulpd.values[0x1a] != 0 {
+			b.irq.pending |= 1 << 19
+		}
+		return b.irq.updateIRQ()
 	}
 	for _, d := range b.defs {
 		if uint32(d.offset) != offset {
@@ -93,23 +134,20 @@ func (b *registerBank) Write(offset uint32, width system.Width, value uint32) er
 		case 0xfffff802:
 			b.watchdogLoad = v
 		case 0xfffff804:
-			if v == 0x8000 {
+			// CAL207 section 21.5 defines an independent enable bit and an
+			// eight-bit disable key. A bad second key asserts MCU reset.
+			if v&0x8000 != 0 {
 				b.values[4] = 0x8000
-				return nil
 			}
-			// An incorrect second key resets the MCU. Surface unmodeled reset.
 			if b.watchdogKey {
 				b.watchdogKey = false
-				if v != 0xa0 {
-					return fmt.Errorf("watchdog reset sequence %#x", v)
+				if byte(v) != 0xa0 {
+					return ErrWatchdogReset
 				}
-				b.values[d.offset] = 0
+				b.values[4] = 0
 				return nil
 			}
-			if v != 0xf5 {
-				return fmt.Errorf("unsupported watchdog mode %#x", v)
-			}
-			b.watchdogKey = true
+			b.watchdogKey = byte(v) == 0xf5
 			return nil
 		case 0xffff9800:
 			// LOCK is read-only, tracking PLL_ENABLE after settling. The
@@ -163,8 +201,9 @@ func MapBootControls(bus *system.Bus, clock *BootClock) error {
 		base, size uint32
 		regs       []halfword
 	}{
+		{"pwt", 0xfffe8800, 3, []halfword{{0, 0, 0x3f}, {1, 0, 0x7f}, {2, 0, 3}}},
 		{"rtc", 0xfffe1800, 0x16, []halfword{{0, 0, 0x7f}, {1, 0, 0x7f}, {2, 0, 0xbf}, {3, 1, 0x3f}, {4, 1, 0x1f}, {5, 0, 0xff}, {6, 0, 7}, {8, 0, 0x7f}, {9, 0, 0x7f}, {0xa, 0, 0xbf}, {0xb, 1, 0x3f}, {0xc, 1, 0x1f}, {0xd, 0, 0xff}, {0x10, 0, 0x7f}, {0x11, 0x80, 0xc0}, {0x12, 0, 0xf}, {0x13, 0, 0xff}, {0x14, 0, 0xff}, {0x15, 0x27, 0x3f}}},
-		{"ulpd", 0xfffe2000, 0x26, []halfword{{0, 0, 0xffff}, {2, 0, 0xfff}, {0x10, 0, 7}, {0x14, 2, 3}, {0x16, 0, 0xffff}, {0x1c, 0x3f, 0x3f}, {0x1e, 0xfff, 0xfff}, {0x20, 0xfff, 0xfff}, {0x22, 0, 0x1f}, {0x24, 0, 0xff}}},
+		{"ulpd", 0xfffe2000, 0x26, []halfword{{0, 0, 0xffff}, {2, 0, 0xfff}, {0x10, 0, 7}, {0x14, 2, 3}, {0x16, 0, 0xffff}, {0x18, 1, 0}, {0x1a, 0, 0}, {0x1c, 0x3f, 0x3f}, {0x1e, 0xfff, 0xfff}, {0x20, 0xfff, 0xfff}, {0x22, 0, 0x1f}, {0x24, 0, 0xff}}},
 		{"timer1", 0xfffe3800, 6, []halfword{{0, 0, 0xff}, {2, 0, 0xffff}, {4, 0, 0}}},
 		{"gpio", 0xfffe4800, 0x1e, []halfword{{0, 0, 0}, {2, 0, 0xffff}, {4, 0xffff, 0xffff}, {6, 0xffd3, 0xffff}, {8, 0, 0xffff}, {0xa, 0xffff, 0}, {0xc, 0x1f, 0x1f}, {0xe, 0, 3}, {0x10, 0x3f, 0x3f}, {0x12, 0x3f, 0x3f}, {0x14, 0, 0x3f}, {0x16, 3, 0}, {0x18, 0, 3}, {0x1a, 0, 0xf}, {0x1c, 0, 0}}},
 		{"timer2", 0xfffe6800, 6, []halfword{{0, 0, 0xff}, {2, 0, 0xffff}, {4, 0, 0}}},
@@ -181,7 +220,15 @@ func MapBootControls(bus *system.Bus, clock *BootClock) error {
 	} {
 		dev := &registerBank{base: block.base, defs: block.regs}
 		dev.Reset()
+		if block.base != 0xfffe1800 {
+			clock.resetBanks = append(clock.resetBanks, dev)
+		}
 		switch block.base {
+		case 0xfffe2000:
+			clock.ulpd = dev
+			dev.sleep = clock
+		case 0xfffffd00:
+			clock.resetControl = dev
 		case 0xfffff800:
 			clock.wdog = dev
 		case 0xfffe3800:

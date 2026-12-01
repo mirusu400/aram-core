@@ -1,6 +1,7 @@
 package calypso
 
 import (
+	"errors"
 	"github.com/mirusu400/aram-core/cpu"
 	"github.com/mirusu400/aram-core/system"
 	"testing"
@@ -107,5 +108,40 @@ func TestExternalCS3NeedsConfiguredBus(t *testing.T) {
 	}
 	if _, err := d.Read(0, system.Width16); err == nil {
 		t.Fatal("invented external input")
+	}
+}
+
+func TestWatchdogResetAndColdPower(t *testing.T) {
+	c := NewBootClock(NewIotaSPI())
+	if err := MapBootControls(system.NewBus(), c); err != nil {
+		t.Fatal(err)
+	}
+	c.Advance(52_000_000)
+	write := func(key uint32) error { return c.wdog.Write(4, system.Width16, key) }
+	if err := write(0x80f5); err != nil {
+		t.Fatal(err)
+	}
+	if err := write(0xa0); err != nil || c.wdog.values[4] != 0 {
+		t.Fatalf("disable sequence failed: %v", err)
+	}
+	if err := write(0x80f5); err != nil {
+		t.Fatal(err)
+	}
+	if err := write(0x80f5); !errors.Is(err, ErrWatchdogReset) {
+		t.Fatalf("failed second key: %v", err)
+	}
+	c.WatchdogReset()
+	if c.resetControl.values[4]&8 == 0 || c.gpio.powerKey || c.wdog.values[4] != 0x8000 {
+		t.Fatal("watchdog reset cause, key, or watchdog enable was incorrect")
+	}
+}
+func TestInterruptWriteZeroClearsOnlySelectedEdges(t *testing.T) {
+	c := NewBootClock(NewIotaSPI())
+	if err := MapBootControls(system.NewBus(), c); err != nil {
+		t.Fatal(err)
+	}
+	c.pending = 0x14
+	if err := c.irq.Write(0, system.Width16, 4); err != nil || c.pending != 4 {
+		t.Fatalf("pending %#x, %v", c.pending, err)
 	}
 }

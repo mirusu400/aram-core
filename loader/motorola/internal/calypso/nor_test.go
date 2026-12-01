@@ -109,3 +109,43 @@ func TestC139NORBootProgram(t *testing.T) {
 		t.Fatal("high-lane command accepted")
 	}
 }
+
+func TestC3ReadIdentifier(t *testing.T) {
+	n, err := NewNOR(make([]byte, 4<<20))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = n.Write(0x100, system.Width8, 0x90); err != nil {
+		t.Fatal(err)
+	}
+	for _, test := range []struct {
+		offset uint32
+		width  system.Width
+		want   uint32
+	}{
+		{0, system.Width32, 0x88c40089}, {3, system.Width8, 0x88}, {0x370004, system.Width16, 1},
+		{0x100, system.Width16, 0xfffe}, {0x10a, system.Width16, 0xffff},
+	} {
+		got, err := n.Read(test.offset, test.width)
+		if err != nil || got != test.want {
+			t.Fatalf("at %#x, got %#x, %v", test.offset, got, err)
+		}
+	}
+	if _, err = n.Read(0x102, system.Width16); err == nil {
+		t.Fatal("invented a factory serial number")
+	}
+	for _, v := range []uint32{0x60, 0xd0, 0x90} {
+		if err = n.Write(0x370000, system.Width16, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := n.Read(0x370004, system.Width16); err != nil || got != 0 {
+		t.Fatalf("unlocked: %#x, %v", got, err)
+	}
+	if err = n.Reset(); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := n.Read(0, system.Width32); err != nil || got != 0 {
+		t.Fatalf("array mode after reset: %#x, %v", got, err)
+	}
+}

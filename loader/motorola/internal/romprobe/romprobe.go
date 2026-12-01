@@ -15,7 +15,7 @@ import (
 const MaxInstructions = 1_000_000
 
 // MaxBoardInstructions bounds whole-board cold boots, including RAM initialization.
-const MaxBoardInstructions = 100_000_000
+const MaxBoardInstructions = 1_000_000_000
 
 type Segment struct {
 	Address uint32
@@ -82,32 +82,86 @@ func RunClockedBus(ctx context.Context, bus *system.Bus, entry uint32, budget ui
 	return runBoard(ctx, bus, entry, budget, clock)
 }
 func runBoard(ctx context.Context, bus *system.Bus, entry uint32, budget uint64, clock BoardClock) (Result, error) {
+	if budget == 0 || budget > MaxBoardInstructions {
+		return Result{}, fmt.Errorf("invalid board execution budget")
+	}
+	s, err := NewSession(ctx, bus, entry, clock)
+	if err != nil {
+		return Result{}, err
+	}
+	defer s.Close()
+	return s.Run(ctx, budget)
+}
 
-	if ctx == nil || bus == nil || budget == 0 || budget > MaxBoardInstructions || entry&3 != 0 {
-		return Result{}, fmt.Errorf("invalid board context, bus, entry, or budget")
+// Session retains the core and its actual ARM/Thumb state between execution slices.
+type Session struct {
+	core    *interpreter.Backend
+	runner  system.ExecutionRunner
+	pc      uint32
+	mode    cpu.Mode
+	stopped bool
+}
+
+func NewSession(ctx context.Context, bus *system.Bus, entry uint32, clock BoardClock) (*Session, error) {
+	if ctx == nil || bus == nil || entry&3 != 0 {
+		return nil, fmt.Errorf("invalid board context, bus or reset vector")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	core := interpreter.NewWithARMv4TLoads()
+	if err := core.AttachSystemBus(diagnosticBus{bus}); err != nil {
+		core.Close()
+		return nil, err
+	}
+	if err := core.WriteRegister(cpu.RegisterCPSR, 0xd3); err != nil {
+		core.Close()
+		return nil, err
+	}
+	var runner system.ExecutionRunner = core
+	if clock != nil {
+		timed, err := system.NewClockedRunner(core, core, system.DefaultClockedRunnerQuantum, clock)
+		if err != nil {
+			core.Close()
+			return nil, err
+		}
+		runner = timed
+		clock.ConnectCPU(core)
+	}
+	return &Session{core: core, runner: runner, pc: entry, mode: cpu.ModeARM}, nil
+}
+
+func (s *Session) Close() error {
+	if s.core == nil {
+		return nil
+	}
+	err := s.core.Close()
+	s.core = nil
+	return err
+}
+
+func (s *Session) Run(ctx context.Context, budget uint64) (Result, error) {
+	if ctx == nil || budget == 0 || budget > MaxBoardInstructions || s.core == nil || s.stopped {
+		return Result{}, fmt.Errorf("invalid board session or execution budget")
 	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	core := interpreter.NewWithARMv4TLoads()
-	defer core.Close()
-	if err := core.AttachSystemBus(diagnosticBus{bus}); err != nil {
-		return Result{}, err
-	}
-	if err := core.WriteRegister(cpu.RegisterCPSR, 0xd3); err != nil {
-		return Result{}, err
-	}
-	var runner system.ExecutionRunner = core
-	if clock != nil {
-		clock.ConnectCPU(core)
-		timed, err := system.NewClockedRunner(core, core, system.DefaultClockedRunnerQuantum, clock)
-		if err != nil {
-			return Result{}, err
-		}
-		runner = timed
-	}
-	result := Result{CPU: runner.Run(ctx, entry, cpu.ModeARM, budget)}
+	result := Result{CPU: s.runner.Run(ctx, s.pc, s.mode, budget)}
 	errors.As(result.CPU.Err, &result.Fault)
+	if result.CPU.Reason == cpu.StopBudget || result.CPU.Reason == cpu.StopRequested {
+		s.pc = result.CPU.PC
+		status, err := s.core.ReadRegister(cpu.RegisterCPSR)
+		if err != nil {
+			return result, err
+		}
+		s.mode = cpu.ModeARM
+		if status&cpu.StatusThumb != 0 {
+			s.mode = cpu.ModeThumb
+		}
+	} else {
+		s.stopped = true
+	}
 	return result, nil
 }
 

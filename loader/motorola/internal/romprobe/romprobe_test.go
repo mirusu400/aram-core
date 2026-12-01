@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/mirusu400/aram-core/cpu"
+	"github.com/mirusu400/aram-core/system"
 )
 
 func armWords(words ...uint32) []byte {
@@ -50,5 +51,35 @@ func TestRunRejectsOverlappingSegmentsAndExcessiveBudget(t *testing.T) {
 	}
 	if _, err := Run(context.Background(), []Segment{seg}, 0, MaxInstructions+1); err == nil {
 		t.Fatal("accepted excessive budget")
+	}
+}
+
+func TestSessionResumesThumbAndRegisters(t *testing.T) {
+	ctx := context.Background()
+	bus := system.NewBus()
+	// MOV r0,#9; BX r0; then in Thumb MOVS r1,#17; STR r1,[r2].
+	if err := bus.MapROM("code", 0, armWords(0xe3a00009, 0xe12fff10, 0x60112111)); err != nil {
+		t.Fatal(err)
+	}
+	s, err := NewSession(ctx, bus, 0, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err = s.Run(ctx, MaxBoardInstructions+1); err == nil {
+		t.Fatal("accepted excessive board budget")
+	}
+	for _, pc := range []uint32{4, 8, 10} {
+		r, err := s.Run(ctx, 1)
+		if err != nil || r.CPU.Err != nil || r.CPU.PC != pc || r.CPU.Instructions != 1 {
+			t.Fatalf("at %#x: %+v %v", pc, r, err)
+		}
+	}
+	r, err := s.Run(ctx, 1)
+	if err != nil || r.Fault == nil || r.Fault.Mode != cpu.ModeThumb || r.Fault.Value != 17 || r.Fault.PC != 10 {
+		t.Fatalf("Thumb store: %+v, %v", r, err)
+	}
+	if _, err = s.Run(ctx, 1); err == nil {
+		t.Fatal("stepped past a rejected instruction")
 	}
 }
