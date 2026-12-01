@@ -6,6 +6,7 @@ import (
 
 	"github.com/mirusu400/aram-core/cpu"
 	"github.com/mirusu400/aram-core/loader/motorola/internal/romprobe"
+	"github.com/mirusu400/aram-core/system"
 )
 
 // The LoCosto boot ROM starts with ARM B _SecureBoot. Its target follows
@@ -14,11 +15,8 @@ import (
 // 1..(0xfffc-8)/4. Use this superset without choosing a reset entry point.
 var resetBranchDomain = romprobe.HalfwordDomain{Address: 0, Min: 1, Max: 0x3ffd}
 
-func runF3Board(ctx context.Context, board boardBus, entry uint32, budget uint64, haveROM bool) (romprobe.Result, error) {
-	if haveROM {
-		return romprobe.RunBus(ctx, board, entry, budget)
-	}
-	s, err := romprobe.NewSession(ctx, board, entry, nil)
+func runF3Board(ctx context.Context, board boardBus, entry uint32, budget uint64, haveROM bool, clock romprobe.BoardClock) (romprobe.Result, error) {
+	s, err := romprobe.NewSession(ctx, board, entry, clock)
 	if err != nil {
 		return romprobe.Result{}, err
 	}
@@ -32,24 +30,37 @@ func runF3Board(ctx context.Context, board boardBus, entry uint32, budget uint64
 		}
 		return board.Read(addr, p, perm)
 	}
-	var retired uint64
+	var retired, elapsed uint64
 	for {
-		result, err := s.Run(ctx, budget-retired)
+		limit := budget
+		if clock != nil {
+			// Preserve the device clock's quantum boundary across a recovered
+			// fault, including the short remainder after its proof.
+			limit = min(limit, elapsed-elapsed%system.DefaultClockedRunnerQuantum+system.DefaultClockedRunnerQuantum)
+		}
+		result, err := s.Run(ctx, limit-elapsed)
 		retired += result.CPU.Instructions
-		result.CPU.Instructions, result.Elapsed = retired, retired
-		if err != nil || result.Fault == nil {
+		elapsed += result.Elapsed
+		result.CPU.Instructions, result.Elapsed = retired, elapsed
+		if err != nil || elapsed == budget {
 			return result, err
 		}
+		if result.CPU.Reason == cpu.StopBudget && elapsed == limit {
+			continue
+		}
+		if haveROM || result.Fault == nil {
+			return result, nil
+		}
 		const window = 5
-		proof, err := s.ResolveRead(ctx, result.Fault, resetBranchDomain, window, budget-retired, pureRead)
+		proof, err := s.ResolveRead(ctx, result.Fault, resetBranchDomain, window, limit-elapsed, pureRead)
 		if err != nil || proof == nil {
 			return result, err
 		}
 		retired += proof.Instructions
-		if retired == budget {
-			// The common context was reached on the caller's last instruction.
+		elapsed += proof.Instructions
+		if elapsed == budget || proof.Err != nil {
 			proof.Instructions = retired
-			return romprobe.Result{CPU: *proof, Elapsed: retired}, nil
+			return romprobe.Result{CPU: *proof, Elapsed: elapsed}, nil
 		}
 	}
 }

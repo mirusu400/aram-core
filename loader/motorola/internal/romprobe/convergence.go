@@ -8,7 +8,6 @@ import (
 
 	"github.com/mirusu400/aram-core/cpu"
 	"github.com/mirusu400/aram-core/cpu/interpreter"
-	"github.com/mirusu400/aram-core/system"
 )
 
 // HalfwordDomain describes a missing, side-effect-free ROM halfword whose
@@ -84,9 +83,7 @@ func (b *trialBus) Write(uint32, []byte, cpu.Permissions) error {
 // expose passive code or plain memory, and must reject MMIO. No candidate is
 // ever mapped onto the live bus. A short budget retains the original fault.
 func (s *Session) ResolveRead(ctx context.Context, fault *Fault, domain HalfwordDomain, window, remaining uint64, pureRead func(uint32, []byte, cpu.Permissions) error) (*cpu.Result, error) {
-	// Clockless sessions may still wrap the CPU to count retired instructions.
-	_, clocked := s.runner.(*system.ClockedRunner)
-	if ctx == nil || s.core == nil || clocked || !s.stopped || pureRead == nil {
+	if ctx == nil || s.core == nil || !s.stopped || pureRead == nil {
 		return nil, nil
 	}
 	if fault == nil || fault.Address != domain.Address || fault.Width != 2 ||
@@ -95,6 +92,14 @@ func (s *Session) ResolveRead(ctx context.Context, fault *Fault, domain Halfword
 	}
 	if domain.Min > domain.Max || remaining < window || window == 0 || window > 8 {
 		return nil, nil
+	}
+	if s.clock != nil {
+		// A board may opt in only while no device can change the passive
+		// memory, interrupt lines, or clock gate during the entire trial.
+		passive, ok := s.clock.(interface{ CanProveReadOnly(uint64) bool })
+		if !ok || !passive.CanProveReadOnly(window) {
+			return nil, nil
+		}
 	}
 	// The interpreter advances the Thumb fetch PC before issuing a data
 	// access. A faulting LDRH has not retired or changed its destination.
@@ -174,6 +179,14 @@ func (s *Session) ResolveRead(ctx context.Context, fault *Fault, domain Halfword
 	if err := s.core.RestoreContext(common); err != nil {
 		return nil, err
 	}
+	s.retired.total += window
 	s.pc, s.mode, s.stopped = nextPC, cpu.ModeThumb, false
-	return &cpu.Result{Reason: cpu.StopBudget, PC: nextPC, Instructions: window}, nil
+	result := &cpu.Result{Reason: cpu.StopBudget, PC: nextPC, Instructions: window}
+	if s.clock != nil {
+		if err := s.clock.Advance(window); err != nil {
+			s.stopped = true
+			result.Reason, result.Err = cpu.StopFault, err
+		}
+	}
+	return result, nil
 }
