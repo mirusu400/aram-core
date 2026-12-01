@@ -128,6 +128,20 @@ func TestRegistryRejectsInvalidDigest(t *testing.T) {
 	}
 }
 
+func TestSRecordNormalizeRejectsChangedSourceOfSameShape(t *testing.T) {
+	source := func(b byte) []byte {
+		return syntheticSRecord(t, []syntheticRecord{{typ: '0'}, {typ: '3', data: []byte{b}}, {typ: '7'}})
+	}
+	data := source(1)
+	set := newTestSet(t, data)
+	pkg, err := Inspect(set)
+	check(t, err)
+	copy(data, source(2))
+	if _, err := Normalize(set, pkg); err == nil {
+		t.Fatal("normalized changed bytes under original source hash")
+	}
+}
+
 func TestC139PrivateReference(t *testing.T) {
 	path := os.Getenv("ARAM_MOTOROLA_C139_REFERENCE")
 	if path == "" {
@@ -158,16 +172,10 @@ func TestC139PrivateReference(t *testing.T) {
 		len(image.Segments[0].Bytes) < 4 || binary.LittleEndian.Uint32(image.Segments[0].Bytes[:4]) != 0xea000225 {
 		t.Fatalf("C139 reset image = entry %#x segments %d first %x", image.EntryAddress, len(image.Segments), image.Segments[0].Bytes[:min(4, len(image.Segments[0].Bytes))])
 	}
-	backend := interpreter.New()
-	t.Cleanup(func() { _ = backend.Close() })
-	for _, segment := range image.Segments {
-		check(t, backend.Map(segment.Address, uint32(len(segment.Bytes)), cpu.PermissionRead|cpu.PermissionWrite|cpu.PermissionExecute))
-		check(t, backend.WriteMemory(segment.Address, segment.Bytes))
-	}
-	result := backend.Run(context.Background(), image.EntryAddress, cpu.ModeARM, 1)
-	if result.Err != nil || result.Reason != cpu.StopBudget || result.Instructions != 1 || result.PC != 0x89c {
-		t.Fatalf("C139 reset branch = %+v", result)
-	}
+	checkReferenceReset(t, set, pkg, 0x89c)
+	trace, err := ProbeStartup(context.Background(), set, pkg, 1024)
+	check(t, err)
+	checkReferenceStartupRead(t, trace, 0x8a0)
 	t.Logf("C139 %s: records=%d data-records=%d bytes=%#x span=%#x..%#x segments=%d image-sha256=%s",
 		profile.Build, pkg.RecordCount, pkg.DataRecordCount, pkg.DataBytes, pkg.StartAddress, pkg.EndAddress,
 		len(image.Segments), image.SHA256)
@@ -204,24 +212,32 @@ func TestC155PrivateReference(t *testing.T) {
 		len(image.Segments[0].Bytes) < 4 || binary.LittleEndian.Uint32(image.Segments[0].Bytes[:4]) != 0xea000011 {
 		t.Fatalf("C155 reset image = entry %#x segments %d first %x", image.EntryAddress, len(image.Segments), image.Segments[0].Bytes[:min(4, len(image.Segments[0].Bytes))])
 	}
-	backend := interpreter.New()
-	t.Cleanup(func() { _ = backend.Close() })
-	for _, segment := range image.Segments {
-		check(t, backend.Map(segment.Address, uint32(len(segment.Bytes)), cpu.PermissionRead|cpu.PermissionWrite|cpu.PermissionExecute))
-		check(t, backend.WriteMemory(segment.Address, segment.Bytes))
-	}
-	result := backend.Run(context.Background(), image.EntryAddress, cpu.ModeARM, 1)
-	if result.Err != nil || result.Reason != cpu.StopBudget || result.Instructions != 1 || result.PC != 0x4c {
-		t.Fatalf("C155 reset branch = %+v", result)
-	}
-	next := backend.Run(context.Background(), result.PC, cpu.ModeARM, 1_000_000)
-	if next.Reason != cpu.StopFault || next.Instructions != 1 || next.PC != 0x54 ||
-		!errors.Is(next.Err, cpu.ErrInvalidAddress) || next.Err.Error() != "invalid guest address: 0xfffffd02" {
-		t.Fatalf("C155 first unsupported boundary = %+v", next)
-	}
+	checkReferenceReset(t, set, pkg, 0x4c)
+	trace, err := ProbeStartup(context.Background(), set, pkg, 1024)
+	check(t, err)
+	checkReferenceStartupRead(t, trace, 0x50)
 	t.Logf("C155 %s: records=%d data-records=%d bytes=%#x span=%#x..%#x segments=%d image-sha256=%s",
 		profile.Build, pkg.RecordCount, pkg.DataRecordCount, pkg.DataBytes, pkg.StartAddress, pkg.EndAddress,
 		len(image.Segments), image.SHA256)
+}
+
+func checkReferenceReset(t *testing.T, set firmwareset.Set, pkg Package, target uint32) {
+	t.Helper()
+	trace, err := ProbeStartup(context.Background(), set, pkg, 1)
+	check(t, err)
+	if trace.CPU.Err != nil || trace.CPU.Reason != cpu.StopBudget || trace.CPU.Instructions != 1 || trace.CPU.PC != target {
+		t.Fatalf("reset branch = %+v", trace)
+	}
+}
+
+func checkReferenceStartupRead(t *testing.T, trace StartupTrace, pc uint32) {
+	t.Helper()
+	if trace.CPU.Reason != cpu.StopFault || trace.CPU.Instructions != 2 || trace.Fault == nil ||
+		trace.Fault.PC != pc || trace.Fault.Address != 0xfffffd02 || trace.Fault.Width != 2 ||
+		trace.Fault.Mode != cpu.ModeARM || trace.Fault.Permission != cpu.PermissionRead ||
+		!errors.Is(trace.CPU.Err, cpu.ErrInvalidAddress) {
+		t.Fatalf("unexpected startup trace = %+v", trace)
+	}
 }
 
 type syntheticRecord struct {

@@ -287,6 +287,7 @@ func parsePiece(piece firmwareset.Piece, limits Limits, retainData bool) (parseS
 }
 
 func walkLines(piece firmwareset.Piece, maxLineBytes int, visit func([]byte, int, int64) error) error {
+	digest := sha256.New()
 	buffer := make([]byte, 64*1024)
 	line := make([]byte, 0, maxLineBytes)
 	lineNumber := 1
@@ -297,6 +298,7 @@ func walkLines(piece firmwareset.Piece, maxLineBytes int, visit func([]byte, int
 		if err != nil {
 			return err
 		}
+		_, _ = digest.Write(buffer[:count])
 		for index, value := range buffer[:count] {
 			absolute := offset + int64(index)
 			if value == '\n' {
@@ -332,6 +334,9 @@ func walkLines(piece firmwareset.Piece, maxLineBytes int, visit func([]byte, int
 		if err := visit(line, lineNumber, lineOffset); err != nil {
 			return err
 		}
+	}
+	if hex.EncodeToString(digest.Sum(nil)) != piece.SHA256() {
+		return fmt.Errorf("Motorola S-record source changed after firmware set creation")
 	}
 	return nil
 }
