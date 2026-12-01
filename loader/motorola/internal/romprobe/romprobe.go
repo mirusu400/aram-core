@@ -65,7 +65,7 @@ func Run(ctx context.Context, segments []Segment, entry uint32, budget uint64) (
 
 // RunBus starts an ARM reset trace on an already configured board. Rejected
 // accesses carry the issuing instruction's address, including Thumb accesses.
-func RunBus(ctx context.Context, bus *system.Bus, entry uint32, budget uint64) (Result, error) {
+func RunBus(ctx context.Context, bus cpu.MemoryBus, entry uint32, budget uint64) (Result, error) {
 	return runBoard(ctx, bus, entry, budget, nil)
 }
 
@@ -75,13 +75,13 @@ type BoardClock interface {
 	ConnectCPU(system.InterruptLineSink)
 }
 
-func RunClockedBus(ctx context.Context, bus *system.Bus, entry uint32, budget uint64, clock BoardClock) (Result, error) {
+func RunClockedBus(ctx context.Context, bus cpu.MemoryBus, entry uint32, budget uint64, clock BoardClock) (Result, error) {
 	if clock == nil {
 		return Result{}, fmt.Errorf("missing board clock")
 	}
 	return runBoard(ctx, bus, entry, budget, clock)
 }
-func runBoard(ctx context.Context, bus *system.Bus, entry uint32, budget uint64, clock BoardClock) (Result, error) {
+func runBoard(ctx context.Context, bus cpu.MemoryBus, entry uint32, budget uint64, clock BoardClock) (Result, error) {
 	if budget == 0 || budget > MaxBoardInstructions {
 		return Result{}, fmt.Errorf("invalid board execution budget")
 	}
@@ -102,7 +102,7 @@ type Session struct {
 	stopped bool
 }
 
-func NewSession(ctx context.Context, bus *system.Bus, entry uint32, clock BoardClock) (*Session, error) {
+func NewSession(ctx context.Context, bus cpu.MemoryBus, entry uint32, clock BoardClock) (*Session, error) {
 	if ctx == nil || bus == nil || entry&3 != 0 {
 		return nil, fmt.Errorf("invalid board context, bus or reset vector")
 	}

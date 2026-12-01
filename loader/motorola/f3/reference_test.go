@@ -71,8 +71,8 @@ func TestPrivateExactReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if layout.Resource.AddressKnown {
-		t.Fatal("resource address was invented")
+	if !layout.Resource.AddressKnown || layout.Resource.LoadAddress != 0x0600e000 || layout.Resource.Executable {
+		t.Fatal("wrong resource destination for the reference SBF")
 	}
 	image, err := ReconstructResetImage(set, pkg)
 	if err != nil {
@@ -96,5 +96,15 @@ func TestPrivateExactReference(t *testing.T) {
 	if fault == nil || fault.PC != 0x060800a0 || fault.Address != 0xffff9800 ||
 		fault.Permission != cpu.PermissionWrite || fault.Width != 2 || fault.Value != 0x2002 || fault.Mode != cpu.ModeARM {
 		t.Fatalf("first F3 device access = %+v", fault)
+	}
+	board, err := BootBoard(context.Background(), set, pkg, 2_000_000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if board.CPU.Reason != cpu.StopFault || board.CPU.Instructions != 815429 ||
+		board.Fault == nil || board.Fault.PC != 0x061bb3ec || board.Fault.Address != 0xfffff000 ||
+		board.Fault.Width != 2 || board.Fault.Permission != cpu.PermissionRead ||
+		board.Screen != nil || board.PixelWrites != 0 {
+		t.Fatalf("unexpected F3 board stop: %+v, fault %+v", board.CPU, board.Fault)
 	}
 }

@@ -12,8 +12,13 @@ original branch and reports the resulting architectural PC. No firmware byte is
 patched, no dump state is restored, and no control flow or MMIO value is
 injected.
 
-The resource piece is retained as a bounded opaque region. Its load address is
-intentionally unknown: the two source files do not establish one.
+The original Motorola RSD Lite SBF contains both raw pieces in full. In the
+decompressed SBF (SHA-256 `e744557d95b3f6dea641ec6bcf123ada2cda0e9400d720451b48f212e459e2e2`),
+the payloads begin at file offsets `0x8c90` and `0x3acad`. The big-endian
+length and destination immediately before each payload give the resource range
+`[0x0600e000, 0x06040000)` and code range `[0x06080000, 0x06200000)`.
+Both ranges match the complete hashes in the exact profile.
+[Motorola R3T621_G_15.38.19R download package](https://firmware.center/firmware/Motorola/FONE%20F3%20%28D_GSM%29/Flash%20Files/MFFT%2C%20PST%2C%20RSD%20Lite/R3T621_G_15.38.19R/)
 
 `ProbeStartup(ctx, set, pkg, budget)` verifies the build, maps the reconstructed
 code as read-only ROM, and runs from reset in the portable interpreter. On
@@ -26,3 +31,36 @@ Private reference validation is opt-in. Set
 `ARAM_MOTOROLA_F3_REFERENCE_DIR` to a directory containing the two original
 `.bin` pieces and run `go test -tags=firmware_reference ./loader/motorola/f3`.
 The test records no paths or firmware bytes.
+
+`BootBoard` maps both verified pieces, 320 KiB of MCU SRAM, and 16K 16-bit
+words of DSP interface RAM. The application initializes stacks and RAM,
+disables both watchdogs, programs the DPLL, masks interrupts, resets the six
+DMA channels and configures GPIO before accessing the Triton power-management
+I²C controller. Clock lock and idle DMA channel reset complete synchronously.
+The model starts with idle external GPIO inputs and no pending interrupts.
+The first Triton control read is at guest PC `0x06148f78`, after 161,782
+retired instructions. F3's electrophoretic panel uses SPI and 182 segments.
+The result's screen stays nil while there is no guest display update.
+[TI LoCosto startup assembly](https://github.com/WA9ACE/PeekLinux/blob/24327182a829108dc2625a8c6ff4ad6e5e6d5a60/peek-build/m23/csw-system/init_common/int_loc_1_15.s)
+and [F3 panel measurements](https://wiki.steve-m.de/epaper_display).
+
+The board now executes the application's ST x16 NOR identification, block
+unlock, erase, and word-program operations. It starts with erased NOR outside
+the two verified images, including the four file-system blocks at
+`0x06040000..0x0607ffff`. The model uses four independently readable
+512 KiB banks and top parameter blocks. Its electronic signature is
+`0x0020/0x8823`, the published M58WR016KU top-block part. The Motorola
+schematic labels the fitted part M58WR016QU. Program and erase complete
+synchronously, and the in-memory flash belongs to one cold boot.
+[Motorola F3 schematic, sheet 3](https://firmware.center/firmware/Motorola/FONE%20F3%20%28D_GSM%29/Service%20Docs/Sch_F3_A2_C_L3_Rev.A_8488629Z01.pdf#page=3)
+and [M58WR016KU electrical and command specifications](https://media.digikey.com/pdf/Data%20Sheets/Micron%20Technology%20Inc%20PDFs/M58WR0xxKL_KU.pdf).
+
+The MCU writes the DRP2 shared RAM, script RAM, and configuration tables.
+The emulated RF chip is a LoCosto 1.1 with unprogrammed trim fuses. This
+hardware configuration exposes silicon ID 3 and clears the EFUSE0L valid
+bit, selecting the guest's own nominal calibration path. The release files
+identify neither a specific handset's silicon revision nor its factory trim.
+The exact application retires 815,429 instructions before reading the TPU
+control register at `0xfffff000`, from Thumb PC `0x061bb3ec`.
+[TI DRP2 register definitions](https://github.com/WA9ACE/PeekLinux/blob/24327182a829108dc2625a8c6ff4ad6e5e6d5a60/peek-build/m23/L1/layer1/drp/drp_api.h)
+and [TI DRP initialization and eFuse handling](https://github.com/WA9ACE/PeekLinux/blob/24327182a829108dc2625a8c6ff4ad6e5e6d5a60/peek-build/m23/L1/layer1/drp/drp_main.c#L5020-L5116).
