@@ -109,6 +109,7 @@ func (r *retirementCounter) Run(ctx context.Context, addr uint32, mode cpu.Mode,
 
 type Session struct {
 	retired *retirementCounter
+	clock   BoardClock
 	core    *interpreter.Backend
 	runner  system.ExecutionRunner
 	pc      uint32
@@ -150,7 +151,7 @@ func NewSession(ctx context.Context, bus cpu.MemoryBus, entry uint32, clock Boar
 			clock.ConnectCPU(core)
 		}
 	}
-	return &Session{retired: counter, core: core, runner: runner, pc: entry, mode: cpu.ModeARM}, nil
+	return &Session{retired: counter, core: core, runner: runner, pc: entry, mode: cpu.ModeARM, clock: clock}, nil
 }
 
 func (s *Session) Close() error {

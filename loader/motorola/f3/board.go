@@ -90,7 +90,7 @@ func bootBoard(ctx context.Context, set firmwareset.Set, pkg Package, budget uin
 	if err != nil {
 		return BoardResult{}, err
 	}
-	trace, err := runF3Board(ctx, boardBus{bus, tpu, drp}, layout.Reset.ResetAddress, budget, vectors != nil)
+	trace, err := runF3Board(ctx, boardBus{bus, tpu, drp}, layout.Reset.ResetAddress, budget, vectors != nil, nil)
 	result := BoardResult{StartupTrace: trace, EPDRefreshes: epd.Refreshes(), EPDBanks: epd.Banks(), UnplacedElectrodes: epd.Unplaced()}
 	if result.UnplacedElectrodes == [8]uint32{} && epd.hasContent() {
 		result.Screen = epd.Snapshot()
