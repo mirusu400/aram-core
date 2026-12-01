@@ -45,6 +45,7 @@ type CPUHaltLine struct {
 	stop      func() error
 	lines     atomic.Uint32
 	requested atomic.Bool
+	busWait   func() uint64
 }
 
 func NewCPUHaltLine(sink InterruptLineSink, stop func() error) *CPUHaltLine {
@@ -72,6 +73,17 @@ func (h *CPUHaltLine) Request() {
 	}
 }
 
+// WaitForBus stops instruction issue at a peripheral transfer. The readiness
+// function returns the remaining device-clock ticks after each clock advance.
+// A CPU interrupt cannot acknowledge an outstanding bus transaction. Both the
+// MMIO callback and the readiness check run on the execution goroutine.
+func (h *CPUHaltLine) WaitForBus(remaining func() uint64) {
+	h.busWait = remaining
+	if h.stop != nil {
+		_ = h.stop()
+	}
+}
+
 // SetCPUHalt connects the board's processor-clock gate. While the clock is
 // stopped the runner executes nothing: guest time still passes for every
 // clocked device, and execution resumes once an interrupt line is asserted.
@@ -86,6 +98,7 @@ func (r *ClockedRunner) RestartCPUClock() {
 	r.halted = false
 	if r.halt != nil {
 		r.halt.requested.Store(false)
+		r.halt.busWait = nil
 	}
 }
 
@@ -121,29 +134,35 @@ func (r *ClockedRunner) Run(
 		if budget != 0 && budget-total < slice {
 			slice = budget - total
 		}
-		if r.halt != nil && r.halted {
-			if r.halt.lines.Load() != 0 {
+		waiting := false
+		if r.halt != nil {
+			if r.halt.busWait != nil {
+				if left := r.halt.busWait(); left > 0 {
+					slice = min(slice, left)
+					waiting = true
+				} else {
+					r.halt.busWait = nil
+				}
+			}
+			if r.halted && r.halt.lines.Load() != 0 {
 				r.halted = false
 				r.halt.requested.Store(false)
-			} else if ctx.Err() == nil {
-				total += slice
-				for index, device := range r.devices {
-					if err := device.Advance(slice); err != nil {
-						return cpu.Result{
-							Reason:       cpu.StopFault,
-							Instructions: total,
-							PC:           address,
-							Err:          fmt.Errorf("advance clocked device %d: %w", index, err),
-						}
-					}
-				}
-				continue
 			}
+			waiting = waiting || r.halted
+		}
+		if waiting && ctx.Err() == nil {
+			total += slice
+			for index, device := range r.devices {
+				if err := device.Advance(slice); err != nil {
+					return cpu.Result{Reason: cpu.StopFault, Instructions: total, PC: address, Err: fmt.Errorf("advance clocked device %d: %w", index, err)}
+				}
+			}
+			continue
 		}
 		result := r.runner.Run(ctx, address, mode, slice)
 		gated := false
-		if r.halt != nil && r.halt.requested.Swap(false) {
-			if r.halt.lines.Load() == 0 {
+		if r.halt != nil && (r.halt.requested.Load() || r.halt.busWait != nil) {
+			if r.halt.requested.Swap(false) && r.halt.lines.Load() == 0 {
 				r.halted = true
 			}
 			// The gate ended the slice early; that is not a stop the caller
