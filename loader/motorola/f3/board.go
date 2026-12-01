@@ -118,7 +118,10 @@ func (b boardBus) Read(addr uint32, data []byte, perm cpu.Permissions) error {
 	if err := b.checkDRP(addr); err != nil {
 		return err
 	}
-	return b.Bus.Read(flashBusAddress(addr, len(data)), data, perm)
+	if err := b.Bus.Read(flashBusAddress(addr, len(data)), data, perm); err != nil {
+		return fetchExceptionVector(addr, data, perm, err)
+	}
+	return nil
 }
 
 // REG_ON runs independently of the ARM. Until completion, accesses that
