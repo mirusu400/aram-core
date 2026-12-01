@@ -14,12 +14,14 @@ type UART struct {
 	lcr, efr, mdr, dll, dlh, ier   byte
 	mcr, tcr, scr, tlr, spr, xoff2 byte
 	fifo, txIRQ                    bool
+	modem                          bool
 }
 
-func NewUART() *UART { return &UART{mdr: 7} }
+func NewUART() *UART      { return &UART{mdr: 7} }
+func NewModemUART() *UART { return &UART{mdr: 7, modem: true} }
 
 func (u *UART) Reset() error {
-	*u = UART{mdr: 7}
+	*u = UART{mdr: 7, modem: u.modem}
 	return nil
 }
 
@@ -175,7 +177,8 @@ func (u *UART) Write(offset uint32, width system.Width, value uint32) error {
 		}
 		return nil
 	case 8:
-		if b == 0 || b == 7 {
+		// With RX disconnected the modem remains in autobaud detection.
+		if b == 0 || b == 7 || (b == 2 && u.modem) {
 			u.mdr = b
 			return nil
 		}
