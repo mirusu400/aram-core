@@ -15,12 +15,12 @@ injected.
 The resource piece is retained as a bounded opaque region. Its load address is
 intentionally unknown: the two source files do not establish one.
 
-Full startup execution is not claimed. At the branch target, the original code
-loads literal operands and reaches its first unsupported device boundary at
-`0x060800a0`: a halfword write of `0x2002` to absolute address `0xffff9800`.
-A Motorola F3 SoC/register model or independently verified register semantics
-are required before advancing through that access. The loader does not silently
-absorb it or invent a response.
+`ProbeStartup(ctx, set, pkg, budget)` verifies the build, maps the reconstructed
+code as read-only ROM, and runs from reset in the portable interpreter. On
+`R3T621_G_15.38.19R` it retires three ARM instructions (the reset branch and
+two literal loads). At `0x060800a0` the CPU attempts a 16-bit write of `0x2002`
+to unmapped address `0xffff9800`. The returned fault identifies the instruction
+and the attempted write. A budget of three stops immediately before the store.
 
 Private reference validation is opt-in. Set
 `ARAM_MOTOROLA_F3_REFERENCE_DIR` to a directory containing the two original

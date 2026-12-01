@@ -2,10 +2,12 @@ package f3
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"errors"
 	"testing"
 
+	"github.com/mirusu400/aram-core/cpu"
 	"github.com/mirusu400/aram-core/firmwareset"
 )
 
@@ -54,6 +56,58 @@ func TestInspectNormalizeAndStepSyntheticSet(t *testing.T) {
 	}
 	if boundary.BeforePC != ResetAddress || boundary.Instruction != 0xea000024 || boundary.AfterPC != ResetBranchTarget {
 		t.Fatalf("unexpected first instruction boundary: %#v", boundary)
+	}
+}
+
+func TestProbeStartupHonorsExactProfileBudgetAndReadOnlyCode(t *testing.T) {
+	code, resource := syntheticBytes()
+	target := ResetBranchTarget - CodeLoadAddress
+	binary.LittleEndian.PutUint32(code[target:], 0xe3a0105a)   // mov r1, #0x5a
+	binary.LittleEndian.PutUint32(code[target+4:], 0xe5cf1000) // strb r1, [pc]
+	set, err := firmwareset.NewSet([]firmwareset.Source{
+		{ReaderAt: bytes.NewReader(resource), Size: int64(len(resource))},
+		{ReaderAt: bytes.NewReader(code), Size: int64(len(code))},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkg, err := Inspect(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ProbeStartup(context.Background(), set, pkg, 16); !errors.Is(err, ErrUnknownBuild) {
+		t.Fatalf("builtin registry accepted synthetic image: %v", err)
+	}
+	for _, budget := range []uint64{0, MaxStartupInstructions + 1} {
+		if _, err := ProbeStartup(context.Background(), set, pkg, budget); err == nil || errors.Is(err, ErrUnknownBuild) {
+			t.Fatalf("budget %d should fail before profile matching: %v", budget, err)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := ProbeStartup(ctx, set, pkg, 1); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancellation should precede profile matching: %v", err)
+	}
+	registry := syntheticRegistry(t, pkg)
+	before, err := probeStartupWithRegistry(context.Background(), set, pkg, registry, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if before.CPU.Reason != cpu.StopBudget || before.CPU.Err != nil || before.CPU.Instructions != 2 ||
+		before.CPU.PC != ResetBranchTarget+4 || before.Fault != nil {
+		t.Fatalf("budget stop = %+v", before)
+	}
+	result, err := probeStartupWithRegistry(context.Background(), set, pkg, registry, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.CPU.Reason != cpu.StopFault || result.CPU.Instructions != 2 || !errors.Is(result.CPU.Err, cpu.ErrPermissionDenied) {
+		t.Fatalf("ROM write stop = %+v", result.CPU)
+	}
+	fault := result.Fault
+	if fault == nil || fault.PC != ResetBranchTarget+4 || fault.Address != ResetBranchTarget+12 ||
+		fault.Permission != cpu.PermissionWrite || fault.Width != 1 || fault.Value != 0x5a || fault.Mode != cpu.ModeARM {
+		t.Fatalf("ROM write = %+v", fault)
 	}
 }
 

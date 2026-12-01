@@ -3,10 +3,13 @@
 package f3
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/mirusu400/aram-core/cpu"
 	"github.com/mirusu400/aram-core/firmwareset"
 )
 
@@ -81,5 +84,17 @@ func TestPrivateExactReference(t *testing.T) {
 	}
 	if boundary.BeforePC != ResetAddress || boundary.AfterPC != ResetBranchTarget {
 		t.Fatalf("unexpected boundary: %#v", boundary)
+	}
+	result, err := ProbeStartup(context.Background(), set, pkg, 16)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.CPU.Reason != cpu.StopFault || result.CPU.Instructions != 3 || !errors.Is(result.CPU.Err, cpu.ErrInvalidAddress) {
+		t.Fatalf("F3 startup stop = %+v", result.CPU)
+	}
+	fault := result.Fault
+	if fault == nil || fault.PC != 0x060800a0 || fault.Address != 0xffff9800 ||
+		fault.Permission != cpu.PermissionWrite || fault.Width != 2 || fault.Value != 0x2002 || fault.Mode != cpu.ModeARM {
+		t.Fatalf("first F3 device access = %+v", fault)
 	}
 }
