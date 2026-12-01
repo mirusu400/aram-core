@@ -3,9 +3,11 @@ package f3
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math/bits"
 
+	"github.com/mirusu400/aram-core/cpu"
 	"github.com/mirusu400/aram-core/firmwareset"
 	"github.com/mirusu400/aram-core/system"
 )
@@ -55,4 +57,22 @@ func mapBootVectors(bus *system.Bus, vectors []byte) error {
 		return err
 	}
 	return bus.MapROM("locosto-boot-vectors-alias", 0x09000000, vectors)
+}
+
+// SWPU092J §30.4.6 and table 30-8 specify all seven exception instructions
+// as ADD pc, pc, #0x08000000. ARM has several equivalent encodings for that
+// constant. When no chip capture is mapped, supply an equivalent instruction
+// only to the ARM fetch port. Data reads must still obtain the original bytes.
+func fetchExceptionVector(addr uint32, dst []byte, perm cpu.Permissions, readErr error) error {
+	if perm != cpu.PermissionExecute || len(dst) != 4 || addr&3 != 0 || !errors.Is(readErr, cpu.ErrInvalidAddress) {
+		return readErr
+	}
+	if addr >= 0x09000000 {
+		addr -= 0x09000000
+	}
+	if addr < 4 || addr >= BootVectorSize {
+		return readErr
+	}
+	binary.LittleEndian.PutUint32(dst, 0xe28ff302)
+	return nil
 }

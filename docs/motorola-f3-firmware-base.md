@@ -81,8 +81,17 @@ The ARM continues DSP patch initialization independently. At Thumb PC
 from address zero. The first slot in the six-element patch pointer table is
 NULL. This data access would read the chip boot ROM's reset-vector halfword.
 The application downloads provide no boot ROM for this address. The SROM
-distributed with PeekLinux maps separately at `0x08050000`. No panel
-transaction has occurred at the observed stop.
+distributed with PeekLinux maps separately at `0x08050000`.
+
+The documented ARM reset branch has a nonzero displacement into the 64 KiB
+boot ROM. For this single halfword read, the board runs all 16,381 candidate
+displacements in a separate interpreter. It permits only interrupt-masked
+Thumb execution, identical passive bus accesses, and a byte-identical final
+CPU context for every candidate. The guest's five instructions compare the
+halfword, follow its rejection path, and restore the saved register from the
+stack. If the proof fails or the caller's budget ends inside the interval, the
+board reports the original fault. At 836,279 instructions the next guest
+access reads MEMIF at `0xfffffb0e` from Thumb PC `0x061c3dc2`.
 
 `BootBoardWithBootROM` accepts a local 32-byte LoCosto vector capture or
 the first eight vector words of a 64 KiB local boot ROM image. The caller
