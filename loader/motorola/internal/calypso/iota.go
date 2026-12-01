@@ -24,11 +24,21 @@ func NewIotaSPI() *IotaSPI {
 }
 func (d *IotaSPI) Reset() error {
 	*d = IotaSPI{setup1: 0x30}
-	// Cold start by power key, battery installed, no charger.
-	d.regs[0][31] = 0x31 // ONBSTS set; both active-low power inputs released
+	// Cold start by a depressed PWON key, battery installed, no charger.
+	d.regs[0][31] = 0x21 // ONBSTS, inactive remote input
 	d.regs[1][29] = 1
 	d.regs[1][30] = 0x1f
 	return nil
+}
+
+// SetPowerKey changes the active-low PWON contact. The latched cause of
+// power-up (ONBSTS) survives release of the momentary key.
+func (d *IotaSPI) SetPowerKey(pressed bool) {
+	if pressed {
+		d.regs[0][31] &^= 0x10
+	} else {
+		d.regs[0][31] |= 0x10
+	}
 }
 
 func (d *IotaSPI) Read(at uint32, w system.Width) (uint32, error) {
