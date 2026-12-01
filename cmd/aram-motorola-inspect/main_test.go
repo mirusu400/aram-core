@@ -2,10 +2,14 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/mirusu400/aram-core/cpu"
+	"github.com/mirusu400/aram-core/loader/motorola"
 )
 
 func TestCLIUsage(t *testing.T) {
@@ -14,10 +18,50 @@ func TestCLIUsage(t *testing.T) {
 		code int
 	}{
 		{nil, 2}, {[]string{"one", "two", "three"}, 2}, {[]string{"--help"}, 0},
+		{[]string{"--startup"}, 2}, {[]string{"--startup", "1"}, 2},
 	} {
 		var out, diag bytes.Buffer
 		if got := run(tc.args, &out, &diag); got != tc.code || !strings.Contains(out.String()+diag.String(), usage) {
 			t.Fatalf("exit %d, expected %d with usage", got, tc.code)
+		}
+	}
+}
+
+func TestCLIInvalidStartupBudget(t *testing.T) {
+	for _, budget := range []string{"", "0", "-1", "1000001", "18446744073709551616", "private-input"} {
+		var out, diag bytes.Buffer
+		if code := run([]string{"--startup", budget, "private-file"}, &out, &diag); code != 2 || out.Len() != 0 ||
+			!strings.Contains(diag.String(), "1..1000000") || strings.Contains(diag.String(), "private") {
+			t.Errorf("invalid budget produced exit %d, stdout %q, stderr %q", code, &out, &diag)
+		}
+	}
+}
+
+func TestStartupFetchAndZeroWrite(t *testing.T) {
+	for _, tc := range []struct {
+		permission    cpu.Permissions
+		access, value string
+	}{
+		{cpu.PermissionExecute, "fetch", ""},
+		{cpu.PermissionWrite, "write", "0x0"},
+	} {
+		trace := motorola.StartupTrace{
+			CPU:   cpu.Result{Reason: cpu.StopFault, Err: cpu.ErrInvalidAddress},
+			Fault: &motorola.StartupFault{Address: 0x1122, Width: 4, Permission: tc.permission},
+		}
+		s, err := describeStartup(trace, nil)
+		if err != nil || s.Fault == nil || s.Fault.Access != tc.access || s.Fault.Value != tc.value {
+			t.Fatalf("unexpected %s fault: %+v, %v", tc.access, s, err)
+		}
+	}
+}
+
+func TestStartupErrorsOmitInputDetails(t *testing.T) {
+	private := errors.New("private-host-path")
+	for _, setupErr := range []error{nil, private} {
+		trace := motorola.StartupTrace{CPU: cpu.Result{Reason: cpu.StopFault, Err: private}}
+		if _, err := describeStartup(trace, setupErr); err == nil || strings.Contains(err.Error(), private.Error()) {
+			t.Fatal("expected a path-free startup diagnostic")
 		}
 	}
 }
@@ -42,10 +86,12 @@ func TestCLIRejectsInputsWithoutIdentifyingThem(t *testing.T) {
 		want   string
 	}{
 		{[]string{valid}, errUnknown.Error()},
+		{[]string{"--startup", "1", valid}, errUnknown.Error()},
 		{[]string{shx}, "could not validate motorola-p2k-shx"},
 		{[]string{other}, "unsupported firmware format"},
 		{[]string{valid, other}, "F3 code and resource pair"},
 		{[]string{valid, missing}, "piece 1"},
+		{[]string{"--startup", "1", "--", "-sensitive-missing"}, "piece 0"},
 		{[]string{dir}, "regular file"},
 	} {
 		var out, diag bytes.Buffer

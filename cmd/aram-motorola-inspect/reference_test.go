@@ -31,8 +31,20 @@ func TestPrivateReports(t *testing.T) {
 				t.Skip("reference file is not configured")
 			}
 			r := privateReport(t, path)
-			if r.Model != tc.model || r.Build != tc.build || r.ProfileID == "" || r.Entry != tc.entry || r.Target != tc.target || r.Records != tc.records || r.Sections != tc.sections || len(r.Pieces) != 1 {
+			if r.Model != tc.model || r.Build != tc.build || r.ProfileID == "" || r.Entry != tc.entry || r.Target != tc.target || r.Records != tc.records || r.Sections != tc.sections || len(r.Pieces) != 1 || r.Startup != nil {
 				t.Fatalf("unexpected report for %s: %+v", tc.model, r)
+			}
+			switch tc.model {
+			case "C139":
+				checkStartup(t, []string{path}, "0x0000089c", 2, startupFault{"0x000008a0", "0xfffffd02", 2, "read", ""})
+			case "C155":
+				checkStartup(t, []string{path}, "0x0000004c", 2, startupFault{"0x00000050", "0xfffffd02", 2, "read", ""})
+			default:
+				var out, diag bytes.Buffer
+				if code := run([]string{"--startup", "1", path}, &out, &diag); code != 1 || out.Len() != 0 ||
+					strings.TrimSpace(diag.String()) != "startup probe is unavailable for "+tc.model {
+					t.Fatalf("unexpected startup result for %s: exit %d, stderr %q", tc.model, code, &diag)
+				}
 			}
 		})
 	}
@@ -58,10 +70,23 @@ func TestPrivateF3Pair(t *testing.T) {
 	}
 	for order := 0; order < 2; order++ {
 		r := privateReport(t, paths...)
-		if r.Model != "F3" || r.Build != "R3T621_G_15.38.19R" || r.Reset != "0x06080000" || r.Target != "0x06080098" || r.CodePiece == nil || *r.CodePiece < 0 || *r.CodePiece >= len(r.Pieces) || len(r.Pieces) != 2 || r.Pieces[*r.CodePiece].Size != 0x180000 {
+		if r.Model != "F3" || r.Build != "R3T621_G_15.38.19R" || r.Reset != "0x06080000" || r.Target != "0x06080098" || r.CodePiece == nil || *r.CodePiece < 0 || *r.CodePiece >= len(r.Pieces) || len(r.Pieces) != 2 || r.Pieces[*r.CodePiece].Size != 0x180000 || r.Startup != nil {
 			t.Fatalf("unexpected F3 report: %+v", r)
 		}
+		checkStartup(t, paths, "0x06080098", 3, startupFault{"0x060800a0", "0xffff9800", 2, "write", "0x2002"})
 		paths[0], paths[1] = paths[1], paths[0]
+	}
+}
+
+func checkStartup(t *testing.T, paths []string, nextPC string, retired uint64, want startupFault) {
+	t.Helper()
+	s := privateReport(t, append([]string{"--startup", "1"}, paths...)...).Startup
+	if s == nil || s.Budget != 1 || s.Stop != "budget" || s.Retired != 1 || s.PC != nextPC || s.Fault != nil {
+		t.Fatalf("one instruction from reset: %+v", s)
+	}
+	s = privateReport(t, append([]string{"--startup", "1024"}, paths...)...).Startup
+	if s == nil || s.Budget != 1024 || s.Stop != "memory_fault" || s.Retired != retired || s.Fault == nil || *s.Fault != want {
+		t.Fatalf("expected %+v after %d instructions, got %+v", want, retired, s)
 	}
 }
 
