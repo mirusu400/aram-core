@@ -2,7 +2,7 @@ package f3
 
 import "fmt"
 
-// triton models the paged register interface of TWL3029 on the F3's dedicated
+// triton models the paged register interface of TWL3031 on the F3's dedicated
 // I2C bus. Page 0 contains AUX and interrupts, 1 contains RTC and power, and
 // 2 contains the audio registers. Each write transaction starts with an
 // address. A repeated-start read uses the existing address pointer.
@@ -13,6 +13,12 @@ type triton struct {
 
 func (t *triton) reset() {
 	*t = triton{}
+	// A fresh board starts after the main battery has powered a discharged
+	// VBACKUP capacitor. Both date banks reset to January 1.
+	t.regs[1][0x03], t.regs[1][0x04] = 1, 1
+	t.regs[1][0x0b], t.regs[1][0x0c] = 1, 1
+	t.regs[1][0x11] = 0x80                        // RTC_STATUS_REG.POWER_UP
+	t.regs[1][0x15] = 0x27                        // RTC_RES_PROG_REG
 	t.regs[1][0x1b] = 0x1f                        // P2_CFG_TRANSITION reset bits
 	t.regs[1][0x1c] = 0x17                        // P3_CFG_TRANSITION reset bits
 	t.regs[1][0x1e] = 0x80                        // VBATOK, charger and power button released
@@ -62,10 +68,16 @@ func (t *triton) put(v byte) error {
 			return fmt.Errorf("unmodeled Triton write on page %d at %#x", t.page, a)
 		}
 		switch {
+		case t.page == 1 && a == 0x11:
+			// Only the POWER_UP and ALARM flags are writable (W1C).
+			t.regs[1][a] &^= v & 0xc0
 		case t.page == 1 && a == 0x1e:
 			// STS_HW_CONDITIONS is driven by pins.
-		case t.page == 0 && (a == 0xf4 || a == 0xf5 || a == 0xf8 || a == 0xf9):
-			t.regs[t.page][a] &^= v // INT2 status is acknowledged by writing ones
+		case t.page == 0 && (a == 0xf4 || a == 0xf5):
+			// Any write to either P1 status register acknowledges both.
+			t.regs[0][0xf4], t.regs[0][0xf5] = 0, 0
+		case t.page == 0 && (a == 0xf8 || a == 0xf9):
+			t.regs[t.page][a] &^= v
 		default:
 			t.regs[t.page][a] = v
 		}
