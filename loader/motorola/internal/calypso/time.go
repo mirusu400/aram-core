@@ -89,11 +89,18 @@ func (c *BootClock) Advance(retired uint64) error {
 		period := uint64(t.values[2]) + 1
 		t.values[4] = t.values[2] - uint16((ticks-left)%period)
 	}
-	// The watchdog uses the dedicated 32.768 kHz oscillator.
+	// The 13 MHz peripheral reference is divided by 14 for the watchdog.
+	// TI's Calypso timer training gives 2.156 us at PTV=0 and a full
+	// 18.07 s interval at PTV=7. Watchdog mode forces PTV=7.
+	// The MCU clock above runs at four times the peripheral reference.
 	wd := c.wdog
 	if wd.values[0]&0x80 != 0 {
-		div := uint64(52_000_000) << ((wd.values[0] >> 9) & 7)
-		c.wdogPhase += retired * 32768
+		ptv := (wd.values[0] >> 9) & 7
+		if wd.values[4]&0x8000 != 0 {
+			ptv = 7
+		}
+		div := uint64(4*14) << (ptv + 1)
+		c.wdogPhase += retired
 		ticks := c.wdogPhase / div
 		c.wdogPhase %= div
 		left := uint64(wd.values[2]) + 1

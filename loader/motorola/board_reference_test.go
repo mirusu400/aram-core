@@ -113,6 +113,7 @@ func TestC155OriginalBootScreens(t *testing.T) {
 		{"power-on animation", 186_000_000, 1, 26_264, "bef7514f8a9b7c26eab4cf1797cfc484a6e98b480a9a8d00f788c5d1901a8eab"},
 		{"insert SIM", 94_000_000, 1, 85_358, insertSIM},
 		{"insert SIM still displayed", 120_000_000, 1, 85_358, insertSIM},
+		{"watchdog remains serviced", 340_000_000, 1, 85_808, insertSIM},
 	} {
 		r, err := board.Run(context.Background(), stage.cycles)
 		if err != nil || r.CPU.Err != nil || r.CPU.Reason != cpu.StopBudget || r.Elapsed != stage.cycles || r.Resets != stage.resets || r.PixelWrites != stage.writes || r.Screen == nil {
