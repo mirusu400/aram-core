@@ -124,8 +124,10 @@ func TestPrivateC155BootInputs(t *testing.T) {
 	if base == "" || lp == "" || flex == "" {
 		t.Skip("C155 service files are not configured")
 	}
-	r := privateReport(t, "--boot", "1", "--language-pack", lp, "--flex", flex, base)
-	if r.Board == nil || r.Board.Retired != 1 ||
+	dest := filepath.Join(t.TempDir(), "insert-sim.png")
+	r := privateReport(t, "--screen", dest, "--language-pack", lp, "--flex", flex, base)
+	if r.Board == nil || r.Board.Stop != "budget" || r.Board.Elapsed != c155ServiceScreenBudget ||
+		r.Board.Resets != 1 || r.Board.Width != 98 || r.Board.Height != 67 ||
 		r.BootInputs["language_pack"] != "68232401b76b9365e0fd760a3354324f86e5880f7b7530c4ae4d2bce5958f0bf" ||
 		r.BootInputs["flex"] != "3ff8b7778160f607c350dd340396c1c90e559d6f75d67b4484ac67b5c973d0f8" {
 		t.Fatalf("unexpected C155 companion manifest or board state: %+v", r)
