@@ -49,6 +49,7 @@ type report struct {
 
 type boardReport struct {
 	startupReport
+	Elapsed      uint64     `json:"elapsed_ticks"`
 	PixelWrites  uint64     `json:"pixel_writes"`
 	Width        int        `json:"screen_width,omitempty"`
 	Height       int        `json:"screen_height,omitempty"`
@@ -92,7 +93,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("aram-motorola-inspect", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	startup := flags.String("startup", "", "startup instruction budget")
-	boot := flags.String("boot", "", "board instruction budget")
+	boot := flags.String("boot", "", "board virtual tick budget")
 	screen := flags.String("screen", "", "save the displayed frame as a PNG")
 	language := flags.String("language-pack", "", "C155 language pack")
 	flex := flags.String("flex", "", "C155 carrier configuration")
@@ -376,7 +377,7 @@ func describeBoard(trace motorola.StartupTrace, writes uint64, frame *image.RGBA
 		s.Retired, s.PC = trace.CPU.Instructions, address(trace.CPU.PC)
 	}
 	s.Budget = budget
-	r := &boardReport{startupReport: *s, PixelWrites: writes}
+	r := &boardReport{startupReport: *s, Elapsed: trace.Elapsed, PixelWrites: writes}
 	if frame != nil {
 		r.Width, r.Height = frame.Bounds().Dx(), frame.Bounds().Dy()
 	}

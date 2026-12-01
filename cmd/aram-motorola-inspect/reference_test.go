@@ -101,7 +101,8 @@ func TestPrivateC139BootScreen(t *testing.T) {
 	}
 	dest := filepath.Join(t.TempDir(), "idle.png")
 	r := privateReport(t, "--screen", dest, path)
-	if r.Board == nil || r.Board.Stop != "budget" || r.Board.Retired != screenBudget ||
+	if r.Board == nil || r.Board.Stop != "budget" || r.Board.Elapsed != screenBudget ||
+		r.Board.Retired == 0 || r.Board.Retired > r.Board.Elapsed ||
 		r.Board.Resets != 1 || r.Board.Width != 96 || r.Board.Height != 64 || r.Startup != nil {
 		t.Fatalf("unexpected board state: %+v", r.Board)
 	}
