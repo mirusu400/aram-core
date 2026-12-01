@@ -83,3 +83,47 @@ func TestSessionResumesThumbAndRegisters(t *testing.T) {
 		t.Fatal("stepped past a rejected instruction")
 	}
 }
+
+type gateTestClock struct {
+	halt *system.CPUHaltLine
+	sink system.InterruptLineSink
+}
+
+func (c *gateTestClock) ConnectCPUHalt(h *system.CPUHaltLine)     { c.halt = h }
+func (c *gateTestClock) ConnectCPU(s system.InterruptLineSink)    { c.sink = s }
+func (*gateTestClock) Advance(uint64) error                       { return nil }
+func (*gateTestClock) Reset() error                               { return nil }
+func (*gateTestClock) Read(uint32, system.Width) (uint32, error)  { return 0, nil }
+func (c *gateTestClock) Write(uint32, system.Width, uint32) error { c.halt.Request(); return nil }
+
+func TestGatedClockAccountsForElapsedTimeAndRetirement(t *testing.T) {
+	ctx := context.Background()
+	c := new(gateTestClock)
+	bus := system.NewBus()
+	// LDR r0,=0x1000; MOV r1,#1; STR r1,[r0] (clock stop); B .
+	if err := bus.MapROM("code", 0, armWords(0xe59f0008, 0xe3a01001, 0xe5801000, 0xeafffffe, 0x1000)); err != nil {
+		t.Fatal(err)
+	}
+	if err := bus.MapMMIO("gate", 0x1000, 4, c); err != nil {
+		t.Fatal(err)
+	}
+	r, err := NewSession(ctx, bus, 0, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	for _, stage := range []struct {
+		budget, executed uint64
+		wake             bool
+	}{{19, 3, false}, {16, 0, false}, {8, 8, true}} {
+		if stage.wake {
+			if err = c.sink.SetInterruptLine(cpu.InterruptIRQ, true); err != nil {
+				t.Fatal(err)
+			}
+		}
+		result, err := r.Run(ctx, stage.budget)
+		if err != nil || result.CPU.Reason != cpu.StopBudget || result.Elapsed != stage.budget || result.CPU.Instructions != stage.executed || result.CPU.PC != 12 {
+			t.Fatalf("after %d elapsed cycles: %+v, %v", stage.budget, result, err)
+		}
+	}
+}

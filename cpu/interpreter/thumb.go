@@ -117,6 +117,12 @@ func (b *Backend) runThumb(limit uint64) (uint64, *cpu.StopReason, error) {
 func (b *Backend) runThumbSystem(limit uint64) (uint64, *cpu.StopReason, error) {
 	var executed uint64
 	for executed < limit {
+		// A board peripheral can stop its own CPU clock during a store.
+		// Leave the successor unexecuted until the clock is restored.
+		if b.stopped.Load() {
+			break
+		}
+
 		if b.takePendingInterrupt() {
 			return executed, nil, nil
 		}

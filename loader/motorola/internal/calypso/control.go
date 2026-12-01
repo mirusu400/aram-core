@@ -18,7 +18,7 @@ type halfword struct {
 }
 type registerBank struct {
 	irq          *BootClock
-	sleep        *BootClock
+	clock        *BootClock
 	powerKey     bool
 	base         uint32
 	defs         []halfword
@@ -81,10 +81,10 @@ func (b *registerBank) Read(offset uint32, width system.Width) (uint32, error) {
 	if width == system.Width8 && b.byteLane(offset) {
 		return uint32(uint8(v)), nil
 	}
-	if width == system.Width16 && b.sleep != nil && offset == 0x1a {
+	if (width == system.Width16 || width == system.Width8) && b.base == 0xfffe2000 && offset == 0x1a {
 		b.values[0x1a] = 0
-		b.sleep.pending &^= 1 << 19
-		return uint32(v), b.sleep.updateIRQ()
+		b.clock.pending &^= 1 << 19
+		return uint32(v), b.clock.updateIRQ()
 	}
 	if width == system.Width16 && !b.byteBus() {
 		return uint32(v), nil
@@ -158,6 +158,12 @@ func (b *registerBank) Write(offset uint32, width system.Width, value uint32) er
 			}
 			b.watchdogKey = byte(v) == 0xf5
 			return nil
+		case 0xfffffd00:
+			// CAL207 19.3: BIG_SLEEP gates instruction issue when cleared.
+			// The interrupt controller restores the enable on IRQ_SET.
+			if v&1 == 0 && b.clock != nil && b.clock.halt != nil {
+				b.clock.halt.Request()
+			}
 		case 0xffff9800:
 			// LOCK is read-only, tracking PLL_ENABLE after settling. The
 			// startup probe models the settled frequency, not analog lock time.
@@ -236,9 +242,10 @@ func MapBootControls(bus *system.Bus, clock *BootClock) error {
 		switch block.base {
 		case 0xfffe2000:
 			clock.ulpd = dev
-			dev.sleep = clock
+			dev.clock = clock
 		case 0xfffffd00:
 			clock.resetControl = dev
+			dev.clock = clock
 		case 0xfffff800:
 			clock.wdog = dev
 		case 0xfffe3800:
