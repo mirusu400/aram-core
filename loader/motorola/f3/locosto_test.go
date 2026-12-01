@@ -34,17 +34,36 @@ func TestLoCostoClockAndGPIO(t *testing.T) {
 	}
 }
 
+func TestLoCostoConfigHalfwordAliases(t *testing.T) {
+	d := &resetRegisters{base: 0xfffef01c, latched: make(map[uint32]uint32)}
+	d.Reset()
+	if v, err := d.Read(0, system.Width32); err != nil || v != 4<<16 {
+		t.Fatalf("SIM power-down: %#x, %v", v, err)
+	}
+	if err := d.Write(0, system.Width32, 0x00051234); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := d.Read(2, system.Width16); err != nil || v != 5 {
+		t.Fatalf("upper half: %#x, %v", v, err)
+	}
+	d.Write(2, system.Width16, 7)
+	if v, _ := d.Read(0, system.Width32); v != 0x71234 {
+		t.Fatalf("combined value %#x", v)
+	}
+}
+
 func TestLoCostoWatchdogAndDMAReset(t *testing.T) {
-	d := &resetRegisters{base: 0xfffff804, latched: make(map[uint32]uint32)}
-	if err := d.Write(0, system.Width16, 0xa0); err == nil {
+	w := new(locoWatchdog)
+	w.Reset()
+	if err := w.Write(4, system.Width16, 0xa0); err == nil {
 		t.Fatal("accepted watchdog disable without first key")
 	}
 	for _, v := range []uint32{0xf5, 0xa0} {
-		if err := d.Write(0, system.Width16, v); err != nil {
+		if err := w.Write(4, system.Width16, v); err != nil {
 			t.Fatal(err)
 		}
 	}
-	d.base = 0xffffe800
+	d := &resetRegisters{base: 0xffffe800, latched: make(map[uint32]uint32)}
 	if err := d.Write(0x408, system.Width16, 0x3f); err != nil {
 		t.Fatal(err)
 	}
