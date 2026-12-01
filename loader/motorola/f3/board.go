@@ -18,8 +18,11 @@ const MaxBoardInstructions = romprobe.MaxBoardInstructions
 // frame sent by the guest.
 type BoardResult struct {
 	StartupTrace
-	Screen      *image.RGBA
-	PixelWrites uint64
+	Screen             *image.RGBA
+	PixelWrites        uint64 // The segmented EPD receives bank writes, so this remains zero.
+	EPDRefreshes       uint64
+	EPDBanks           [8]uint32
+	UnplacedElectrodes [8]uint32
 }
 
 // BootBoard starts the exact F3 flash pair at its reset vector with the
@@ -41,6 +44,10 @@ func bootBoard(ctx context.Context, set firmwareset.Set, pkg Package, budget uin
 	}
 	bus := system.NewBus()
 	if err := mapBootVectors(bus, vectors); err != nil {
+		return BoardResult{}, err
+	}
+	epd, err := mapEPaperSPI(bus)
+	if err != nil {
 		return BoardResult{}, err
 	}
 	flash := newBootFlash()
@@ -82,7 +89,11 @@ func bootBoard(ctx context.Context, set firmwareset.Set, pkg Package, budget uin
 		return BoardResult{}, err
 	}
 	trace, err := runF3Board(ctx, boardBus{bus, tpu, drp}, layout.Reset.ResetAddress, budget, vectors != nil)
-	return BoardResult{StartupTrace: trace}, err
+	result := BoardResult{StartupTrace: trace, EPDRefreshes: epd.Refreshes(), EPDBanks: epd.Banks(), UnplacedElectrodes: epd.Unplaced()}
+	if result.UnplacedElectrodes == [8]uint32{} && epd.hasContent() {
+		result.Screen = epd.Snapshot()
+	}
+	return result, err
 }
 
 // On the F3's x16 external bus a halfword selects a physical NOR word.
