@@ -81,7 +81,7 @@ func bootBoard(ctx context.Context, set firmwareset.Set, pkg Package, budget uin
 	if err != nil {
 		return BoardResult{}, err
 	}
-	trace, err := romprobe.RunBus(ctx, boardBus{bus, tpu, drp}, layout.Reset.ResetAddress, budget)
+	trace, err := runF3Board(ctx, boardBus{bus, tpu, drp}, layout.Reset.ResetAddress, budget, vectors != nil)
 	return BoardResult{StartupTrace: trace}, err
 }
 
