@@ -80,6 +80,11 @@ func TestPrivateF3Pair(t *testing.T) {
 		checkStartup(t, paths, "0x06080098", 3, startupFault{"0x060800a0", "0xffff9800", 2, "write", "0x2002"})
 		paths[0], paths[1] = paths[1], paths[0]
 	}
+	b := privateReport(t, append([]string{"--boot", "2000000"}, paths...)...).Board
+	if b == nil || b.DSP == nil || b.DSP.Blocks != 16 || b.DSP.Words != 7911 ||
+		b.DSP.WordPC != "0xa302" || !b.DSP.NeedsProgramROM || b.EPDRefreshes == nil {
+		t.Fatalf("unexpected DSP or display status: %+v", b)
+	}
 }
 
 func checkStartup(t *testing.T, paths []string, nextPC string, retired uint64, want startupFault) {
