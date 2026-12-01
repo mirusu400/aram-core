@@ -79,7 +79,7 @@ different script upload remains pending and reports its entry on access.
 and [TI LoCosto OCP transfer definitions](https://github.com/WA9ACE/PeekLinux/blob/24327182a829108dc2625a8c6ff4ad6e5e6d5a60/peek-build/m23/L1/layer1/drp/drp_main.c#L267-L382).
 
 The ARM continues DSP patch initialization independently. At Thumb PC
-`0x061ba530`, after 835,724 instructions, it reads a 16-bit DSP patch header
+`0x061ba530`, after 838,235 instructions, it reads a 16-bit DSP patch header
 from address zero. The first slot in the six-element patch pointer table is
 NULL. This data access would read the chip boot ROM's reset-vector halfword.
 The application downloads provide no boot ROM for this address. The SROM
@@ -112,7 +112,7 @@ memory controller, selects the MCU's UART, configures 13x asynchronous serial
 mode, and sends trace bytes. The functional unconnected UART drains
 synchronously. TI SWPU092J tables 3-21, 11-26 and chapter 19 describe the
 TIPB width adapter, CS2 control and UART wrapper. In a compatibility run
-using the published Peek vectors, the F3 application retired 1,130,594
+using the published Peek vectors, the F3 application retired 1,133,105
 instructions including the store that cleared the BIG_SLEEP bit from ARM PC `0x061c8100`.
 The ARM remains at the following instruction while the board clock advances.
 The functional timebase uses one 52 MHz tick per instruction, 48 ticks per
@@ -122,3 +122,21 @@ has enabled frame events at the main interrupt controller and kept them
 masked at the TPU itself. The ABB I2C interrupt also remains deasserted.
 A two-million-tick run has no panel refresh.
 [Peek board's captured ROM vectors](https://github.com/WA9ACE/PeekLinux/blob/24327182a829108dc2625a8c6ff4ad6e5e6d5a60/qemu/hw/peek.c).
+
+
+The application asserts DSP reset, installs the three sections of the TI
+LEAD bootstrap helper in shared RAM, and releases reset. The board recognizes
+the hash of those uploaded sections and services their download protocol
+synchronously. Block transfers preserve the program or data selection, full
+word address, and original contents. The R3T621 application sends 7,911 words
+in 16 blocks and starts its program at C54x word address `0x015c`.
+[TI LoCosto BSP source archive](https://www.freecalypso.org/pub/GSM/LoCosto/).
+
+The downloaded entry executes seven immediate stores and branches to `0xa302`
+in DSP program page zero. SWPU092J table 2-4 places this address in the
+chip's mask ROM. The release pair supplies no instruction at that address.
+The DSP stays at that missing instruction while the ARM continues. The MCU
+can read back its named Layer 1 configuration words during startup. Reads of
+other shared words return a fault identifying the outstanding DSP fetch.
+No DSP-to-ARM interrupt has occurred. The C54x instruction descriptions are
+in [TI SPRU172C](https://www.ti.com/lit/ug/spru172c/spru172c.pdf).

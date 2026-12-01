@@ -19,7 +19,7 @@ func TestTimingPagesAndDRPDispatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := boardBus{bus, tpu, d}
+	b := boardBus{Bus: bus, tpu: tpu, drp: d}
 	write := func(addr uint32, value uint16) {
 		t.Helper()
 		var word [2]byte
