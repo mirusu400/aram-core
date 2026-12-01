@@ -72,7 +72,7 @@ func RunBus(ctx context.Context, bus *system.Bus, entry uint32, budget uint64) (
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}
-	core := interpreter.New()
+	core := interpreter.NewWithARMv4TLoads()
 	defer core.Close()
 	if err := core.AttachSystemBus(diagnosticBus{bus}); err != nil {
 		return Result{}, err

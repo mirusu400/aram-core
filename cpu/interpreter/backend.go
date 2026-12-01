@@ -151,6 +151,7 @@ type Backend struct {
 	// behavior for whole-system firmware. Architecturally, User and System mode
 	// have no SPSR and the default remains a precise fault.
 	userSystemSPSRReadAsCPSR bool
+	armv4TLoads              bool
 	mapped                   uint64
 	memoryLimit              uint64
 	pcHits                   map[uint32]uint64 // env ARAM_PC_TRACE: per-PC execution histogram
@@ -343,6 +344,14 @@ type Backend struct {
 
 func New() *Backend {
 	return NewWithMemoryLimit(DefaultMemoryLimit)
+}
+
+// NewWithARMv4TLoads returns the precise interpreter with ARM7TDMI
+// LDR/LDM/POP-to-PC semantics. BX continues to interwork in both states.
+func NewWithARMv4TLoads() *Backend {
+	b := New()
+	b.armv4TLoads = true
+	return b
 }
 
 // CompatibilityOptions selects explicitly profiled behavior for instructions
