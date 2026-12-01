@@ -543,6 +543,10 @@ func TestKTFWIPI2SMSValidatesAndSendsPayload(t *testing.T) {
 	if result != 0 {
 		t.Fatalf("SMS.send = %d, want success", int32(result))
 	}
+	requests := runtime.Services.Device.Requests()
+	if len(requests) != 1 || requests[0].Kind != "sms" || requests[0].Target != "01012345678" || string(requests[0].Data) != "hello" {
+		t.Fatalf("SMS outbox = %v", requests)
+	}
 }
 
 func TestKTFWIPI2ResourceGroupStoresMetadataAndData(t *testing.T) {

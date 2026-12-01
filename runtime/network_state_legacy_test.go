@@ -7,6 +7,26 @@ import (
 	"testing"
 )
 
+func TestLegacyNetworkStateInitializesLocalRankingTable(t *testing.T) {
+	s, err := NewServices(Config{})
+	check(t, err)
+	id := localSocket(t, s, "211.110.18.253", 8501)
+	_, err = s.WriteSocketRequest(1, id, []byte{2, 0, 0xf8, 0x2a})
+	check(t, err)
+	state := s.Network.Snapshot()
+	old := networkStateV3{Limits: state.Limits, Sockets: state.Sockets, HTTP: state.HTTP, Serial: state.Serial}
+	payload, err := encodeStateValue(old)
+	check(t, err)
+	container, err := s.MarshalBinary()
+	check(t, err)
+	check(t, s.UnmarshalBinary(replaceServiceComponentForTest(t, container, "network", payload, 3)))
+	got, err := s.Network.SocketRead(1, id, 5)
+	check(t, err)
+	if len(s.Network.rankings) != 0 || !bytes.Equal(got, []byte{3, 0, 0xf9, 0x2a, 0}) {
+		t.Fatal("schema 3 network response or empty ranking table was lost")
+	}
+}
+
 func TestLegacyNetworkStateDoesNotReprocessOldWrites(t *testing.T) {
 	s, err := NewServices(Config{})
 	check(t, err)

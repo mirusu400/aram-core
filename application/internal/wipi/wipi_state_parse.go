@@ -573,8 +573,14 @@ func ParseState(r *Runtime, decoder *guest.StateDecoder) (*SavedState, error) {
 			properties: readWIPIByteMap(decoder),
 			proxyHost:  decoder.U32(),
 			proxyPort:  uint16(decoder.U32()),
-			connected:  decoder.U8() != 0,
 		}
+		flags := decoder.U8()
+		if flags != 0 && flags != 1 && flags != 3 {
+			return nil, decoder.Fail("invalid public WIPI HTTP connection flags")
+		}
+		request.connected = flags != 0
+		// The previous layout derived the body descriptor from known ranking URLs.
+		request.hasBodyFD = flags == 3 || (flags == 1 && shared.IsLocalHTTPURL(string(request.url)))
 		decoder.Reserved(3)
 		request.response = append([]byte(nil), readWIPIBytes(decoder)...)
 		request.code = int32(decoder.U32())

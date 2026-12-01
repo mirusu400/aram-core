@@ -21,7 +21,21 @@ type networkStateV2 struct {
 	Serial  []SerialState
 }
 
-func decodeLegacyNetworkState(data []byte) (NetworkState, error) {
+type networkStateV3 struct {
+	Limits  NetworkLimits
+	Sockets []SocketState
+	HTTP    []HTTPState
+	Serial  []SerialState
+}
+
+func decodeLegacyNetworkState(version uint32, data []byte) (NetworkState, error) {
+	if version == 3 {
+		var old networkStateV3
+		if err := decodeStateValue(data, &old); err != nil {
+			return NetworkState{}, err
+		}
+		return NetworkState{Limits: old.Limits, Sockets: old.Sockets, HTTP: old.HTTP, Serial: old.Serial}, nil
+	}
 	var old networkStateV2
 	if err := decodeStateValue(data, &old); err != nil {
 		return NetworkState{}, err

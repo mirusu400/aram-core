@@ -103,7 +103,9 @@ type Factory struct {
 	// RaptorNet, when set, services the LGT carrier network/DRM ordinals
 	// (106/238) for raptor titles. The composition root (aram-emu) injects an
 	// aram-authd backend; leaving it nil keeps the default behavior.
-	RaptorNet netauth.Backend
+	RaptorNet       netauth.Backend
+	RankingExchange shared.RankingExchange
+	HTTPRoutes      shared.HTTPRouteProvider
 	// OfflineCarrierAuth acknowledges LGT carrier billing-auth socket requests
 	// so an auth-gated title (테일즈위버's 게임시작 login) reaches gameplay offline
 	// instead of blocking on its connecting screen forever, the way a live
@@ -230,6 +232,8 @@ func (f Factory) Create(ctx context.Context, source machinecore.Source) (machine
 		frameRunBudget:       frameBudget,
 		raptorFrameRunBudget: f.RaptorFrameRunBudget,
 		raptorNet:            f.RaptorNet,
+		rankingExchange:      f.RankingExchange,
+		httpRoutes:           f.HTTPRoutes,
 		offlineCarrierAuth:   f.OfflineCarrierAuth,
 		fallbackFont:         f.FallbackFont,
 		wallEpochMillis:      f.WallEpochMillis,
@@ -314,6 +318,8 @@ type ImageInfo struct {
 }
 
 type Machine struct {
+	rankingExchange        shared.RankingExchange
+	httpRoutes             shared.HTTPRouteProvider
 	mu                     sync.Mutex
 	audioMu                sync.Mutex
 	cpu                    cpu.Backend
@@ -503,6 +509,7 @@ func (m *Machine) Reset(ctx context.Context) error {
 	if m.state == machinecore.StateRunning {
 		return fmt.Errorf("reset from %s: %w", m.state, ErrInvalidState)
 	}
+	defer m.attachNetworkProviders()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -591,6 +598,7 @@ func (m *Machine) Reset(ctx context.Context) error {
 	}
 	if m.raptor != nil {
 		javaStorage := m.raptor.ExportJavaStorage()
+		smsHost := m.raptor.SMSHost.Load()
 		if err := m.raptor.RestoreImage(); err != nil {
 			m.state = machinecore.StateFaulted
 			return err
@@ -619,6 +627,9 @@ func (m *Machine) Reset(ctx context.Context) error {
 			if err := m.raptor.ImportJavaStorage(*javaStorage); err != nil {
 				m.state = machinecore.StateFaulted
 				return fmt.Errorf("restore Raptor Java storage for reset: %w", err)
+			}
+			if smsHost != nil {
+				m.raptor.Java.Host.CopySMSInboxFrom(smsHost)
 			}
 		}
 		if err := m.cpu.RestoreContext(m.initialContext); err != nil {

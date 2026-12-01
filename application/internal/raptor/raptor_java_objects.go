@@ -781,6 +781,15 @@ func (r *Runtime) callJavaHostMethod(
 		}
 	}
 	r.syncRaptorArrayArguments(java, arguments, true)
+	// A message socket's data buffer is nested inside its Message argument.
+	// recv writes and send reads that same array even when the title keeps
+	// using its original byte[] reference.
+	var messageBuffer [1]uint32
+	if len(arguments) == 2 && method.className == "org/kwis/msf/io/Socket" &&
+		method.descriptor == "(Lorg/kwis/msf/io/Message;)V" && (method.Name == "send" || method.Name == "recv") {
+		messageBuffer[0] = java.Host.MSFMessageBuffer(arguments[1])
+		r.syncRaptorArrayArguments(java, messageBuffer[:], true)
+	}
 	data := java.callData[:]
 	if len(arguments)*4 > len(java.callData) {
 		data = make([]byte, len(arguments)*4)
@@ -803,6 +812,9 @@ func (r *Runtime) callJavaHostMethod(
 	value, callErr := handler(ctx, java.Host)
 	java.Host.NativeParameterBase = parameterBase
 	r.syncRaptorArrayArguments(java, arguments, false)
+	if messageBuffer[0] != 0 && method.Name == "recv" && callErr == nil {
+		r.syncRaptorArrayArguments(java, messageBuffer[:], false)
+	}
 	if callErr != nil {
 		if errors.Is(callErr, cpu.ErrInvalidAddress) {
 			// The KTF-hosted half of a call can dereference an object the

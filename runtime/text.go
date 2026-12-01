@@ -111,6 +111,7 @@ const (
 	EncodingUTF16LE TextEncoding = "utf-16le"
 	EncodingUTF16BE TextEncoding = "utf-16be"
 	EncodingEUCKR   TextEncoding = "euc-kr"
+	EncodingLatin1  TextEncoding = "iso-8859-1"
 )
 
 type TextAnchor uint16
@@ -468,6 +469,15 @@ func (t *Text) Decode(data []byte, encoding TextEncoding) (string, error) {
 		return "", fmt.Errorf("%w: encoded string exceeds limit", ErrLimitExceeded)
 	}
 	switch encoding {
+	case EncodingLatin1:
+		var decoded strings.Builder
+		for _, value := range data {
+			decoded.WriteRune(rune(value))
+			if decoded.Len() > int(t.limits.MaxStringBytes) {
+				return "", fmt.Errorf("%w: decoded Latin-1 exceeds limit", ErrLimitExceeded)
+			}
+		}
+		return decoded.String(), nil
 	case EncodingUTF8:
 		if !utf8.Valid(data) {
 			return "", fmt.Errorf("%w: invalid UTF-8", ErrInvalidArgument)
@@ -525,6 +535,15 @@ func (t *Text) Encode(value string, encoding TextEncoding) ([]byte, error) {
 		return nil, fmt.Errorf("%w: invalid or excessive Unicode text", ErrInvalidArgument)
 	}
 	switch encoding {
+	case EncodingLatin1:
+		encoded := make([]byte, 0, len(value))
+		for _, r := range value {
+			if r > 255 {
+				r = '?'
+			}
+			encoded = append(encoded, byte(r))
+		}
+		return encoded, nil
 	case EncodingUTF8:
 		return []byte(value), nil
 	case EncodingUTF16LE, EncodingUTF16BE:

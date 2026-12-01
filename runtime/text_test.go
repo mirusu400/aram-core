@@ -216,6 +216,19 @@ func TestTextDrawsReadableAntialiasedHandsetDialogue(t *testing.T) {
 	}
 }
 
+func TestTextLatin1TransportsHandsetBytes(t *testing.T) {
+	s, err := NewServices(Config{})
+	check(t, err)
+	wire := []byte{0, 0x7f, 0x80, 0xfe, 0xff}
+	decoded, err := s.Text.Decode(wire, EncodingLatin1)
+	check(t, err)
+	encoded, err := s.Text.Encode(decoded+"한", EncodingLatin1)
+	check(t, err)
+	if !bytes.Equal(encoded, append(wire, '?')) {
+		t.Fatalf("Latin-1 byte bridge = %x", encoded)
+	}
+}
+
 func TestTextDecodeRejectsMalformedAndOversizedUTF16(t *testing.T) {
 	services, err := NewServices(Config{})
 	check(t, err)

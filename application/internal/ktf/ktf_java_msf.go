@@ -161,6 +161,19 @@ func (r *Runtime) resizeSharedBuffer(key string, size uint32) (uint32, error) {
 func (r *Runtime) handleMSFSocketMethod(
 	name, descriptor string,
 ) (uint32, error) {
+	instance, err := r.parameter(1)
+	if err != nil {
+		return 0, err
+	}
+	if state := r.lwcComponents[instance]; state != nil && state.mode >= smsRead && state.mode <= smsClosed {
+		return r.smsSocketMethod(instance, state, name+descriptor)
+	}
+	if id, local := r.socketServices[instance]; local && name != "close" &&
+		isMSFHTTPURL(r.javaStringValue(r.lwcComponent(instance).text)) {
+		if value, handled, err := r.localHTTPMethod(instance, id, name+descriptor); handled {
+			return value, err
+		}
+	}
 	switch name + descriptor {
 	case "getInputStream()Ljava/io/InputStream;":
 		instance, err := r.parameter(1)
@@ -394,6 +407,9 @@ func (r *Runtime) msfSocketURL() (*url.URL, error) {
 
 func (r *Runtime) newOfflineMSFSocket(urlAddress uint32) (uint32, error) {
 	rawURL := r.javaStringValue(urlAddress)
+	if strings.HasPrefix(strings.ToLower(rawURL), "sms://") {
+		return r.openSMSSocket(urlAddress, rawURL)
+	}
 	parsed, parseErr := url.Parse(rawURL)
 	className := "org/kwis/msf/io/Socket"
 	if parseErr == nil && (strings.EqualFold(parsed.Scheme, "http") ||
@@ -405,6 +421,18 @@ func (r *Runtime) newOfflineMSFSocket(urlAddress uint32) (uint32, error) {
 		return 0, err
 	}
 	r.lwcComponent(instance).text = urlAddress
+	if className == "org/kwis/msf/io/HttpSocket" {
+		if len(r.socketServices) >= maxKTFStateEntries && r.Services.HandlesHTTPURL(rawURL) {
+			return 0, r.raiseHostJavaException("java/io/IOException")
+		}
+		id, err := r.Services.OpenHandledHTTP(r.ServiceOwner, rawURL)
+		if err != nil {
+			return 0, r.raiseHostJavaException("java/io/IOException")
+		}
+		if id != 0 {
+			r.socketServices[instance] = id
+		}
+	}
 	if parseErr == nil && parsed.Scheme == "socket" {
 		port, portErr := strconv.ParseUint(parsed.Port(), 10, 16)
 		if portErr == nil && shared.IsLocalSocketEndpoint(parsed.Hostname(), uint16(port)) {

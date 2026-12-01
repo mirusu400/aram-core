@@ -1092,6 +1092,8 @@ func (vm *VM) textEncoding(name string) (shared.TextEncoding, error) {
 	normalized := strings.ToLower(strings.TrimSpace(name))
 	normalized = strings.ReplaceAll(normalized, "_", "-")
 	switch normalized {
+	case "iso-8859-1", "iso8859-1", "latin1":
+		return shared.EncodingLatin1, nil
 	case "euc-kr", "euckr", "ksc5601", "ks-c-5601-1987", "ms949", "cp949":
 		return shared.EncodingEUCKR, nil
 	case "utf-8", "utf8":

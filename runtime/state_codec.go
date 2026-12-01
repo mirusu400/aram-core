@@ -44,8 +44,8 @@ var requiredServiceComponents = []serviceComponentSpec{
 	// media 4 preserves the stopped-loop policy and the detached voice's mute.
 	{"media", 4},
 	{"device", 2},
-	// network 3 preserves local server parsing and download continuation state.
-	{"network", 3},
+	// Network 4 also stores machine-local scoreboard records.
+	{"network", 4},
 	{"replay", 2},
 	{"coordinator", 2},
 	{"text", 2},
@@ -185,7 +185,7 @@ func DecodeServicesState(data []byte) (ServicesState, error) {
 				fmt.Sprintf("component %d is %q, want %q", index, id, expected.id),
 			)
 		}
-		legacyNetwork := id == "network" && version == 2
+		legacyNetwork := id == "network" && (version == 2 || version == 3)
 		legacyMedia := id == "media" && version == 3
 		legacyInput := id == "input" && version == 2
 		if version != expected.schema && !legacyNetwork && !legacyMedia && !legacyInput {
@@ -255,7 +255,7 @@ func DecodeServicesState(data []byte) (ServicesState, error) {
 		case "network":
 			if legacyNetwork {
 				var err error
-				state.Network, err = decodeLegacyNetworkState(componentPayload)
+				state.Network, err = decodeLegacyNetworkState(version, componentPayload)
 				if err != nil {
 					return ServicesState{}, decoder.fail(fmt.Sprintf("decode legacy network: %v", err))
 				}

@@ -661,7 +661,7 @@ func (vm *VM) ensureHTTPResponse(state *httpConnectionState) error {
 	}
 	// LGT reports an offline radio as a connection failure. A synthetic empty
 	// response would look like a live stream to titles waiting for server data.
-	if vm.nativePolicy == NativePolicyLGT && !vm.services.Device.NetworkAvailable() {
+	if vm.nativePolicy == NativePolicyLGT && !vm.services.Device.NetworkAvailable() && !vm.services.HandlesHTTPURL(info.URL) {
 		return vm.newThrowable("java/io/IOException", "network unavailable")
 	}
 	if info.State == shared.ConnectionNew {
@@ -675,6 +675,13 @@ func (vm *VM) ensureHTTPResponse(state *httpConnectionState) error {
 	}
 	if info.State != shared.ConnectionConnecting {
 		return vm.newThrowable("java/io/IOException", "HTTP request is not available")
+	}
+	handled, err := vm.services.CompleteLocalHTTP(vm.serviceOwner, state.request)
+	if err != nil {
+		return vm.newThrowable("java/io/IOException", err.Error())
+	}
+	if handled {
+		return nil
 	}
 	// SKVM is a deterministic headless runtime: absent an attached provider,
 	// complete requests with the same empty response used by the WIPI runtime.

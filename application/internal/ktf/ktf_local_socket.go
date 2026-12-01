@@ -7,7 +7,22 @@ func (r *Runtime) closeLocalSocket(instance uint32) error {
 	if id == 0 {
 		return nil
 	}
-	if err := r.Services.Network.CloseSocket(r.ServiceOwner, id, r.Services.Events); err != nil {
+	kind, err := r.Services.Registry.Kind(id)
+	if err != nil {
+		return r.raiseHostJavaException("java/io/IOException")
+	}
+	if kind == shared.KindHTTP {
+		// Closing the request stream leaves the response readable via the
+		// HttpSocket. Closing the HttpSocket releases every remaining stream.
+		if _, output := r.outputStreams[instance]; output || r.inputStreams[instance] != nil {
+			r.socketServices[instance] = 0
+			return nil
+		}
+		err = r.Services.Network.CloseHTTP(r.ServiceOwner, id, r.Services.Events)
+	} else {
+		err = r.Services.Network.CloseSocket(r.ServiceOwner, id, r.Services.Events)
+	}
+	if err != nil {
 		return r.raiseHostJavaException("java/io/IOException")
 	}
 	for object, current := range r.socketServices {
@@ -26,12 +41,23 @@ func (r *Runtime) refreshLocalSocketInput(instance uint32) error {
 	if id == 0 {
 		return r.raiseHostJavaException("java/io/IOException")
 	}
-	info, err := r.Services.Network.SocketInfo(r.ServiceOwner, id)
-	if err != nil {
-		return r.raiseHostJavaException("java/io/IOException")
-	}
 	stream := r.inputStreams[instance]
 	if stream == nil || uint64(stream.position) > uint64(len(stream.data)) {
+		return r.raiseHostJavaException("java/io/IOException")
+	}
+	if kind, err := r.Services.Registry.Kind(id); err == nil && kind == shared.KindHTTP {
+		if len(stream.data) != 0 {
+			return nil
+		}
+		data, err := r.Services.Network.HTTPRead(r.ServiceOwner, id, r.Services.Config.Limits.Network.MaxBufferBytes)
+		if err != nil {
+			return r.raiseHostJavaException("java/io/IOException")
+		}
+		stream.data = data
+		return nil
+	}
+	info, err := r.Services.Network.SocketInfo(r.ServiceOwner, id)
+	if err != nil {
 		return r.raiseHostJavaException("java/io/IOException")
 	}
 	if info.ReadBytes == 0 {
@@ -66,7 +92,13 @@ func (r *Runtime) appendOutputBytes(target uint32, data []byte) error {
 		if id == 0 {
 			return r.raiseHostJavaException("java/io/IOException")
 		}
-		if _, err := r.Services.WriteSocketRequest(r.ServiceOwner, id, data); err != nil {
+		var err error
+		if kind, kindErr := r.Services.Registry.Kind(id); kindErr == nil && kind == shared.KindHTTP {
+			err = r.Services.Network.AppendHTTPRequestBody(r.ServiceOwner, id, data)
+		} else {
+			_, err = r.Services.WriteSocketRequest(r.ServiceOwner, id, data)
+		}
+		if err != nil {
 			return r.raiseHostJavaException("java/io/IOException")
 		}
 		return nil
@@ -91,7 +123,11 @@ func validateKTFLocalSockets(services *shared.Services, owner shared.OwnerID, so
 			return shared.ErrInvalidState
 		}
 		if id != 0 && !services.Network.HasLocalSocketServer(owner, id) {
-			return shared.ErrInvalidState
+			// HTTP URLs and ownership have already been validated by Network.
+			// Route configuration belongs to the host and can change between loads.
+			if _, err := services.Network.HTTPInfo(owner, id); err != nil {
+				return shared.ErrInvalidState
+			}
 		}
 		if input {
 			stream := meta.InputStreams[object]

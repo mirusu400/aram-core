@@ -83,6 +83,10 @@ func (s *Services) CompleteHTTPResponse(
 	body []byte,
 	at time.Duration,
 ) error {
+	return s.completeHTTPResponse(owner, id, code, headers, body, at, replayHTTPComplete, 0)
+}
+
+func (s *Services) completeHTTPResponse(owner OwnerID, id ServiceID, code int32, headers []HTTPProperty, body []byte, at time.Duration, name string, route int64) error {
 	if s == nil || s.Network == nil {
 		return fmt.Errorf("%w: network response services are missing", ErrInvalidArgument)
 	}
@@ -92,7 +96,7 @@ func (s *Services) CompleteHTTPResponse(
 	}
 	entry := ReplayEntry{
 		AtNS: int64(at), Kind: ReplayNetworkResponse,
-		Owner: owner, ServiceID: id, Name: replayHTTPComplete,
+		Owner: owner, ServiceID: id, Name: name, Aux: route,
 		Value: int64(code),
 		Data:  encodeHTTPReplayResponse(sortedProperties(normalized), body),
 	}
@@ -234,7 +238,7 @@ func (s *Services) applyNetworkResponse(
 			recorded.AtNS != provided.AtNS ||
 			recorded.Owner != provided.Owner ||
 			recorded.ServiceID != provided.ServiceID ||
-			recorded.Name != provided.Name {
+			recorded.Name != provided.Name || recorded.Aux != provided.Aux {
 			return fmt.Errorf("%w: external replay response mismatch", ErrInvalidState)
 		}
 		if err := s.Replay.Consume(recorded); err != nil {
@@ -342,9 +346,13 @@ func validateServiceReplayState(
 					uint64(len(entry.Data)) > networkLimits.MaxBufferBytes {
 					err = fmt.Errorf("invalid buffered response")
 				}
-			case replayHTTPComplete:
+			case replayHTTPRouteOpen:
+				if entry.Aux == 0 || entry.Value != 0 || len(entry.Data) != 0 {
+					err = fmt.Errorf("invalid HTTP route open")
+				}
+			case replayHTTPComplete, replayHTTPRouted:
 				if entry.Value < 100 || entry.Value > 999 ||
-					entry.Aux != 0 {
+					(entry.Name == replayHTTPComplete) != (entry.Aux == 0) {
 					err = fmt.Errorf("invalid HTTP response status")
 				} else {
 					_, _, err = decodeHTTPReplayResponse(

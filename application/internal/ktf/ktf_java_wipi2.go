@@ -667,7 +667,11 @@ func (r *Runtime) sendWIPI2SMS(number, message uint32) (uint32, error) {
 	if !known || len(data) > ktfWIPI2SMSMaxLength {
 		return ^uint32(0), nil
 	}
-	r.tracef("java_sms_send:%s:size=%d", r.javaStringValue(number), len(data))
+	target := r.javaStringValue(number)
+	if err := r.queueSMS(target, data); err != nil {
+		return ^uint32(0), nil
+	}
+	r.tracef("java_sms_send:%s:size=%d", target, len(data))
 	return 0, nil
 }
 

@@ -515,7 +515,9 @@ func WriteState(r *Runtime, backend cpu.Backend, writer *guest.StateWriter) erro
 		writeWIPIByteMap(writer, request.properties)
 		writer.U32(request.proxyHost)
 		writer.U32(uint32(request.proxyPort))
-		if request.connected {
+		if request.hasBodyFD {
+			writer.U8(3)
+		} else if request.connected {
 			writer.U8(1)
 		} else {
 			writer.U8(0)
@@ -663,6 +665,7 @@ func (r *Runtime) RestoreState(saved *SavedState) error {
 	r.ExitRequested = saved.ExitRequested
 	r.exitCode = saved.exitCode
 	r.Stats = saved.Stats
+	restoredServices.HTTPRoutes, restoredServices.RankingExchange = r.Services.HTTPRoutes, r.Services.RankingExchange
 	r.Services = restoredServices
 	r.ServiceOwner = saved.ServiceOwner
 	r.serviceName = saved.serviceName

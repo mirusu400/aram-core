@@ -350,6 +350,11 @@ type Runtime struct {
 	stringBuffersConsumed map[uint32]bool
 	inputStreams          map[uint32]*ktfInputStream
 	socketServices        map[uint32]shared.ServiceID
+	smsInbox              smsInbox
+	// Embedded Java hosts deliver sent messages to their enclosing handset.
+	SMSOutbox             func(string, []byte) error
+	smsReader             uint32
+	smsCursor             int
 	inputTargets          map[uint32]uint32
 	outputStreams         map[uint32][]byte
 	outputTargets         map[uint32]uint32

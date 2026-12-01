@@ -27,7 +27,8 @@ const (
 	ktfStateSchemaV14    = uint32(14)
 	ktfStateSchemaV15    = uint32(15)
 	ktfStateSchemaV16    = uint32(16)
-	ktfStateSchema       = uint32(17)
+	ktfStateSchemaV17    = uint32(17)
+	ktfStateSchema       = uint32(18)
 	maxKTFStateMetadata  = uint32(64 << 20)
 	maxKTFStateEntries   = 16_384
 	maxKTFStateHostCalls = int(HostSize / 4)
@@ -40,6 +41,9 @@ const (
 type ktfClipBufferSnapshot struct{ Array, Front uint32 }
 
 type SavedState struct {
+	smsEntries         []smsEntry
+	smsReader          uint32
+	smsCursor          int
 	socketServices     map[uint32]shared.ServiceID
 	clipBuffers        map[uint32]ktfClipBufferSnapshot
 	owner              shared.OwnerID
@@ -72,6 +76,7 @@ type SavedState struct {
 }
 
 type ktfPersistentState struct {
+	smsEntries     []smsEntry
 	owner          shared.OwnerID
 	storage        shared.StoragePersistenceState
 	FileData       map[string][]byte
@@ -83,6 +88,7 @@ func (r *Runtime) CapturePersistentState() (ktfPersistentState, error) {
 		return ktfPersistentState{}, fmt.Errorf("KTF services are missing")
 	}
 	state := ktfPersistentState{
+		smsEntries:     r.smsInbox.snapshot(),
 		owner:          r.ServiceOwner,
 		storage:        r.Services.Storage.ExportPersistence(),
 		FileData:       make(map[string][]byte),
@@ -156,6 +162,7 @@ func (r *Runtime) RestorePersistentState(state ktfPersistentState) error {
 		return fmt.Errorf("restore KTF persistence: %w", err)
 	}
 	r.FileData = guest.CloneSliceMap(state.FileData)
+	r.smsInbox.restore(state.smsEntries)
 	r.DatabaseStores = make(
 		map[string]*Database,
 		len(state.DatabaseStores),
@@ -706,6 +713,7 @@ func writeState(r *Runtime, backend cpu.Backend, started bool, writer *guest.Sta
 	for _, task := range r.Tasks {
 		writer.U32(uint32(r.taskIndexOf(task.serialAfter)))
 	}
+	r.writeSMSState(writer)
 	return nil
 }
 
@@ -807,7 +815,7 @@ func parseState(r *Runtime,
 		schema != ktfStateSchemaV8 && schema != ktfStateSchemaV9 &&
 		schema != ktfStateSchemaV10 && schema != ktfStateSchemaV11 &&
 		schema != ktfStateSchemaV12 && schema != ktfStateSchemaV13 && schema != ktfStateSchemaV14 && schema != ktfStateSchemaV15 && schema != ktfStateSchemaV16 &&
-		schema != ktfStateSchema {
+		schema != ktfStateSchemaV17 && schema != ktfStateSchema {
 		return nil, decoder.Fail(fmt.Sprintf("unsupported KTF state schema %d", schema))
 	}
 	owner := shared.OwnerID(decoder.U32())
@@ -1115,6 +1123,15 @@ func parseState(r *Runtime,
 			return nil, decoder.Err
 		}
 	}
+	var smsEntries []smsEntry
+	var smsReader uint32
+	var smsCursor int
+	if schema >= 18 {
+		smsEntries, smsReader, smsCursor, err = readSMSState(decoder, metadata)
+		if err != nil {
+			return nil, err
+		}
+	}
 	resolvedCalls, err := resolveKTFHostCalls(r, metadata.HostCalls)
 	if err != nil {
 		return nil, decoder.Fail(fmt.Sprintf("invalid KTF host-call graph: %v", err))
@@ -1133,6 +1150,9 @@ func parseState(r *Runtime,
 		heapAllocations:    heapAllocations,
 		incrementalHeaps:   incremental,
 		metadata:           metadata,
+		smsEntries:         smsEntries,
+		smsReader:          smsReader,
+		smsCursor:          smsCursor,
 		taskWakeAtMS:       taskWakeAtMS,
 		pendingTimers:      pendingTimers,
 		javaTimers:         javaTimers,
