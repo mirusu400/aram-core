@@ -99,7 +99,7 @@ func bootBoard(ctx context.Context, set firmwareset.Set, pkg Package, budget uin
 	}
 	clock.tpu, clock.drp = tpu, drp
 	tpu.clock = clock
-	trace, err := romprobe.RunClockedBus(ctx, boardBus{bus, tpu, drp}, layout.Reset.ResetAddress, budget, clock)
+	trace, err := runF3Board(ctx, boardBus{bus, tpu, drp}, layout.Reset.ResetAddress, budget, vectors != nil, clock)
 	result := BoardResult{StartupTrace: trace, EPDRefreshes: epd.Refreshes(), EPDBanks: epd.Banks(), UnplacedElectrodes: epd.Unplaced()}
 	if result.UnplacedElectrodes == [8]uint32{} && epd.hasContent() {
 		result.Screen = epd.Snapshot()
@@ -128,7 +128,7 @@ func (b boardBus) Read(addr uint32, data []byte, perm cpu.Permissions) error {
 		return err
 	}
 	if err := b.Bus.Read(flashBusAddress(addr, len(data)), data, perm); err != nil {
-		return err
+		return fetchExceptionVector(addr, data, perm, err)
 	}
 	if addr >= tritonI2CBase && addr < tritonI2CBase+0x20 {
 		return b.tpu.clock.sampleI2C()
