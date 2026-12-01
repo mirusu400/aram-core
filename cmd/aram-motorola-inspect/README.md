@@ -6,6 +6,8 @@ Run from the repository root with one extracted firmware file, or both pieces of
 go run ./cmd/aram-motorola-inspect firmware.mot
 go run ./cmd/aram-motorola-inspect code.bin resource.bin
 go run ./cmd/aram-motorola-inspect --startup 100 firmware.mot
+go run ./cmd/aram-motorola-inspect --screen C139-idle.png firmware.mot
+go run ./cmd/aram-motorola-inspect --boot 60000000 --screen C139-formatting.png firmware.mot
 ```
 
 Place `--` before a relative filename that starts with a dash, for example `--startup 1 -- -firmware.mot`.
@@ -16,4 +18,8 @@ S-record reports include the declared entry address. P2K reports include the sec
 
 For C139, C155, and F3, `--startup N` runs up to N instructions from reset with firmware ROM mapped. The decimal instruction budget ranges from 1 to 1,000,000. The optional `startup` object gives the requested budget, retired instruction count, CPU program counter, and stop reason. A `budget` stop reports the next program counter. A `memory_fault` stop includes the instruction PC, accessed address, width in bytes, and access type (`read`, `write`, or `fetch`). Writes also report the value as a hexadecimal string. The retired count excludes the faulting instruction.
 
-Exit code 0 indicates a successful report or help, including a reported memory fault. Exit code 1 indicates an inspection, probe, or output error, and 2 indicates invalid arguments. Diagnostics use piece indexes, model names, and format names.
+`--boot N` runs the C139, C155, or F3 board from reset for up to one billion instructions. The JSON `board` object reports the CPU stop, guest display writes, watchdog resets when present, and dimensions when a frame is available. A hardware access that the board cannot service ends execution and appears in the report.
+
+`--screen PATH` saves the current guest display to a new PNG. It runs 220 million instructions by default. Use `--boot N` to capture another point in the boot sequence. On a fresh C139 E86.1.0.01, 60 million shows filesystem formatting. By 220 million the handset has restarted, played the Motorola animation and reached the SIM-absent screen. Each invocation begins with a fresh in-memory flash image.
+
+Exit code 0 indicates a successful report or help, including a reported memory fault. Exit code 1 indicates an inspection, probe, or output error, and 2 indicates invalid arguments. When no frame is available, requesting a PNG writes the board report, leaves the destination untouched and exits with 1. Diagnostics use piece indexes, model names, and format names.
