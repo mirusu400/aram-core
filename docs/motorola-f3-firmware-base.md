@@ -44,6 +44,16 @@ The result's screen stays nil while there is no guest display update.
 [TI LoCosto startup assembly](https://github.com/WA9ACE/PeekLinux/blob/24327182a829108dc2625a8c6ff4ad6e5e6d5a60/peek-build/m23/csw-system/init_common/int_loc_1_15.s)
 and [F3 panel measurements](https://wiki.steve-m.de/epaper_display).
 
+U601 is a TWL3031 Triton-Lite. A diode from VBAT and a 10 µF capacitor
+supply its VBACKUP pin. A fresh board starts with the capacitor discharged.
+The RTC calendar and alarm dates reset to January 1, and RTC status bit 7
+records the loss of backup power until the guest acknowledges it. The F3
+reads this flag at `0x06149352` and copies it to `0x0803f125` during its
+register sweep. The RTC generates interrupts for enabled alarms and timers.
+The P1 interrupt controller acknowledges both status bytes when either is
+written. [Motorola F3 schematic, sheet 4](https://firmware.center/firmware/Motorola/FONE%20F3%20%28D_GSM%29/Service%20Docs/Sch_F3_A2_C_L3_Rev.A_8488629Z01.pdf#page=4)
+and [TI T3031 datasheet v1.5, sections 12 and 13, in the LoCosto documentation archive](https://www.freecalypso.org/pub/GSM/LoCosto/PSL1DOC.tar.xz).
+
 The board now executes the application's ST x16 NOR identification, block
 unlock, erase, and word-program operations. It starts with erased NOR outside
 the two verified images, including the four file-system blocks at
