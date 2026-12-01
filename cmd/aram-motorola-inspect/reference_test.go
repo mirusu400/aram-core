@@ -5,6 +5,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,6 +34,9 @@ func TestPrivateReports(t *testing.T) {
 			r := privateReport(t, path)
 			if r.Model != tc.model || r.Build != tc.build || r.ProfileID == "" || r.Entry != tc.entry || r.Target != tc.target || r.Records != tc.records || r.Sections != tc.sections || len(r.Pieces) != 1 || r.Startup != nil {
 				t.Fatalf("unexpected report for %s: %+v", tc.model, r)
+			}
+			if r.Board != nil {
+				t.Fatal("inspection unexpectedly ran the board")
 			}
 			switch tc.model {
 			case "C139":
@@ -87,6 +91,28 @@ func checkStartup(t *testing.T, paths []string, nextPC string, retired uint64, w
 	s = privateReport(t, append([]string{"--startup", "1024"}, paths...)...).Startup
 	if s == nil || s.Budget != 1024 || s.Stop != "memory_fault" || s.Retired != retired || s.Fault == nil || *s.Fault != want {
 		t.Fatalf("expected %+v after %d instructions, got %+v", want, retired, s)
+	}
+}
+
+func TestPrivateC139BootScreen(t *testing.T) {
+	path := os.Getenv("ARAM_MOTOROLA_C139_REFERENCE")
+	if path == "" {
+		t.Skip("C139 reference is not configured")
+	}
+	dest := filepath.Join(t.TempDir(), "idle.png")
+	r := privateReport(t, "--screen", dest, path)
+	if r.Board == nil || r.Board.Stop != "budget" || r.Board.Retired != screenBudget ||
+		r.Board.Resets != 1 || r.Board.Width != 96 || r.Board.Height != 64 || r.Startup != nil {
+		t.Fatalf("unexpected board state: %+v", r.Board)
+	}
+	f, err := os.Open(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	img, err := png.Decode(f)
+	if err != nil || img.Bounds().Dx() != 96 || img.Bounds().Dy() != 64 {
+		t.Fatalf("invalid C139 capture: %v", err)
 	}
 }
 
