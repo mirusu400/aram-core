@@ -28,7 +28,9 @@ waveform timing and temperature changes require additional modeling.
 `Banks` exposes the eight latched words. `Snapshot` is nil until firmware
 supplies every bank and requests a refresh. It draws an independent schematic
 of both character rows, punctuation, navigation arrows and battery/radio
-meters. Each stroke follows its own physical electrode. The display has no
+meters. Individual electrode shapes also represent the two phone symbols,
+home, mute, lock, status clock and message envelope. Each stroke follows
+its own physical electrode. The display has no
 hardware pixel resolution. The 200 × 248 rendering uses approximate geometry.
 
 `Unplaced` reports remaining physical outputs whose state differs from the
