@@ -7,7 +7,10 @@ import (
 	"strings"
 )
 
-const C350R312ULSG090474RProfileID = "motorola.c350.r312uls-g-09.04.74r"
+const C350G090474RProfileID = "motorola.c350.c350-g-09.04.74r"
+
+// Deprecated: use C350G090474RProfileID. The old name came from the enclosing archive.
+const C350R312ULSG090474RProfileID = C350G090474RProfileID
 
 var (
 	ErrUnknownBuild   = errors.New("unknown Motorola firmware build")
@@ -77,11 +80,11 @@ func (r Registry) Match(pkg Package) (BuildProfile, error) {
 
 func BuiltinRegistry() Registry {
 	registry, err := NewRegistry(BuildProfile{
-		ID:           C350R312ULSG090474RProfileID,
+		ID:           C350G090474RProfileID,
 		Family:       FamilyP2KSHX,
 		Manufacturer: "Motorola",
 		Model:        "C350",
-		Build:        "R312ULS_G_09.04.74R",
+		Build:        "C350_G_09.04.74R",
 		SourceSize:   13_553_378,
 		SourceSHA256: "3d0863bdb2e0b178513a8bcc0ff2a3d62c21b45a11f1768697b8f83b65bca598",
 		HeaderSize:   8_172,
