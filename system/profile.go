@@ -2613,10 +2613,10 @@ func SCHW320DC18BoardProfile() BoardProfile {
 	// that tail remains erased, the native record reader eventually treats an
 	// erased codeword as a source pointer and aborts during its 0x800-byte copy.
 	//
-	// The final provisioning step opens mmda/preload_ver. An empty table never
-	// creates its parent directory, so reconstruct the generated metadata entry
-	// which establishes that directory and writes the footer's own zero version
-	// word. This supplies no archived handset asset or proprietary payload.
+	// This generated entry asks the native installer to write the footer's
+	// zero version word to mmda/preload_ver. On fresh DC18 media the guest
+	// resolves it to /b/__hidden__/preload_ver and reports a file-open error
+	// because the /b volume has no drive mapping during provisioning.
 	preloadFooter := make([]byte, 0x00013ecc)
 	copy(preloadFooter, profile.NANDInitialData[0].Data)
 	preloadFooter[4] = 1 // entry count
