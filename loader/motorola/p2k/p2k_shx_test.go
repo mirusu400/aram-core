@@ -132,8 +132,8 @@ func TestC350PrivateReference(t *testing.T) {
 	check(t, err)
 	profile, err := BuiltinRegistry().Match(pkg)
 	check(t, err)
-	if profile.ID != C350R312ULSG090474RProfileID {
-		t.Fatalf("profile = %q", profile.ID)
+	if profile.ID != C350G090474RProfileID || profile.Build != "C350_G_09.04.74R" || profile.Model != "C350" {
+		t.Fatalf("C350 profile = %+v", profile)
 	}
 	image, err := Normalize(set, pkg)
 	check(t, err)

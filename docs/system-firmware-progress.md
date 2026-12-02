@@ -207,18 +207,34 @@ bytes remain outside the repository.
 ## Private Motorola C350 SHX normalization gate
 
 An opt-in reference gate reads only the exact 13,553,378-byte
-`R312ULS_G_09.04.74R` flash-device SHX. Its 8,172-byte P2K header is followed by
+`C350_G_09.04.74R` flash-device SHX. Its 8,172-byte P2K header is followed by
 four complete S-record sections containing 94,063 data records. They encode
 `0x5bdbc0` bytes over `0x00040000..0x11073c00`; one identical 64-byte boundary
 is repeated across sections, so canonical normalization produces three sparse
 segments with `0x5bdb80` unique bytes and image SHA-256
 `55da98f6d5e0e0790574ada64b94e5d66705264e1570c58d726bf6cf57c7a695`.
 
-The section payloads are opaque flash data, the source contains no
-address-zero reset vector, and three S7 terminators are zero while the fourth is
-`0x4353b968`. None is promoted to a CPU entry point. This is a container and
-normalization gate, not a boot claim. The next measured boundary is identifying
-the C350 flash transform and reset-visible mapping from independent evidence.
+The archive named `R312ULS_G_09.04.74R.7z` contains two files matching the
+ordinary C350 (TA02 Colour) release. The flash-device SHX has SHA-256
+`3d0863bdb2e0b178513a8bcc0ff2a3d62c21b45a11f1768697b8f83b65bca598` and
+the companion language-0011 SHX has SHA-256
+`fcc6d7acd470d6a0875e669761a53f83d6c7c7cd9c352f4219af41ee0412c98e`.
+Both hashes match independently archived copies. Motorola identifies this C350
+as an LCA product and lists separate factory flash, language and display flex
+files in its procedure for bringing up a blank handset. The SHX loads its first
+section at `0x11060000` in external RAM and its application section at
+`0x00060000` in external NOR. [Archived C350
+release](https://firmware.center/firmware/Motorola/C350%20%28TA02_Colour%29/Flash%20Files/MFFT%2C%20PST%2C%20RSD%20Lite/C350/C350_G_09.04.74R/)
+and [Motorola C350 service bulletin](https://firmware.center/firmware/Motorola/C350%20%28TA02_Colour%29/Service%20Docs/Field%20Service%20Bulletins/C330_C350%20EEPROM%20REPLACEMENT.pdf).
+
+The SHX holds opaque service payloads and omits the reset vector. Three S7
+terminators are zero and the fourth is `0x4353b968`. The normalizer exposes these
+as container metadata. The separately archived 32 KiB `BOOT_C350_0372.bin`
+starts with a big-endian ARM vector at zero. With that image alone the CPU
+branches to `0x00000d08` and writes `0x20000` to `0x28880018` at
+`0x00000d10`. Booting the installed application still requires the C350's
+installed NOR contents and Neptune LT board support. [C350 03.72 boot
+images](https://firmware.center/firmware/Motorola/C350%20%28TA02_Colour%29/Flash%20Files/MFFT%2C%20PST%2C%20RSD%20Lite/%5BBOOT%5D/03.72/).
 
 ## Private raw-download OEMSBL handoff gate
 
