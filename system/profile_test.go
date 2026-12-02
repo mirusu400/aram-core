@@ -1938,18 +1938,6 @@ func TestSCHW340MapsBoundedMGPRegisters(t *testing.T) {
 			Address: 0x01d8d84e, Mode: cpu.ModeThumb, Return: HLEReturnProgramCounter,
 		},
 		{
-			ID: "w340-optional-phonebook-preload", Contract: HLEContractSamsungOptionalPreloadFile,
-			Address: 0x00fa88e8, Mode: cpu.ModeThumb, Return: HLEReturnLinkRegister,
-		},
-		{
-			ID: "w340-optional-multimedia-preload", Contract: HLEContractSamsungOptionalPreloadFile,
-			Address: 0x00fa9b82, Mode: cpu.ModeThumb, Return: HLEReturnLinkRegister,
-		},
-		{
-			ID: "w340-optional-module-preload", Contract: HLEContractSamsungOptionalPreloadFile,
-			Address: 0x01d291c4, Mode: cpu.ModeThumb, Return: HLEReturnLinkRegister,
-		},
-		{
 			ID: "w340-bcx-firmware-identity", Contract: HLEContractSamsungW340BCXFirmwareIdentity,
 			Address: 0x01d8de4a, Mode: cpu.ModeThumb, Return: HLEReturnLinkRegister,
 		},
@@ -1990,44 +1978,12 @@ func TestSCHW340MapsBoundedMGPRegisters(t *testing.T) {
 			Address: 0x0054b0d8, Mode: cpu.ModeThumb, Return: HLEReturnLinkRegister,
 		},
 		{
-			ID: "w340-main-applet-lifecycle-prestart", Contract: HLEContractSamsungW340MainAppletLifecycle,
-			Address: 0x012b3692, Mode: cpu.ModeThumb, Return: HLEReturnNextInstruction,
-		},
-		{
-			ID: "w340-main-applet-lifecycle-start", Contract: HLEContractSamsungW340MainAppletLifecycle,
-			Address: 0x012b7cd6, Mode: cpu.ModeThumb, Return: HLEReturnNextInstruction,
-		},
-		{
-			ID: "w340-main-applet-lifecycle-update", Contract: HLEContractSamsungW340MainAppletLifecycle,
-			Address: 0x012b7e7c, Mode: cpu.ModeThumb, Return: HLEReturnNextInstruction,
-		},
-		{
-			ID: "w340-idle-carousel-lifecycle", Contract: HLEContractSamsungW340IdleCarouselLifecycle,
-			Address: 0x01959ec4, Mode: cpu.ModeThumb, Return: HLEReturnProgramCounter,
-		},
-		{
 			ID: "w340-idle-applet-dependency", Contract: HLEContractSamsungW340IdleAppletDependency,
 			Address: 0x01349f68, Mode: cpu.ModeThumb, Return: HLEReturnNextInstruction,
 		},
 		{
-			ID: "w340-idle-sim-main-target", Contract: HLEContractSamsungW340IdleSimMainTarget,
-			Address: 0x01351376, Mode: cpu.ModeThumb, Return: HLEReturnNextInstruction,
-		},
-		{
-			ID: "w340-idle-sim-main-activation", Contract: HLEContractSamsungW340IdleSimMainActivation,
-			Address: 0x01351670, Mode: cpu.ModeThumb, Return: HLEReturnNextInstruction,
-		},
-		{
 			ID: "w340-annunciator-start", Contract: HLEContractSamsungW340AnnunciatorStart,
 			Address: 0x004d4b18, Mode: cpu.ModeThumb, Return: HLEReturnNextInstruction,
-		},
-		{
-			ID: "w340-idle-extended-provider", Contract: HLEContractSamsungW340IdleExtendedProvider,
-			Address: 0x0134edac, Mode: cpu.ModeThumb, Return: HLEReturnNextInstruction,
-		},
-		{
-			ID: "w340-idle-primary-notification", Contract: HLEContractSamsungW340IdlePrimaryNotification,
-			Address: 0x00c67ae2, Mode: cpu.ModeThumb, Return: HLEReturnNextInstruction,
 		},
 		{
 			ID: "w340-startup-primary-interface", Contract: HLEContractSamsungW340StartupPrimaryInterface,
