@@ -277,3 +277,38 @@ func TestNORPersistentOverlay(t *testing.T) {
 		t.Fatal("accepted media based on different firmware")
 	}
 }
+
+func TestV60sIdentifierAliasPreservesArrayAddressAndMedia(t *testing.T) {
+	source := make([]byte, 8<<20)
+	source[0x500000], source[0x540000] = 0x12, 0x34
+	n, err := NewV60sNOR(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved, err := n.SaveMedia()
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := n.WithMedia(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dev := range []*NOR{n, restored} {
+		if err := dev.Write(0x540000, system.Width16, 0x90); err != nil {
+			t.Fatal(err)
+		}
+		for _, addr := range []uint32{0x500000, 0x540000} {
+			if got, err := dev.Read(addr, system.Width16); err != nil || got != 0x89 {
+				t.Fatalf("identifier at %#x: %#x, %v", addr, got, err)
+			}
+		}
+		if err := dev.Write(0x540000, system.Width16, 0xff); err != nil {
+			t.Fatal(err)
+		}
+		for addr, want := range map[uint32]uint32{0x500000: 0x12, 0x540000: 0x34} {
+			if got, err := dev.Read(addr, system.Width16); err != nil || got != want {
+				t.Fatalf("array at %#x: %#x, %v", addr, got, err)
+			}
+		}
+	}
+}
