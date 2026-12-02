@@ -28,6 +28,8 @@ type BoardResult struct {
 
 // Board is one powered-on handset. Successive Run calls retain its guest state.
 type Board struct {
+	profile      BuildProfile
+	nor          *calypso.NOR
 	bus          *system.Bus
 	clock        *calypso.BootClock
 	resetDevices []system.Device
@@ -71,9 +73,9 @@ func NewBoardWithPacks(ctx context.Context, set firmwareset.Set, pkg Package, pa
 	if err != nil {
 		return nil, err
 	}
-	flashSize, ramSize := 0x400000, uint32(0x80000)
+	flashSize := 0x400000
 	if profile.ID == C155R0484ProfileID {
-		flashSize, ramSize = 0x800000, 0x200000
+		flashSize = 0x800000
 	}
 	flash := bytes.Repeat([]byte{0xff}, flashSize)
 	for _, seg := range im.Segments {
@@ -85,7 +87,6 @@ func NewBoardWithPacks(ctx context.Context, set firmwareset.Set, pkg Package, pa
 	if err = packs.load(ctx, profile, im, flash); err != nil {
 		return nil, err
 	}
-	bus := system.NewBus()
 	newFlash := calypso.NewNOR
 	if profile.ID == C155R0484ProfileID {
 		newFlash = calypso.NewC155NOR
@@ -94,53 +95,62 @@ func NewBoardWithPacks(ctx context.Context, set firmwareset.Set, pkg Package, pa
 	if err != nil {
 		return nil, err
 	}
-	if err = bus.MapXIP("flash", 0, uint32(flashSize), nor); err != nil {
+	return newPoweredBoard(ctx, profile, im.EntryAddress, nor)
+}
+
+func newPoweredBoard(ctx context.Context, profile BuildProfile, entry uint32, nor *calypso.NOR) (*Board, error) {
+	ramSize := uint32(0x80000)
+	if profile.ID == C155R0484ProfileID {
+		ramSize = 0x200000
+	}
+	bus := system.NewBus()
+	if err := bus.MapXIP("flash", 0, nor.Size(), nor); err != nil {
 		return nil, err
 	}
-	if err = bus.MapXIP("flash-cs0-alias", 0x03000000, uint32(flashSize), nor); err != nil {
+	if err := bus.MapXIP("flash-cs0-alias", 0x03000000, nor.Size(), nor); err != nil {
 		return nil, err
 	}
-	if err = bus.MapRAM("internal-sram", 0x00800000, 0x40000); err != nil {
+	if err := bus.MapRAM("internal-sram", 0x00800000, 0x40000); err != nil {
 		return nil, err
 	}
-	if err = bus.MapRAM("external-sram", 0x01000000, ramSize); err != nil {
+	if err := bus.MapRAM("external-sram", 0x01000000, ramSize); err != nil {
 		return nil, err
 	}
-	if err = bus.MapRAM("dsp-api", 0xffd00000, 0x4000); err != nil {
+	if err := bus.MapRAM("dsp-api", 0xffd00000, 0x4000); err != nil {
 		return nil, err
 	}
 	iota := calypso.NewIotaSPI()
 	clock := calypso.NewBootClock(iota)
-	if err = calypso.MapBootControls(bus, clock); err != nil {
+	if err := calypso.MapBootControls(bus, clock); err != nil {
 		return nil, err
 	}
 	if profile.ID == C155R0484ProfileID {
-		if err = calypso.MapC155Melody(bus, clock); err != nil {
+		if err := calypso.MapC155Melody(bus, clock); err != nil {
 			return nil, err
 		}
 	}
 	irda, modem := calypso.NewUART(), calypso.NewModemUART()
-	if err = bus.MapMMIO("irda-uart", 0xffff5000, 0x14, irda); err != nil {
+	if err := bus.MapMMIO("irda-uart", 0xffff5000, 0x14, irda); err != nil {
 		return nil, err
 	}
-	if err = bus.MapMMIO("modem-uart", 0xffff5800, 0x14, modem); err != nil {
+	if err := bus.MapMMIO("modem-uart", 0xffff5800, 0x14, modem); err != nil {
 		return nil, err
 	}
-	if err = bus.MapMMIO("iota-spi", 0xfffe3000, 0x10, iota); err != nil {
+	if err := bus.MapMMIO("iota-spi", 0xfffe3000, 0x10, iota); err != nil {
 		return nil, err
 	}
 	panel, err := compallcd.New(profile.Model)
 	if err != nil {
 		return nil, err
 	}
-	if err = bus.MapMMIO("uwire", compallcd.Base, compallcd.Size, panel); err != nil {
+	if err := bus.MapMMIO("uwire", compallcd.Base, compallcd.Size, panel); err != nil {
 		return nil, err
 	}
-	s, err := romprobe.NewSession(ctx, bus, im.EntryAddress, clock)
+	s, err := romprobe.NewSession(ctx, bus, entry, clock)
 	if err != nil {
 		return nil, err
 	}
-	return &Board{bus: bus, clock: clock, panel: panel, session: s, entry: im.EntryAddress, resetDevices: []system.Device{irda, modem, nor}}, nil
+	return &Board{profile: profile, nor: nor, bus: bus, clock: clock, panel: panel, session: s, entry: entry, resetDevices: []system.Device{irda, modem, nor}}, nil
 }
 
 // Reset asserts an MCU watchdog reset. Flash, SRAM, and the powered external

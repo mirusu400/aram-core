@@ -125,3 +125,54 @@ func TestC155OriginalBootScreens(t *testing.T) {
 		}
 	}
 }
+
+func TestOriginalBoardSetPowerCycle(t *testing.T) {
+	ctx := context.Background()
+	sources := make([]firmwareset.Source, 0, 3)
+	for _, key := range []string{"ARAM_MOTOROLA_C155_FLEX_REFERENCE", "ARAM_MOTOROLA_C155_REFERENCE", "ARAM_MOTOROLA_C155_LANGUAGE_REFERENCE"} {
+		piece, err := referenceSet(t, key).Piece(0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sources = append(sources, firmwareset.Source{ReaderAt: piece, Size: piece.Size()})
+	}
+	set, err := firmwareset.NewSet(sources)
+	if err != nil {
+		t.Fatal(err)
+	}
+	board, err := NewBoardFromSet(ctx, set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer board.Close()
+	first, err := board.Run(ctx, 340_000_000)
+	if err != nil || first.CPU.Err != nil || first.Screen == nil {
+		t.Fatalf("first boot: %v, %v", err, first.CPU.Err)
+	}
+	want := sha256.Sum256(first.Screen.Pix)
+	media, err := board.SaveMedia()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Restore into a separate machine, as happens after closing the app.
+	reopened, err := NewBoardFromSet(ctx, set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if err := reopened.PowerCycle(ctx, media); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if reopened.Display() != nil {
+			t.Fatal("LCD retained stale pixels across power cycle")
+		}
+		r, err := reopened.Run(ctx, 340_000_000)
+		if err != nil || r.CPU.Err != nil || r.Resets != 0 || r.Screen == nil || sha256.Sum256(r.Screen.Pix) != want {
+			t.Fatalf("reboot %d: %v / %v, %d resets", i, err, r.CPU.Err, r.Resets)
+		}
+		if err := reopened.PowerCycle(ctx, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
