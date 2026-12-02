@@ -265,7 +265,7 @@ execution elsewhere inside OEMSBL as proof of the handoff.
 
 When `ARAM_SCHW410_E2E` and `ARAM_SCHW410_CL10_DIR` are configured, the private
 gate proves this exact four-piece build from erased writable media through its
-native home screen and physical END input:
+native home screen, dial entry, and menu navigation:
 
 | Check | Measured result |
 |---|---|
@@ -279,6 +279,8 @@ native home screen and physical END input:
 | deterministic rebuild frame | SHA-256 `2c994ef63476162827f379c03613d4b81119fe7444e1a55657ffdc05d78b5a19` |
 | second completed power cycle | native 240x320 home UI at `2,000,000,000` instructions / `0x00144D24` |
 | deterministic home frame | SHA-256 `460b23886b9d0dd7d58e2e85f95c2ed0e3bde3a954794a1fd0b344380d25160a` |
+| native number entry | tapping `1`, `2`, `3` displays `123` on the guest dial screen, SHA-256 `24f9ff7d2b9b0972276c560cb7ae6ef09625e003692903565569246bf1160fd5` |
+| native menu | the left soft button opens the nine-item menu at `1. T 서비스`. Right selects `2. 소리` |
 | END/power input | active-low primary-clock input line 4; a long hold/release produces SHA-256 `9f0642f2287a1d91b985c725b19f40f41654b61c07a80a716b154e7a8417064e`, distinct from the equal-budget idle control `fbc0c6372ab0ea329024628981933daae70671332e0361ece70ab439ceb95ed6` |
 
 The intermediate blank panel seen at a shorter one-billion-instruction cold
