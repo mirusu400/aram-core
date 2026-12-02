@@ -36,6 +36,7 @@ func (c *BootClock) ConnectCPUHalt(h *system.CPUHaltLine)     { c.halt = h }
 func (c *BootClock) Advance(retired uint64) error {
 	c.elapsed += retired
 	c.iota.advanceSIM(retired)
+	c.iota.advanceADC(retired)
 	if c.sim != nil {
 		c.sim.advance()
 	}
@@ -129,6 +130,12 @@ func (c *BootClock) Advance(retired uint64) error {
 	return c.updateIRQ()
 }
 func (c *BootClock) updateIRQ() error {
+	// The Iota's active-low INT2 output drives Calypso external IRQ 12.
+	if c.iota.interruptPending() {
+		c.pending |= 1 << 12
+	} else {
+		c.pending &^= 1 << 12
+	}
 	if c.gpio != nil && c.gpio.values[0x16]&1 != 0 && c.gpio.values[0x18]&1 == 0 {
 		c.pending |= 1 << 8
 	} else {

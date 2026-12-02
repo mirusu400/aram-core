@@ -62,7 +62,7 @@ func (b *registerBank) Read(offset uint32, width system.Width) (uint32, error) {
 			return b.irq.pending >> 16, nil
 		case 0x10:
 			if b.irq.irqActive {
-				if b.irq.source != 19 && b.irq.source != 8 {
+				if b.irq.source != 19 && b.irq.source != 12 && b.irq.source != 8 {
 					b.irq.pending &^= 1 << b.irq.source
 				}
 				return uint32(b.irq.source), nil

@@ -120,3 +120,76 @@ func TestIotaAFCAndRegulatorSleep(t *testing.T) {
 	write(30, 0)
 	read(30, 0)
 }
+
+func TestIotaBatteryConversionAndInterrupt(t *testing.T) {
+	c := NewBootClock(NewIotaSPI())
+	if err := MapBootControls(system.NewBus(), c); err != nil {
+		t.Fatal(err)
+	}
+	d := c.iota
+	write := func(addr, value uint16) {
+		t.Helper()
+		if err := d.command(value<<6 | addr<<1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(addr, want uint16) {
+		t.Helper()
+		if err := d.command(addr<<1 | 1); err != nil || d.nextRX>>6 != want {
+			t.Fatalf("register %d: got %#x, %v; want %#x", addr, d.nextRX>>6, err, want)
+		}
+	}
+	advance := func(ticks uint64) {
+		t.Helper()
+		if err := c.Advance(ticks); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(13, 3) // VBAT and charger input; the control read exposes the last request.
+	write(15, 0)
+	read(13, 0)
+	read(24, 0)
+	write(4, 1<<9)  // MADCS
+	write(28, 1)    // connect the battery divider
+	write(26, 1<<5) // mask ADCEND on INT2
+	d.writeTSP(2)
+	read(13, 3)
+	read(24, 1)
+	write(13, 1) // prepare the next conversion while the current one is busy
+	advance(2547)
+	read(13, 3)
+	read(24, 1)
+	read(15, 0)
+	advance(1)
+	read(24, 0)
+	read(15, 585)
+	read(16, 0) // charger absent
+	if c.pending&(1<<12) != 0 {
+		t.Fatal("masked ADC completion asserted external IRQ")
+	}
+	write(26, 0)
+	advance(1)
+	if c.pending&(1<<12) == 0 {
+		t.Fatal("unmasking pending ADCEND did not assert external IRQ")
+	}
+	read(27, 1<<5)
+	advance(1)
+	if c.pending&(1<<12) != 0 {
+		t.Fatal("acknowledged IRQ still asserted")
+	}
+	d.writeTSP(2)
+	read(24, 0) // held STARTADC does not request a second sequence
+	d.writeTSP(0)
+	write(28, 0)
+	write(15, 0x3ff) // serial request; written bits are not the reading
+	read(13, 1)
+	advance(1274)
+	read(15, 0)
+	read(27, 1<<5)
+	d.writeTSP(2)
+	read(24, 1)
+	write(4, 1<<8) // MADCR powers down the converter
+	advance(1274)
+	read(24, 0)
+	read(27, 0)
+}
