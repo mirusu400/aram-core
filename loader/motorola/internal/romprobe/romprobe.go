@@ -154,6 +154,10 @@ func NewSession(ctx context.Context, bus cpu.MemoryBus, entry uint32, clock Boar
 	return &Session{retired: counter, core: core, runner: runner, pc: entry, mode: cpu.ModeARM, clock: clock}, nil
 }
 
+func (s *Session) Identity() cpu.Identity { return s.core.Identity() }
+
+func (s *Session) ExecutionMode() cpu.Mode { return s.mode }
+
 func (s *Session) Close() error {
 	if s.core == nil {
 		return nil

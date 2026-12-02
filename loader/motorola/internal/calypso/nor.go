@@ -2,6 +2,7 @@ package calypso
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
 
@@ -12,6 +13,8 @@ import (
 // The private array survives a guest reset. Program and erase complete
 // synchronously. Read-identifier commands affect only the addressed partition.
 type NOR struct {
+	factory       []byte
+	mediaIdentity string
 	array         []byte
 	unlocked      map[uint32]bool
 	partitionSize uint32
@@ -42,7 +45,11 @@ func NewC155NOR(image []byte) (*NOR, error) {
 	return newNOR(image, 512<<10), nil
 }
 func newNOR(image []byte, partitionSize uint32) *NOR {
-	n := &NOR{array: bytes.Clone(image), partitionSize: partitionSize, parts: make([]norPartition, len(image)/int(partitionSize))}
+	n := &NOR{
+		factory: bytes.Clone(image), array: bytes.Clone(image),
+		mediaIdentity: fmt.Sprintf("%x", sha256.Sum256(image)),
+		partitionSize: partitionSize, parts: make([]norPartition, len(image)/int(partitionSize)),
+	}
 	n.Reset()
 	return n
 }
@@ -211,4 +218,51 @@ func (n *NOR) Write(offset uint32, width system.Width, value uint32) error {
 		return fmt.Errorf("unsupported NOR command %#x", command)
 	}
 	return nil
+}
+
+// Size is the capacity of the physical chip, including provisioned filesystem blocks.
+func (n *NOR) Size() uint32 { return uint32(len(n.array)) }
+
+// Serialize only changed 8 KiB blocks. Keep XIP fetches on the flat fast path.
+const mediaBlockSize = 0x2000
+
+func (n *NOR) SaveMedia() ([]byte, error) {
+	overlay, err := system.NewCOWFlash(bytes.NewReader(n.factory), mediaBlockSize, n.mediaIdentity)
+	if err != nil {
+		return nil, err
+	}
+	for offset := 0; offset < len(n.array); offset += mediaBlockSize {
+		block := n.array[offset : offset+mediaBlockSize]
+		if bytes.Equal(block, n.factory[offset:offset+mediaBlockSize]) {
+			continue
+		}
+		if err := overlay.EraseBlock(uint32(offset / mediaBlockSize)); err != nil {
+			return nil, err
+		}
+		if err := overlay.ProgramAt(block, int64(offset)); err != nil {
+			return nil, err
+		}
+	}
+	return overlay.SaveState()
+}
+
+// WithMedia validates an overlay against the exact factory flash contents and
+// creates a fresh chip without changing the running device on error.
+func (n *NOR) WithMedia(state []byte) (*NOR, error) {
+	overlay, err := system.NewCOWFlash(bytes.NewReader(n.factory), mediaBlockSize, n.mediaIdentity)
+	if err != nil {
+		return nil, err
+	}
+	if err = overlay.LoadState(state); err != nil {
+		return nil, err
+	}
+	next := &NOR{
+		factory: n.factory, mediaIdentity: n.mediaIdentity,
+		partitionSize: n.partitionSize, parts: make([]norPartition, len(n.parts)), array: make([]byte, len(n.array)),
+	}
+	if _, err = overlay.ReadAt(next.array, 0); err != nil {
+		return nil, err
+	}
+	next.Reset()
+	return next, nil
 }

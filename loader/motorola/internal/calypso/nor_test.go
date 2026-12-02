@@ -197,3 +197,44 @@ func TestW30PartitionIdentifiers(t *testing.T) {
 		t.Fatalf("array mode: %#x, %v", got, err)
 	}
 }
+
+func TestNORPersistentOverlay(t *testing.T) {
+	factory := bytes.Repeat([]byte{0xff}, 4<<20)
+	chip, err := NewNOR(factory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := chip.SaveMedia()
+	if err != nil || len(fresh) > 1024 {
+		t.Fatalf("unmodified NOR state %d: %v", len(fresh), err)
+	}
+	const at = 0x370004
+	for _, cmd := range []uint32{0x60, 0xd0, 0x40, 0x1234} {
+		if err := chip.Write(at, system.Width16, cmd); err != nil {
+			t.Fatal(err)
+		}
+	}
+	saved, err := chip.SaveMedia()
+	if err != nil || len(saved) > 2*mediaBlockSize {
+		t.Fatalf("changed NOR state %d: %v", len(saved), err)
+	}
+	restored, err := chip.WithMedia(saved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	word, err := restored.Read(at, system.Width16)
+	if err != nil || word != 0x1234 {
+		t.Fatalf("restored word %#x: %v", word, err)
+	}
+	if _, err := chip.WithMedia(saved[:len(saved)-1]); err == nil {
+		t.Fatal("accepted truncated media")
+	}
+	factory[0] = 0
+	other, err := NewNOR(factory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.WithMedia(saved); err == nil {
+		t.Fatal("accepted media based on different firmware")
+	}
+}
