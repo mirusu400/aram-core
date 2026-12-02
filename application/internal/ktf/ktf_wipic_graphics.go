@@ -116,6 +116,7 @@ func ktfWIPICGraphicsCreateImage(
 	if !ok || length == 0 || offset >= allocation.size || length > 16<<20 {
 		return ^uint32(15), nil
 	}
+	wholeSource := offset == 0 && length == allocation.size
 	if available := allocation.size - offset; length > available {
 		length = available
 	}
@@ -190,6 +191,13 @@ func ktfWIPICGraphicsCreateImage(
 	runtime.wipicAssetServices[object] = assetID
 	if err := runtime.WriteU32(output, object); err != nil {
 		return 0, err
+	}
+	// A completed still image owns its pixels. Release a dedicated encoded
+	// buffer now, while its ID still identifies this allocation. Clets also
+	// decode slices of caller-owned buffers, which can feed later images.
+	if wholeSource && len(asset.Frames) == 1 {
+		runtime.wipicImages[object].source = 0
+		runtime.releaseWIPICMemory(memoryID)
 	}
 	runtime.tracef(
 		"wipic_graphics_image:object=0x%08x:framebuffer=0x%08x:%dx%d",
