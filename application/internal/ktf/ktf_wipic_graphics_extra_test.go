@@ -236,6 +236,9 @@ func TestKTFWIPICDecodeNextImageAdvancesAnimatedGIF(t *testing.T) {
 	if result, err := ktfWIPICGraphicsCreateImage(context.Background(), runtime); err != nil || result != 1 {
 		t.Fatalf("create animated image result=%08x err=%v", result, err)
 	}
+	if _, ok := runtime.wipicMemory[memoryID]; !ok {
+		t.Fatal("animated image lost its source after decoding the first frame")
+	}
 	object := readU32(t, runtime, output)
 	framebufferHandle := runtime.wipicImages[object].framebuffer
 	if got := readKTFWIPICPixel(t, runtime, framebufferHandle, 0, 0); got != 0xf800 {
@@ -254,19 +257,65 @@ func TestKTFWIPICDecodeNextImageAdvancesAnimatedGIF(t *testing.T) {
 	}
 }
 
+func TestKTFWIPICStillImageSourceOwnership(t *testing.T) {
+	var encoded bytes.Buffer
+	check(t, png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 2, 1))))
+	length := uint32(encoded.Len())
+	for _, tc := range []struct {
+		name                    string
+		offset, size, requested uint32
+		wantLive                bool
+	}{
+		{"whole buffer", 0, length, length, false},
+		{"prefix of shared buffer", 0, length + 1, length, true},
+		{"suffix of shared buffer", 1, length + 1, length, true},
+		{"clamped length", 0, length, length + 1, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newScratchKTFRuntime(t)
+			source, err := r.allocateWIPICMemory(tc.size, true)
+			check(t, err)
+			allocation := r.wipicMemory[source]
+			check(t, r.CPU.WriteMemory(allocation.data+tc.offset, encoded.Bytes()))
+			output := allocWords(t, r, 1)
+			setKTFWIPICCallArguments(t, r, []uint32{output, source, tc.offset, tc.requested})
+			result, err := ktfWIPICGraphicsCreateImage(context.Background(), r)
+			check(t, err)
+			if result != 1 || readU32(t, r, output) == 0 {
+				t.Fatalf("create image returned %d", result)
+			}
+			_, registered := r.wipicMemory[source]
+			_, handleLive := r.Heap.Root().Allocations[source]
+			_, baseLive := r.Heap.Root().Allocations[allocation.base]
+			if registered != tc.wantLive || handleLive != tc.wantLive || baseLive != tc.wantLive {
+				t.Fatalf("source registered=%t handle live=%t data live=%t, want all %t", registered, handleLive, baseLive, tc.wantLive)
+			}
+		})
+	}
+}
+
 func TestKTFWIPICDestroyImageDoesNotFreeReusedSourceHandle(t *testing.T) {
 	var encoded bytes.Buffer
 	check(t, png.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 1, 1))))
 	runtime := newScratchKTFRuntime(t)
-	object := createKTFWIPICImage(t, runtime, encoded.Bytes())
-	source := runtime.wipicImages[object].source
+	// Decode a slice so the guest retains ownership and can free its ID.
+	source, err := runtime.allocateWIPICMemory(uint32(encoded.Len())+1, true)
+	check(t, err)
+	check(t, runtime.CPU.WriteMemory(runtime.wipicMemory[source].data, encoded.Bytes()))
+	output := allocWords(t, runtime, 1)
+	setKTFWIPICCallArguments(t, runtime, []uint32{output, source, 0, uint32(encoded.Len())})
+	result, err := ktfWIPICGraphicsCreateImage(context.Background(), runtime)
+	check(t, err)
+	if result != 1 {
+		t.Fatalf("create image returned %d", result)
+	}
+	object := readU32(t, runtime, output)
 
 	check(t, runtime.CPU.WriteRegister(cpu.RegisterR0, source))
 	if _, err := ktfKernelFree(context.Background(), runtime); err != nil {
 		t.Fatal(err)
 	}
 	replacement := uint32(0)
-	var err error
 	for attempt := 0; attempt < 64 && replacement != source; attempt++ {
 		replacement, err = runtime.allocateWIPICMemory(32, true)
 		check(t, err)
