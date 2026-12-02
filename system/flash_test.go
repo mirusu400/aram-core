@@ -266,3 +266,35 @@ func equalUint32s(left, right []uint32) bool {
 	}
 	return true
 }
+
+func TestCOWFlashImportsPreviousSeedsForTheSameFirmware(t *testing.T) {
+	base := byteStorage{data: bytes.Repeat([]byte{0xff}, 0x30)}
+	oldSeeds := []FlashSeed{{Offset: 0, Data: []byte{1}}}
+	newSeeds := []FlashSeed{{Offset: 0, Data: []byte{0}}}
+	old, err := NewCOWFlashWithCapacityAndSeeds(base, 0x30, 0x10, "dc18", oldSeeds)
+	check(t, err)
+	check(t, old.ProgramAt([]byte{0x42}, 0x11))
+	saved, err := old.SaveState()
+	check(t, err)
+
+	current, err := NewCOWFlashWithCapacityAndSeeds(base, 0x30, 0x10, "dc18", newSeeds)
+	check(t, err)
+	if !errors.Is(current.LoadState(saved), ErrInvalidFlashState) {
+		t.Fatal("strict state load accepted a different factory baseline")
+	}
+	check(t, current.LoadStateFromPreviousSeeds(saved, oldSeeds))
+	assertStorageBytes(t, current, 0, []byte{0})
+	assertStorageBytes(t, current, 0x11, []byte{0x42})
+	migrated, err := current.SaveState()
+	check(t, err)
+	check(t, current.LoadState(migrated))
+	if !errors.Is(old.LoadState(migrated), ErrInvalidFlashState) {
+		t.Fatal("saved migrated media still has the old baseline identity")
+	}
+
+	other, err := NewCOWFlashWithCapacityAndSeeds(base, 0x30, 0x10, "other-build", newSeeds)
+	check(t, err)
+	if !errors.Is(other.LoadStateFromPreviousSeeds(saved, oldSeeds), ErrInvalidFlashState) {
+		t.Fatal("accepted previous seeds from a different firmware")
+	}
+}

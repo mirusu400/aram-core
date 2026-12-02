@@ -66,13 +66,14 @@ type FlashSeed struct {
 // FactoryReset discards them and reveals the firmware image plus any generated
 // provisioning metadata again.
 type COWFlash struct {
-	mu        sync.Mutex
-	base      ReadOnlyStorage
-	size      uint64
-	blockSize uint32
-	identity  string
-	seeds     map[uint32][]byte
-	blocks    map[uint32][]byte
+	mu           sync.Mutex
+	base         ReadOnlyStorage
+	size         uint64
+	blockSize    uint32
+	baseIdentity string
+	identity     string
+	seeds        map[uint32][]byte
+	blocks       map[uint32][]byte
 }
 
 func NewCOWFlash(base ReadOnlyStorage, blockSize uint32, identity string) (*COWFlash, error) {
@@ -144,7 +145,7 @@ func NewCOWFlashWithCapacityAndSeeds(
 	}
 	flash := &COWFlash{
 		base: base, size: capacity, blockSize: blockSize,
-		identity: identity, seeds: make(map[uint32][]byte), blocks: make(map[uint32][]byte),
+		baseIdentity: identity, identity: identity, seeds: make(map[uint32][]byte), blocks: make(map[uint32][]byte),
 	}
 	for _, seed := range normalizedSeeds {
 		for position, value := range seed.Data {
@@ -357,6 +358,21 @@ func (f *COWFlash) SaveState() ([]byte, error) {
 }
 
 func (f *COWFlash) LoadState(state []byte) error {
+	return f.loadState(state, f.identity)
+}
+
+// LoadStateFromPreviousSeeds imports complete dirty blocks from the same firmware
+// and geometry when a caller knows an older factory-seed layout. Untouched
+// blocks use the current baseline and subsequent saves use its identity.
+func (f *COWFlash) LoadStateFromPreviousSeeds(state []byte, seeds []FlashSeed) error {
+	previous, err := NewCOWFlashWithCapacityAndSeeds(f.base, f.size, f.blockSize, f.baseIdentity, seeds)
+	if err != nil {
+		return err
+	}
+	return f.loadState(state, previous.Identity())
+}
+
+func (f *COWFlash) loadState(state []byte, expectedIdentity string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	reader := bytes.NewReader(state)
@@ -376,7 +392,7 @@ func (f *COWFlash) LoadState(state []byte) error {
 		return ErrInvalidFlashState
 	}
 	identity := make([]byte, identityLength)
-	if _, err := io.ReadFull(reader, identity); err != nil || string(identity) != f.identity {
+	if _, err := io.ReadFull(reader, identity); err != nil || string(identity) != expectedIdentity {
 		return ErrInvalidFlashState
 	}
 	var count uint32

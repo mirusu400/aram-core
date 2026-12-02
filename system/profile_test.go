@@ -734,10 +734,7 @@ func TestRawSamsungBoardProfilesKeepExactIdentityAndPackagedEnd(t *testing.T) {
 			wantInitialData[0].Data = footer
 		case "samsung.sch-w340":
 			footer := make([]byte, 0x13ecc)
-			copy(footer, []byte{0xff, 0xfe, 0xaf, 0xbe, 1, 0, 0, 0, 0, 0, 0, 0})
-			copy(footer[12:], "nvm/preload_ver")
-			footer[12+0x80] = 8
-			footer[12+0x84] = 4
+			copy(footer, wantInitialData[0].Data)
 			wantInitialData[0].Data = footer
 		}
 		if !reflect.DeepEqual(test.profile.NANDInitialData, wantInitialData) {
