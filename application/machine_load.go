@@ -42,6 +42,7 @@ func (m *Machine) Load(ctx context.Context, source machinecore.Source) error {
 	if m.state != machinecore.StateEmpty {
 		return fmt.Errorf("load from %s: %w", m.state, ErrInvalidState)
 	}
+	defer m.attachNetworkProviders()
 	if err := ctx.Err(); err != nil {
 		return err
 	}

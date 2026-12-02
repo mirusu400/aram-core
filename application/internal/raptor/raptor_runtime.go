@@ -6,7 +6,9 @@ import (
 	"encoding/binary"
 	"fmt"
 	"sort"
+	"sync/atomic"
 
+	ktfrt "github.com/mirusu400/aram-core/application/internal/ktf"
 	wipirt "github.com/mirusu400/aram-core/application/internal/wipi"
 	"github.com/mirusu400/aram-core/netauth"
 
@@ -135,9 +137,12 @@ type CallbackTask struct {
 const CallbackPreemptionStack = guest.DefaultStackBase + 0x20000
 
 type Runtime struct {
-	CPU    cpu.Backend
-	Public *wipirt.Runtime
-	Pkg    raptorloader.Package
+	// The guest initializes Java lazily during an unlocked CPU quantum.
+	// Publish its message ingress only after construction has completed.
+	SMSHost atomic.Pointer[ktfrt.Runtime]
+	CPU     cpu.Backend
+	Public  *wipirt.Runtime
+	Pkg     raptorloader.Package
 	// screenOriginRows is nonzero only after loading a save state written
 	// under the handset-strip geometry: the screen's pixel pointer and height
 	// then exclude that many top rows. Offscreen framebuffers are unaffected.

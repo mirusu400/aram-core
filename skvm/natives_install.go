@@ -433,6 +433,13 @@ func (vm *VM) installCoreNatives() {
 					}
 				} else {
 					switch name {
+					case "m.CARRIER":
+						value, ok = "SKT", true
+					case "m.MIN":
+						value, ok = config.PhoneNumber, true
+						if value == "" {
+							value = "000000000"
+						}
 					case "MIN":
 						value = config.PhoneNumber
 						if value == "" {

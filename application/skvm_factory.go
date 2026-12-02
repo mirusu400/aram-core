@@ -88,6 +88,8 @@ func (f Factory) createSKVMMachine(
 	if err != nil {
 		return nil, true, err
 	}
+	machine.Services().RankingExchange = f.RankingExchange
+	machine.Services().HTTPRoutes = f.HTTPRoutes
 	if err := machine.SetWallEpoch(f.WallEpochMillis); err != nil {
 		return nil, true, fmt.Errorf("set SKVM wall clock: %w", err)
 	}

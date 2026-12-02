@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/binary"
 	"net"
+	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/mirusu400/aram-core/application/internal/guest"
@@ -181,6 +183,9 @@ func (r *Runtime) dispatchNetwork(name string) (guest.WIPIReturn, bool, error) {
 		r.Services.Device.SetNetworkAvailable(false)
 		return guest.WIPIReturn{}, true, nil
 	case "MC_netSocket":
+		if r.nextSocket <= 0 || r.nextSocket >= httpBodyDescriptorBase {
+			return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
+		}
 		serviceID, serviceErr := r.Services.Network.OpenSocket(
 			r.ServiceOwner,
 			int32(arg(0)),
@@ -199,6 +204,11 @@ func (r *Runtime) dispatchNetwork(name string) (guest.WIPIReturn, bool, error) {
 		r.socketServices[descriptor] = serviceID
 		return guest.WIPIReturn{Low: uint32(descriptor)}, true, nil
 	case "MC_netSocketClose":
+		if body := r.httpBody(arg(0)); body != nil {
+			body.connected = false
+			body.hasBodyFD = false
+			return guest.WIPIReturn{}, true, nil
+		}
 		descriptor := int32(arg(0))
 		if r.sockets[descriptor] == nil {
 			return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
@@ -261,7 +271,7 @@ func (r *Runtime) dispatchNetwork(name string) (guest.WIPIReturn, bool, error) {
 		return guest.WIPIReturn{}, true, nil
 	case "MC_netSocketAccept":
 		listener := r.sockets[int32(arg(0))]
-		if listener == nil {
+		if listener == nil || r.nextSocket <= 0 || r.nextSocket >= httpBodyDescriptorBase {
 			return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 		}
 		descriptor := r.nextSocket
@@ -329,6 +339,21 @@ func (r *Runtime) dispatchNetwork(name string) (guest.WIPIReturn, bool, error) {
 		}
 		return guest.WIPIReturn{Low: uint32(len(data))}, true, nil
 	case "MC_netSocketRead", "MC_netSocketRcvFrom":
+		if body := r.httpBody(arg(0)); body != nil && name == "MC_netSocketRead" {
+			if int32(arg(2)) < 0 {
+				return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
+			}
+			data, err := r.Services.Network.HTTPRead(r.ServiceOwner, r.httpServices[body.descriptor], uint64(arg(2)))
+			if err != nil {
+				return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
+			}
+			if len(data) > 0 {
+				if err := r.CPU.WriteMemory(arg(1), data); err != nil {
+					return guest.WIPIReturn{}, true, err
+				}
+			}
+			return guest.WIPIReturn{Low: uint32(len(data))}, true, nil
+		}
 		socket := r.sockets[int32(arg(0))]
 		length := int32(arg(2))
 		if socket == nil || length < 0 {
@@ -358,6 +383,11 @@ func (r *Runtime) dispatchNetwork(name string) (guest.WIPIReturn, bool, error) {
 		}
 		return guest.WIPIReturn{Low: uint32(read)}, true, nil
 	case "MC_netSetReadCB":
+		if r.httpBody(arg(0)) != nil {
+			// A completed response can be read immediately, including EOF.
+			r.EnqueueCallback(arg(1), arg(0), 0, arg(2))
+			return guest.WIPIReturn{}, true, nil
+		}
 		socket := r.sockets[int32(arg(0))]
 		if socket == nil {
 			return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
@@ -442,6 +472,36 @@ func wipiNetworkAddress(address uint32) string {
 	return net.IP(encoded[:]).String()
 }
 
+// NETHTTPCB receives (http fd, body socket, error, param). Reserve a range
+// for body sockets so HTTPRead can keep the cursor in serializable services.
+const httpBodyDescriptorBase = 1 << 30
+
+func (r *Runtime) httpBody(fd uint32) *wipiHTTP {
+	if fd < httpBodyDescriptorBase || fd >= 2*httpBodyDescriptorBase {
+		return nil
+	}
+	body := r.http[int32(fd-httpBodyDescriptorBase)]
+	if body == nil || !body.connected || !body.hasBodyFD {
+		return nil
+	}
+	return body
+}
+
+func (r *Runtime) httpHeader(current *wipiHTTP, key string) (string, bool) {
+	id := r.httpServices[current.descriptor]
+	value, ok := r.Services.Network.HTTPResponseHeader(r.ServiceOwner, id, key)
+	if ok {
+		return value, true
+	}
+	switch strings.ToLower(key) {
+	case "content-length":
+		info, err := r.Services.Network.HTTPInfo(r.ServiceOwner, id)
+		return strconv.FormatUint(info.ResponseBytes, 10), err == nil
+	default:
+		return "", false
+	}
+}
+
 func (r *Runtime) dispatchHTTP(name string) (guest.WIPIReturn, bool, error) {
 	count, ok := httpArgumentCount(name)
 	if !ok {
@@ -460,6 +520,9 @@ func (r *Runtime) dispatchHTTP(name string) (guest.WIPIReturn, bool, error) {
 	request := func() *wipiHTTP { return r.http[int32(arg(0))] }
 	switch name {
 	case "MC_netHttpOpen":
+		if r.nextHTTP <= 0 || r.nextHTTP >= httpBodyDescriptorBase {
+			return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
+		}
 		url, err := r.ReadCString(arg(0))
 		if err != nil {
 			return guest.WIPIReturn{}, true, err
@@ -503,27 +566,37 @@ func (r *Runtime) dispatchHTTP(name string) (guest.WIPIReturn, bool, error) {
 		if current == nil {
 			return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 		}
-		current.connected = true
-		current.code = 204
-		current.response = nil
 		serviceID := r.httpServices[current.descriptor]
-		if err := r.syncHTTPRequest(current); err != nil {
+		info, err := r.Services.Network.HTTPInfo(r.ServiceOwner, serviceID)
+		if err != nil || info.State == shared.ConnectionConnected {
 			return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 		}
-		if err := r.Services.Network.BeginHTTP(r.ServiceOwner, serviceID); err != nil {
+		if info.State == shared.ConnectionNew {
+			if err := r.syncHTTPRequest(current); err != nil {
+				return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
+			}
+			if err := r.Services.Network.BeginHTTP(r.ServiceOwner, serviceID); err != nil {
+				return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
+			}
+		}
+		local, err := r.Services.CompleteLocalHTTP(r.ServiceOwner, serviceID)
+		if err == nil && !local {
+			err = r.Services.CompleteHTTPResponse(r.ServiceOwner, serviceID, 204, nil, nil, r.Services.Clock.Monotonic())
+		}
+		if err != nil {
 			return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 		}
-		if err := r.Services.CompleteHTTPResponse(
-			r.ServiceOwner,
-			serviceID,
-			204,
-			nil,
-			nil,
-			r.Services.Clock.Monotonic(),
-		); err != nil {
-			return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
+		info, err = r.Services.Network.HTTPInfo(r.ServiceOwner, serviceID)
+		if err != nil {
+			return guest.WIPIReturn{}, true, err
 		}
-		r.EnqueueCallback(arg(1), arg(0), ^uint32(0), 0, arg(2))
+		current.connected, current.code = true, info.ResponseCode
+		bodyFD := ^uint32(0)
+		if local {
+			bodyFD = httpBodyDescriptorBase + arg(0)
+			current.hasBodyFD = true
+		}
+		r.EnqueueCallback(arg(1), arg(0), bodyFD, 0, arg(2))
 		return guest.WIPIReturn{}, true, nil
 	case "MC_netHttpSetRequestMethod":
 		current := request()
@@ -538,9 +611,10 @@ func (r *Runtime) dispatchHTTP(name string) (guest.WIPIReturn, bool, error) {
 		if err := r.CPU.ReadMemory(arg(2), message); err != nil {
 			return guest.WIPIReturn{}, true, err
 		}
-		current.method = append(current.method[:0], method...)
-		current.request = message
+		previousMethod, previousRequest := current.method, current.request
+		current.method, current.request = append([]byte(nil), method...), message
 		if err := r.syncHTTPRequest(current); err != nil {
+			current.method, current.request = previousMethod, previousRequest
 			return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 		}
 		return guest.WIPIReturn{}, true, nil
@@ -561,8 +635,15 @@ func (r *Runtime) dispatchHTTP(name string) (guest.WIPIReturn, bool, error) {
 		if err != nil {
 			return guest.WIPIReturn{}, true, err
 		}
-		current.properties[string(key)] = append([]byte(nil), value...)
+		property := string(key)
+		previous, exists := current.properties[property]
+		current.properties[property] = append([]byte(nil), value...)
 		if err := r.syncHTTPRequest(current); err != nil {
+			if exists {
+				current.properties[property] = previous
+			} else {
+				delete(current.properties, property)
+			}
 			return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 		}
 		return guest.WIPIReturn{}, true, nil
@@ -612,8 +693,11 @@ func (r *Runtime) dispatchHTTP(name string) (guest.WIPIReturn, bool, error) {
 		}
 		return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 	case "MC_netHttpGetResponseMessage":
-		return r.httpString(request(), arg(1), int32(arg(2)), func(*wipiHTTP) []byte {
-			return []byte("No Content")
+		return r.httpString(request(), arg(1), int32(arg(2)), func(current *wipiHTTP) []byte {
+			if current.code == 0 {
+				return []byte("No Content")
+			}
+			return []byte(http.StatusText(int(current.code)))
 		})
 	case "MC_netHttpGetHeaderField":
 		current := request()
@@ -624,25 +708,30 @@ func (r *Runtime) dispatchHTTP(name string) (guest.WIPIReturn, bool, error) {
 		if err != nil {
 			return guest.WIPIReturn{}, true, err
 		}
-		var value []byte
-		if strings.EqualFold(string(key), "Content-Length") {
-			value = []byte("0")
-		} else {
+		value, ok := r.httpHeader(current, string(key))
+		if !ok {
 			return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 		}
-		written, err := r.writeCString(arg(2), value, int32(arg(3)))
+		written, err := r.writeCString(arg(2), []byte(value), int32(arg(3)))
 		return guest.WIPIReturn{Low: written}, true, err
 	case "MC_netHttpGetLength":
 		if current := request(); current != nil {
-			return guest.WIPIReturn{Low: uint32(len(current.response))}, true, nil
+			info, err := r.Services.Network.HTTPInfo(r.ServiceOwner, r.httpServices[current.descriptor])
+			return guest.WIPIReturn{Low: uint32(info.ResponseBytes)}, true, err
 		}
 		return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 	case "MC_netHttpGetType":
-		return r.httpString(request(), arg(1), int32(arg(2)), func(*wipiHTTP) []byte {
+		return r.httpString(request(), arg(1), int32(arg(2)), func(current *wipiHTTP) []byte {
+			if value, ok := r.httpHeader(current, "content-type"); ok {
+				return []byte(value)
+			}
 			return []byte("application/octet-stream")
 		})
 	case "MC_netHttpGetEncoding":
-		return r.httpString(request(), arg(1), int32(arg(2)), func(*wipiHTTP) []byte {
+		return r.httpString(request(), arg(1), int32(arg(2)), func(current *wipiHTTP) []byte {
+			if value, ok := r.httpHeader(current, "content-encoding"); ok {
+				return []byte(value)
+			}
 			return []byte("identity")
 		})
 	default:

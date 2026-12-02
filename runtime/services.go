@@ -229,23 +229,26 @@ type ServicesState struct {
 // Every member is usable without an ARM CPU backend, Java VM, display, audio
 // device, network, or host filesystem.
 type Services struct {
-	Config      Config
-	Registry    *Registry
-	Clock       *Clock
-	Random      *Random
-	Events      *EventBus
-	Input       *Input
-	Timers      *Timers
-	Graphics    *Graphics
-	Assets      *Assets
-	Storage     *Storage
-	Media       *Media
-	Device      *Device
-	Network     *Network
-	Replay      *Replay
-	Coordinator *Coordinator
-	Text        *Text
-	Trace       *Trace
+	// RankingExchange is host configuration and is never serialized.
+	RankingExchange RankingExchange
+	HTTPRoutes      HTTPRouteProvider
+	Config          Config
+	Registry        *Registry
+	Clock           *Clock
+	Random          *Random
+	Events          *EventBus
+	Input           *Input
+	Timers          *Timers
+	Graphics        *Graphics
+	Assets          *Assets
+	Storage         *Storage
+	Media           *Media
+	Device          *Device
+	Network         *Network
+	Replay          *Replay
+	Coordinator     *Coordinator
+	Text            *Text
+	Trace           *Trace
 
 	// rbEvents is a reusable event-bus rollback buffer for the per-frame Advance
 	// transaction, so the common (no-error) path does not allocate a fresh event
@@ -469,6 +472,7 @@ func (s *Services) Restore(state ServicesState) error {
 		s.Graphics == nil || s.Assets == nil || s.Storage == nil ||
 		s.Media == nil || s.Device == nil || s.Network == nil ||
 		s.Replay == nil || s.Coordinator == nil || s.Text == nil {
+		candidate.HTTPRoutes, candidate.RankingExchange = s.HTTPRoutes, s.RankingExchange
 		*s = *candidate
 		s.Trace = trace
 		return nil

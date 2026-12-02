@@ -619,6 +619,12 @@ func (r *Runtime) ensureJavaRuntime() (*JavaRuntime, error) {
 		return nil, fmt.Errorf("initialize Raptor Java Host clock: %w", err)
 	}
 	privateMedia := host.Services.Media
+	host.Services.RankingExchange = r.Public.Services.RankingExchange
+	host.Services.HTTPRoutes = r.Public.Services.HTTPRoutes
+	host.SMSOutbox = func(target string, data []byte) error {
+		_, err := r.Public.Services.Device.Request(r.Public.ServiceOwner, shared.RequestSMS, target, data, r.Public.Services.Clock.Monotonic())
+		return err
+	}
 	host.Services.Media = r.Public.Services.Media
 	// Raptor and its Java adapter share one guest address space. Delegate every
 	// host allocation to the public runtime's allocator so copying the heap's
@@ -737,6 +743,7 @@ func (r *Runtime) ensureJavaRuntime() (*JavaRuntime, error) {
 	// is ever collected for the life of the title.
 	host.AddGCWeakTable(java.lgtToKTF)
 	host.AddGCWeakTable(java.ktfToLGT)
+	r.SMSHost.Store(host)
 	return java, nil
 }
 
@@ -774,6 +781,7 @@ func (r *Runtime) DestroyRaptorJava() error {
 	if r == nil || r.Java == nil {
 		return nil
 	}
+	r.SMSHost.Store(nil)
 	host := r.Java.Host
 	if host == nil || host.Services == nil {
 		r.Java = nil

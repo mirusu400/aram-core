@@ -231,6 +231,7 @@ func (m *Machine) LoadState(input io.Reader) error {
 	// The restored media state carries whatever policy was active when the save
 	// was written; re-apply the current preference so a toggle since then wins.
 	m.applyAudioMixMode()
+	m.attachNetworkProviders()
 	m.setAudioGenerationEpoch(m.guestTimeLocked())
 	m.requestIDs.nextSession()
 	return nil

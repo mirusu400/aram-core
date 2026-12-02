@@ -65,9 +65,13 @@ const (
 	ktfWIPICMasterFS       = 6
 	ktfWIPICMasterMedia    = 9
 	ktfWIPICMasterNet      = 10
+	ktfWIPICMasterPhone    = 11
 )
 
 func ktfWIPICHandler(table, slot int) ktfHostHandler {
+	if table == ktfWIPICMasterPhone && slot >= 1 && slot <= 6 {
+		return ktfWIPICSMSHandler(slot)
+	}
 	if table == ktfWIPICMasterInput {
 		switch slot {
 		case 0:

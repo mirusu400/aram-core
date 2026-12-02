@@ -44,8 +44,8 @@ var requiredServiceComponents = []serviceComponentSpec{
 	// media 4 preserves the stopped-loop policy and the detached voice's mute.
 	{"media", 4},
 	{"device", 2},
-	// network 3 preserves local server parsing and download continuation state.
-	{"network", 3},
+	// Network 4 also stores machine-local scoreboard records.
+	{"network", 4},
 	{"replay", 2},
 	{"coordinator", 2},
 	{"text", 2},
@@ -121,17 +121,32 @@ func (s *Services) MarshalBinary() ([]byte, error) {
 // UnmarshalBinary decodes and validates every required component on an
 // isolated candidate before mutating the receiver.
 func (s *Services) UnmarshalBinary(data []byte) error {
+	_, err := s.UnmarshalBinaryWithNetworkSchema(data)
+	return err
+}
+
+// UnmarshalBinaryWithNetworkSchema also returns the wire version of the
+// network component. KTF uses it to distinguish two historical save layouts.
+func (s *Services) UnmarshalBinaryWithNetworkSchema(data []byte) (uint32, error) {
 	if s == nil {
-		return fmt.Errorf("%w: services are nil", ErrInvalidArgument)
+		return 0, fmt.Errorf("%w: services are nil", ErrInvalidArgument)
 	}
-	state, err := DecodeServicesState(data)
+	var networkSchema uint32
+	state, err := decodeServicesState(data, &networkSchema)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	return s.Restore(state)
+	if err := s.Restore(state); err != nil {
+		return 0, err
+	}
+	return networkSchema, nil
 }
 
 func DecodeServicesState(data []byte) (ServicesState, error) {
+	return decodeServicesState(data, nil)
+}
+
+func decodeServicesState(data []byte, networkSchema *uint32) (ServicesState, error) {
 	if uint64(len(data)) > MaxServicesStateBytes {
 		return ServicesState{}, fmt.Errorf("%w: service state exceeds byte limit", ErrLimitExceeded)
 	}
@@ -185,7 +200,7 @@ func DecodeServicesState(data []byte) (ServicesState, error) {
 				fmt.Sprintf("component %d is %q, want %q", index, id, expected.id),
 			)
 		}
-		legacyNetwork := id == "network" && version == 2
+		legacyNetwork := id == "network" && (version == 2 || version == 3)
 		legacyMedia := id == "media" && version == 3
 		legacyInput := id == "input" && version == 2
 		if version != expected.schema && !legacyNetwork && !legacyMedia && !legacyInput {
@@ -253,9 +268,12 @@ func DecodeServicesState(data []byte) (ServicesState, error) {
 		case "device":
 			target = &state.Device
 		case "network":
+			if networkSchema != nil {
+				*networkSchema = version
+			}
 			if legacyNetwork {
 				var err error
-				state.Network, err = decodeLegacyNetworkState(componentPayload)
+				state.Network, err = decodeLegacyNetworkState(version, componentPayload)
 				if err != nil {
 					return ServicesState{}, decoder.fail(fmt.Sprintf("decode legacy network: %v", err))
 				}

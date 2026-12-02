@@ -266,7 +266,7 @@ func TestKTFWIPICDecodeNextImageAdvancesAnimatedGIF(t *testing.T) {
 func TestKTFWIPICAnimatedSourceLifetime(t *testing.T) {
 	encoded := ktfAnimatedTestGIF(t)
 	size := uint32(len(encoded))
-	for _, mode := range []string{"shared ownership", "partial decode", "guest frees first", "legacy save"} {
+	for _, mode := range []string{"shared ownership", "partial decode", "guest frees first", "legacy save", "SMS branch save"} {
 		t.Run(mode, func(t *testing.T) {
 			r := newScratchKTFRuntime(t)
 			output := allocWords(t, r, 1)
@@ -289,14 +289,26 @@ func TestKTFWIPICAnimatedSourceLifetime(t *testing.T) {
 				handles[i] = readU32(t, r, output)
 			}
 			var state bytes.Buffer
+			if mode == "SMS branch save" {
+				check(t, r.ReceiveSMSMessage("123", []byte("saved message")))
+			}
 			check(t, WriteState(r, r.CPU, false, guest.NewStateWriter(&state)))
 			if mode == "legacy save" {
 				// Version 17 used the same field for both dedicated and borrowed IDs.
 				binary.LittleEndian.PutUint32(state.Bytes()[4:8], ktfStateSchemaV17)
+				state.Truncate(state.Len() - 6) // No SMS trailer in version 17.
+			} else if mode == "SMS branch save" {
+				binary.LittleEndian.PutUint32(state.Bytes()[4:8], ktfStateSchemaV18)
 			}
 			decoder := guest.StateDecoder{Reader: bytes.NewReader(state.Bytes())}
 			saved, err := ParseState(r, &decoder)
 			check(t, err)
+			if decoder.Reader.Len() != 0 {
+				t.Fatalf("unconsumed state bytes: %d", decoder.Reader.Len())
+			}
+			if mode == "SMS branch save" && (len(saved.smsEntries) != 1 || saved.smsEntries[0].body != "saved message") {
+				t.Fatal("lost SMS from version 18")
+			}
 			var started bool
 			check(t, RestoreState(r, r.CPU, saved, &started))
 			if mode == "guest frees first" {

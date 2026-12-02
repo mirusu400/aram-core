@@ -212,6 +212,7 @@ type wipiHTTP struct {
 	proxyPort  uint16
 	connected  bool
 	response   []byte
+	hasBodyFD  bool
 	code       int32
 }
 
@@ -626,6 +627,7 @@ func (r *Runtime) Reset() error {
 	if err != nil {
 		return fmt.Errorf("reset public WIPI shared services: %w", err)
 	}
+	services.HTTPRoutes, services.RankingExchange = r.Services.HTTPRoutes, r.Services.RankingExchange
 	if r.wallEpoch != 0 {
 		if err := services.Clock.SetWallEpoch(r.wallEpoch); err != nil {
 			return fmt.Errorf("reset public WIPI wall clock: %w", err)

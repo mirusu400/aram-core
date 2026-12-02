@@ -126,10 +126,11 @@ type SerialState struct {
 }
 
 type NetworkState struct {
-	Limits  NetworkLimits
-	Sockets []SocketState
-	HTTP    []HTTPState
-	Serial  []SerialState
+	Limits   NetworkLimits
+	Sockets  []SocketState
+	HTTP     []HTTPState
+	Serial   []SerialState
+	Rankings []RankingEntry
 }
 
 type modeledSocket struct {
@@ -178,6 +179,7 @@ type Network struct {
 	sockets  map[ServiceID]*modeledSocket
 	http     map[ServiceID]*modeledHTTP
 	serial   map[ServiceID]*modeledSerial
+	rankings []RankingEntry
 }
 
 func NewNetwork(registry *Registry, limits NetworkLimits) (*Network, error) {
@@ -664,7 +666,7 @@ func (n *Network) CloseSerial(owner OwnerID, id ServiceID, bus *EventBus) error 
 }
 
 func (n *Network) Snapshot() NetworkState {
-	state := NetworkState{Limits: n.limits}
+	state := NetworkState{Limits: n.limits, Rankings: append([]RankingEntry(nil), n.rankings...)}
 	for _, id := range sortedIDs(n.sockets) {
 		socket := n.sockets[id]
 		state.Sockets = append(state.Sockets, SocketState{
@@ -709,6 +711,10 @@ func (n *Network) Restore(state NetworkState) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidState, err)
 	}
+	if !validRankings(state.Rankings) {
+		return fmt.Errorf("%w: invalid local rankings", ErrInvalidState)
+	}
+	candidate.rankings = append([]RankingEntry(nil), state.Rankings...)
 	var previous ServiceID
 	for index, saved := range state.Sockets {
 		address, normalizedHost, addressErr :=

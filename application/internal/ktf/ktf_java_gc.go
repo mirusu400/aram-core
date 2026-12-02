@@ -414,7 +414,9 @@ func markValue(
 	case reflect.Struct:
 		// The heap's own allocation table lists every block by address, so
 		// walking it would mark the entire heap and collect nothing.
-		if value.Type() == reflect.TypeOf(guest.Heap{}) {
+		// The SMS inbox contains only host-owned bytes, which can arrive
+		// concurrently while the guest collects.
+		if value.Type() == reflect.TypeOf(guest.Heap{}) || value.Type() == reflect.TypeOf(smsInbox{}) {
 			return
 		}
 		for index := 0; index < value.NumField(); index++ {
