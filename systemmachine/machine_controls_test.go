@@ -79,3 +79,31 @@ func TestMachineSetKeyDrivesActiveLowGPIOInputKey(t *testing.T) {
 		t.Fatalf("released HOLD input word = %#x", value)
 	}
 }
+
+func TestW320DownloaderAndMatrixShareActiveLowColumn(t *testing.T) {
+	board := system.SCHW320DC18BoardProfile()
+	clock, err := system.NewQualcommPrimaryClockControl(system.QualcommPrimaryClockConfig{
+		Status: board.PrimaryClockStatus, InputMask: board.PrimaryClockInputMask,
+	})
+	check(t, err)
+	keypad, err := board.AttachKeypad(clock, system.NewQualcommSecondaryClockControl(), nil)
+	check(t, err)
+	machine := &Machine{primaryClock: clock, primaryKeys: boardPrimaryClockKeys(board), keypad: keypad}
+	read := func(high bool) {
+		t.Helper()
+		if status := clock.InputStatus(); (status&2 != 0) != high {
+			t.Fatalf("input %#x, want column 1 high %t", status, high)
+		}
+	}
+	read(true)
+	check(t, machine.SetKey("download", true))
+	read(false)
+	check(t, machine.SetKey("digit-3", true))
+	keypad.ObserveGPIOBankWrite(system.QualcommGPIOOutputSecondaryClock, 0x400, 1<<13)
+	check(t, machine.SetKey("download", false))
+	read(false)
+	keypad.ObserveGPIOBankWrite(system.QualcommGPIOOutputSecondaryClock, 0x400, 0)
+	read(true)
+	check(t, machine.SetKey("digit-3", false))
+	read(true)
+}

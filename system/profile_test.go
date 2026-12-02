@@ -1701,7 +1701,7 @@ func TestSCHW350UsesItsOEMSBLStartupInput(t *testing.T) {
 func TestSCHW320RestoresVerifiedPBLLoaderState(t *testing.T) {
 	profile := SCHW320DC18BoardProfile()
 	if want := []QualcommPrimaryClockKeyProfile{
-		{ID: "download", InputLine: 1, ActiveLow: true},
+		{ID: "download", InputLine: 1, ActiveLow: true, MatrixColumn: true},
 	}; !reflect.DeepEqual(profile.PrimaryClockKeys, want) {
 		t.Fatalf("SCH-W320 primary keys = %+v, want %+v", profile.PrimaryClockKeys, want)
 	}
@@ -2562,6 +2562,7 @@ func TestBoardProfileRejectsInvalidPrimaryClockKeys(t *testing.T) {
 		func(profile *BoardProfile) { profile.PrimaryClockKeys[0].ID = "" },
 		func(profile *BoardProfile) { profile.PrimaryClockKeys[0].InputLine = 5 },
 		func(profile *BoardProfile) { profile.PrimaryClockKeys[0].ActiveLow = false },
+		func(profile *BoardProfile) { profile.PrimaryClockKeys[0].MatrixColumn = true },
 		func(profile *BoardProfile) {
 			profile.PrimaryClockKeys = append(profile.PrimaryClockKeys,
 				QualcommPrimaryClockKeyProfile{ID: "end", InputLine: 0, ActiveLow: true})
