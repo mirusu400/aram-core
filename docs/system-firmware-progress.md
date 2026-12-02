@@ -442,6 +442,24 @@ supplies its own non-proprietary empty-table header instead of inheriting that
 different downloader contract. This is persistent factory media, not RAM or
 control-flow injection.
 
+## Private SCH-W320 DC18 boot and first-run storage
+
+With the four-piece DC18 set, reset after the first provisioning screen prints
+`Success !!`. Press Right and OK on each of the two setup questions to select
+No. The handset opens its animated NATE home screen and returns there on the
+next cold boot with the same NAND. The left softkey opens the native handset
+lock prompt, where a digit key produces a masked character.
+`TestSamsungW320FirstRunAndKeypadPrivateReference` checks these panels with
+`ARAM_SAMSUNG_W320_HOME_REFERENCE` set to the extracted firmware directory.
+
+The first provisioning pass also reports `Make Preload file Fail !!`. DC18
+opens `mmda/preload_ver` as `/b/__hidden__/preload_ver`. All 26 drive-letter
+slots at `0x03D99228` contain 8, the guest's unassigned index. The open
+returns error -16, which the caller reports as status 6. The firmware then
+prints `Success !!` even on that error path. The same drive map remains after
+the reset into setup. The cause of the missing volume and its relationship to
+the handset lock are unknown.
+
 ## Private SCH-W340 DC18 evidence gate
 
 The exact four-piece DC18 firmware boots to its animated 240x320 idle screen. On
