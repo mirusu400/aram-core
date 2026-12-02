@@ -7,6 +7,7 @@ import (
 
 	"github.com/mirusu400/aram-core/cpu"
 	"github.com/mirusu400/aram-core/firmwareset"
+	"github.com/mirusu400/aram-core/loader/motorola/internal/calypso"
 )
 
 // NewBoardFromSet opens an unordered set containing a Compal handset image and
@@ -110,4 +111,15 @@ func (b *Board) PowerCycle(ctx context.Context, media []byte) error {
 	}
 	*b = *next
 	return nil
+}
+
+// Controls lists the external matrix contacts on this handset.
+func (b *Board) Controls() []string { return calypso.KeyNames() }
+
+// SetKey changes a physical matrix contact and updates the Calypso IRQ level.
+func (b *Board) SetKey(name string, pressed bool) error {
+	if b.session == nil {
+		return errors.New("Compal board is closed")
+	}
+	return b.clock.SetKey(name, pressed)
 }

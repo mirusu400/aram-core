@@ -177,3 +177,45 @@ func TestOriginalBoardSetPowerCycle(t *testing.T) {
 		}
 	}
 }
+
+func TestOriginalKeypadDialEntry(t *testing.T) {
+	for _, tc := range []struct {
+		model         string
+		boot          uint64
+		digit, erased string
+	}{
+		{"C139", 220_000_000, "ecdd8ae9fec0f264abe3be3c0bf27ac123147f1d7866f276c854c5f8c2e35715", "5b76367e79c7370d4865d4e068e59a56f47752e33d60079b7789216d9eef9e30"},
+		{"C155", 340_000_000, "4754ba6be4a54f6843bc41a7133ba0fe769c2f56983d52dd9ae385c1117d1de4", "0575c71348379644d0e07a1ae6d2f71dcf7100651ab6a673ee7f6c6d63e0ecf2"},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			var packs BoardPacks
+			if tc.model == "C155" {
+				packs.Language = referenceSet(t, "ARAM_MOTOROLA_C155_LANGUAGE_REFERENCE")
+				packs.Flex = referenceSet(t, "ARAM_MOTOROLA_C155_FLEX_REFERENCE")
+			}
+			board := openReferenceBoard(t, tc.model, packs)
+			run := func(ticks uint64) BoardResult {
+				t.Helper()
+				r, err := board.Run(context.Background(), ticks)
+				if err != nil || r.CPU.Err != nil || r.CPU.Reason != cpu.StopBudget || r.Elapsed != ticks {
+					t.Fatalf("run: %+v, %v", r.CPU, err)
+				}
+				return r
+			}
+			run(tc.boot)
+			for _, action := range []struct{ name, rgba string }{{"digit-1", tc.digit}, {"soft-right", tc.erased}} {
+				if err := board.SetKey(action.name, true); err != nil {
+					t.Fatal(err)
+				}
+				run(8_000_000)
+				if err := board.SetKey(action.name, false); err != nil {
+					t.Fatal(err)
+				}
+				r := run(12_000_000)
+				if r.Screen == nil || fmt.Sprintf("%x", sha256.Sum256(r.Screen.Pix)) != action.rgba {
+					t.Fatalf("unexpected LCD after %s", action.name)
+				}
+			}
+		})
+	}
+}

@@ -62,7 +62,7 @@ func (b *registerBank) Read(offset uint32, width system.Width) (uint32, error) {
 			return b.irq.pending >> 16, nil
 		case 0x10:
 			if b.irq.irqActive {
-				if b.irq.source != 19 {
+				if b.irq.source != 19 && b.irq.source != 8 {
 					b.irq.pending &^= 1 << b.irq.source
 				}
 				return uint32(b.irq.source), nil
@@ -73,10 +73,6 @@ func (b *registerBank) Read(offset uint32, width system.Width) (uint32, error) {
 	v, ok := b.values[uint16(offset)]
 	if !ok {
 		return 0, fmt.Errorf("unknown Calypso register %#x", b.base+offset)
-	}
-	// A cold power-on holds the key at row 4 / column 4 on the Compal matrix.
-	if b.powerKey && b.base == 0xfffe4800 && offset == 0xa && b.values[0xc]&(1<<4) == 0 {
-		v &^= 1 << 4
 	}
 	if width == system.Width8 && b.byteLane(offset) {
 		return uint32(uint8(v)), nil
@@ -194,6 +190,10 @@ func (b *registerBank) Write(offset uint32, width system.Width, value uint32) er
 			return fmt.Errorf("read-only Calypso register %#x", address)
 		}
 		b.values[d.offset] = (b.values[d.offset] &^ d.mask) | (v & d.mask)
+		if b.base == 0xfffe4800 && (offset == 0xc || offset == 0x18) {
+			b.clock.sampleKeyboard()
+			return b.clock.updateIRQ()
+		}
 		if b.irq != nil {
 			return b.irq.updateIRQ()
 		}
@@ -220,7 +220,7 @@ func MapBootControls(bus *system.Bus, clock *BootClock) error {
 		{"rtc", 0xfffe1800, 0x16, []halfword{{0, 0, 0x7f}, {1, 0, 0x7f}, {2, 0, 0xbf}, {3, 1, 0x3f}, {4, 1, 0x1f}, {5, 0, 0xff}, {6, 0, 7}, {8, 0, 0x7f}, {9, 0, 0x7f}, {0xa, 0, 0xbf}, {0xb, 1, 0x3f}, {0xc, 1, 0x1f}, {0xd, 0, 0xff}, {0x10, 0, 0x7f}, {0x11, 0x80, 0xc0}, {0x12, 0, 0xf}, {0x13, 0, 0xff}, {0x14, 0, 0xff}, {0x15, 0x27, 0x3f}}},
 		{"ulpd", 0xfffe2000, 0x26, []halfword{{0, 0, 0xffff}, {2, 0, 0xfff}, {0x10, 0, 7}, {0x14, 2, 3}, {0x16, 0, 0xffff}, {0x18, 1, 0}, {0x1a, 0, 0}, {0x1c, 0x3f, 0x3f}, {0x1e, 0xfff, 0xfff}, {0x20, 0xfff, 0xfff}, {0x22, 0, 0x1f}, {0x24, 0, 0xff}}},
 		{"timer1", 0xfffe3800, 6, []halfword{{0, 0, 0xff}, {2, 0, 0xffff}, {4, 0, 0}}},
-		{"gpio", 0xfffe4800, 0x1e, []halfword{{0, 0, 0}, {2, 0, 0xffff}, {4, 0xffff, 0xffff}, {6, 0xffd3, 0xffff}, {8, 0, 0xffff}, {0xa, 0xffff, 0}, {0xc, 0x1f, 0x1f}, {0xe, 0, 3}, {0x10, 0x3f, 0x3f}, {0x12, 0x3f, 0x3f}, {0x14, 0, 0x3f}, {0x16, 3, 0}, {0x18, 0, 3}, {0x1a, 0, 0xf}, {0x1c, 0, 0}}},
+		{"gpio", 0xfffe4800, 0x1e, []halfword{{0, 0, 0}, {2, 0, 0xffff}, {4, 0xffff, 0xffff}, {6, 0xffd3, 0xffff}, {8, 0, 0xffff}, {0xa, 0xffff, 0}, {0xc, 0x1f, 0x1f}, {0xe, 0, 3}, {0x10, 0x3f, 0x3f}, {0x12, 0x3f, 0x3f}, {0x14, 0, 0x3f}, {0x16, 2, 0}, {0x18, 0, 3}, {0x1a, 0, 0xf}, {0x1c, 0, 0}}},
 		{"timer2", 0xfffe6800, 6, []halfword{{0, 0, 0xff}, {2, 0, 0xffff}, {4, 0, 0}}},
 		{"pinmux", 0xfffef000, 0xe, []halfword{{4, 0, 0x7ff}, {6, 0, 0xfe}, {8, 0, 0xffff}, {0xa, 0, 0xfff}, {0xc, 0, 0xffff}}},
 		{"uart-select", 0xffff6000, 2, []halfword{{0, 0, 3}}},
@@ -257,6 +257,7 @@ func MapBootControls(bus *system.Bus, clock *BootClock) error {
 			dev.irq = clock
 		case 0xfffe4800:
 			clock.gpio = dev
+			dev.clock = clock
 			dev.powerKey = true
 		case 0xfffffb00:
 			memoryInterface = dev

@@ -21,6 +21,7 @@ type BootClock struct {
 	source         uint
 	iota           *IotaSPI
 	gpio, irq      *registerBank
+	contacts       [5]uint16
 	tpu            *tpu
 	cpu            system.InterruptLineSink
 	elapsed, phase uint64
@@ -37,7 +38,8 @@ func (c *BootClock) Advance(retired uint64) error {
 	// matrix see the same contact transition.
 	if c.elapsed >= 52_000_000 && c.gpio.powerKey {
 		c.gpio.powerKey = false
-		c.iota.SetPowerKey(false)
+		c.iota.SetPowerKey(c.contacts[4]&(1<<4) != 0)
+		c.sampleKeyboard()
 	}
 	if c.tpu.control&0x400 != 0 {
 		c.phase += retired
@@ -122,6 +124,11 @@ func (c *BootClock) Advance(retired uint64) error {
 	return c.updateIRQ()
 }
 func (c *BootClock) updateIRQ() error {
+	if c.gpio != nil && c.gpio.values[0x16]&1 != 0 && c.gpio.values[0x18]&1 == 0 {
+		c.pending |= 1 << 8
+	} else {
+		c.pending &^= 1 << 8
+	}
 	if c.cpu == nil {
 		return nil
 	}
@@ -155,4 +162,5 @@ func (c *BootClock) WatchdogReset() {
 	c.pending, c.irqActive, c.phase, c.wdogPhase = 0, false, 0, 0
 	c.prescale = [2]uint64{}
 	c.sleepPhase = 0
+	c.sampleKeyboard()
 }
