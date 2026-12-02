@@ -164,11 +164,6 @@ func TestSCHW410PrivateReferenceProvisionsPowerCyclesAndReachesHome(t *testing.T
 		identity.BoardID != "samsung.sch-w410" {
 		t.Fatalf("unexpected SCH-W410 machine identity: %+v", identity)
 	}
-	controls := machine.Controls()
-	if len(controls) != 1 || controls[0] != "end" {
-		t.Fatalf("SCH-W410 controls = %v, want [end]", controls)
-	}
-
 	const (
 		provisionBudget = uint64(600_000_000)
 		provisionHash   = "7186c4f1ccf845a329292fe2687ad941bddd6cca14bc28885975a30b4d183de0"
@@ -221,6 +216,30 @@ func TestSCHW410PrivateReferenceProvisionsPowerCyclesAndReachesHome(t *testing.T
 		closeErr := file.Close()
 		check(t, encodeErr)
 		check(t, closeErr)
+	}
+	check(t, machine.LoadSnapshot(homeSnapshot))
+	for _, digit := range []string{"digit-1", "digit-2", "digit-3"} {
+		check(t, machine.SetKey(digit, true))
+		runSystemMachineBudget(t, machine, 3_000_000, digit+" press")
+		check(t, machine.SetKey(digit, false))
+		runSystemMachineBudget(t, machine, 5_000_000, digit+" release")
+	}
+	const dial123Hash = "24f9ff7d2b9b0972276c560cb7ae6ef09625e003692903565569246bf1160fd5"
+	if hash := machine.FrameSHA256(); hash != dial123Hash {
+		t.Fatalf("SCH-W410 native dial screen for 123 = %s, want %s", hash, dial123Hash)
+	}
+	check(t, machine.LoadSnapshot(homeSnapshot))
+	for _, action := range []struct{ key, hash string }{
+		{"soft-left", "1a0ac69d4b7a530f1a38b33a5939cfe66b1bb909c8935601bec257e65736a372"}, // T Service
+		{"right", "8fabf374cb8ccf87c39b8461de07a5167bcf55c12cdb92f6adf1b2c1fc72f6d3"},     // Sounds
+	} {
+		check(t, machine.SetKey(action.key, true))
+		runSystemMachineBudget(t, machine, 20_000_000, action.key+" press")
+		check(t, machine.SetKey(action.key, false))
+		runSystemMachineBudget(t, machine, 40_000_000, action.key+" release")
+		if hash := machine.FrameSHA256(); hash != action.hash {
+			t.Fatalf("SCH-W410 menu after %s = %s, want %s", action.key, hash, action.hash)
+		}
 	}
 }
 

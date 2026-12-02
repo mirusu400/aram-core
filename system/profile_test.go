@@ -1501,6 +1501,35 @@ func TestSCHW410UsesDedicatedActiveLowEndKey(t *testing.T) {
 	}
 }
 
+func TestSCHW410ScansBothGPIOBanksWithTheHandsetOpen(t *testing.T) {
+	board := SCHW410CL10BoardProfile()
+	primary, err := NewQualcommPrimaryClockControl(QualcommPrimaryClockConfig{Status: 0x1f, InputMask: 0x1f})
+	check(t, err)
+	secondary, err := NewQualcommSecondaryClockControlWithConfig(QualcommSecondaryClockConfig{
+		ReadOnlyRegisters: board.SecondaryClockReadOnlyRegisters,
+	})
+	check(t, err)
+	interrupt := NewQualcommInterruptController(nil)
+	keypad, err := board.AttachKeypad(primary, secondary, interrupt)
+	check(t, err)
+	flip, err := secondary.Read(0x440, Width32)
+	check(t, err)
+	if flip&(1<<4) == 0 {
+		t.Fatalf("SCH-W410 enclosure input = %#x, want bit 4 high", flip)
+	}
+	check(t, keypad.SetKey("digit-3", true))
+	check(t, keypad.SetKey("volume-down", true))
+	check(t, secondary.Write(0x400, Width32, 0x2000))
+	if got := primary.InputStatus(); got != 0x17 {
+		t.Fatalf("digit-3 row input = %#x, want 0x17", got)
+	}
+	check(t, secondary.Write(0x400, Width32, 0))
+	check(t, interrupt.Write(0x10, Width32, 0x200000))
+	if got := primary.InputStatus(); got != 0x1d {
+		t.Fatalf("volume-down row input = %#x, want 0x1d", got)
+	}
+}
+
 func TestSCHW350UsesItsOEMSBLStartupInput(t *testing.T) {
 	profile := SCHW350CK06BoardProfile()
 	if want := []uint32{0x5000, 0x5100, 0x5200}; !reflect.DeepEqual(profile.BootControlSBIControllers, want) ||

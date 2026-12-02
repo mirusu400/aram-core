@@ -3402,12 +3402,54 @@ func SCHW350CK06BoardProfile() BoardProfile {
 	return profile
 }
 
-// SCHW410CL10BoardProfile describes the shared raw-downloader platform with
-// SCH-W410's exact firmware, NAND-layout, and physical END-key identities.
+// SCHW410CL10BoardProfile describes CL10's raw-download platform and keypad.
 func SCHW410CL10BoardProfile() BoardProfile {
 	profile := samsungRawDownloadBoardProfile(
 		"samsung.sch-w410", "samsung.sch-w410.cl10", 0x09100000,
 	)
+	// hsdevice_W410 reads secondary input bit 4 high for FLIP_OPEN. Keep the
+	// emulated handset open so the native UI accepts the exposed keypad.
+	profile.SecondaryClockReadOnlyRegisters = append(profile.SecondaryClockReadOnlyRegisters,
+		QualcommSecondaryClockReadOnlyRegister{Offset: 0x0440, Value: 1 << 4})
+	// CL10 scans seven drive rows and four active-low sense columns. Its row
+	// descriptors at 0x021ccbf0 select the OE registers below and the byte
+	// table at 0x021ccc44 maps column*7+row to handset key codes.
+	profile.Keypad = &QualcommGPIOKeypadProfile{
+		Columns: []uint8{0, 1, 2, 3},
+		Rows: []QualcommGPIOKeypadRowProfile{
+			{OutputBank: QualcommGPIOOutputSecondaryClock, OutputOffset: 0x0400, OutputMask: 0x00000400},
+			{OutputBank: QualcommGPIOOutputSecondaryClock, OutputOffset: 0x0400, OutputMask: 0x00000800},
+			{OutputBank: QualcommGPIOOutputSecondaryClock, OutputOffset: 0x0400, OutputMask: 0x00001000},
+			{OutputBank: QualcommGPIOOutputSecondaryClock, OutputOffset: 0x0400, OutputMask: 0x00002000},
+			{OutputBank: QualcommGPIOOutputSecondaryClock, OutputOffset: 0x0400, OutputMask: 0x00004000},
+			{OutputBank: QualcommGPIOOutputInterrupt, OutputOffset: 0x10, OutputMask: 0x00100000},
+			{OutputBank: QualcommGPIOOutputInterrupt, OutputOffset: 0x10, OutputMask: 0x00200000},
+		},
+		Keys: []QualcommGPIOKeyProfile{
+			{ID: "soft-left", Row: 0, Column: 0},
+			{ID: "send", Row: 2, Column: 0},
+			{ID: "back", Row: 3, Column: 0},
+			{ID: "up", Row: 4, Column: 0},
+			{ID: "ok", Row: 5, Column: 0},
+			{ID: "volume-up", Row: 6, Column: 0},
+			{ID: "star", Row: 0, Column: 1},
+			{ID: "digit-7", Row: 1, Column: 1},
+			{ID: "digit-4", Row: 2, Column: 1},
+			{ID: "digit-1", Row: 3, Column: 1},
+			{ID: "down", Row: 4, Column: 1},
+			{ID: "volume-down", Row: 6, Column: 1},
+			{ID: "digit-0", Row: 0, Column: 2},
+			{ID: "digit-8", Row: 1, Column: 2},
+			{ID: "digit-5", Row: 2, Column: 2},
+			{ID: "digit-2", Row: 3, Column: 2},
+			{ID: "left", Row: 4, Column: 2},
+			{ID: "pound", Row: 0, Column: 3},
+			{ID: "digit-9", Row: 1, Column: 3},
+			{ID: "digit-6", Row: 2, Column: 3},
+			{ID: "digit-3", Row: 3, Column: 3},
+			{ID: "right", Row: 4, Column: 3},
+		},
+	}
 	profile.PrimaryClockKeys = []QualcommPrimaryClockKeyProfile{{
 		ID: "end", InputLine: 4, ActiveLow: true,
 	}}
