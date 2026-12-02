@@ -173,6 +173,53 @@ func TestQualcommGPIOKeypadPulsesHeldLevelAgainOnlyWhenFirmwareReenablesIt(t *te
 	}
 }
 
+func TestSCHW340KeySenseUsesOneLineAcrossMatrixColumns(t *testing.T) {
+	board := SCHW340DC18BoardProfile()
+	keypad, err := NewQualcommGPIOKeypad(*board.Keypad)
+	check(t, err)
+	vic, err := NewQualcommVectoredInterruptController(*board.VectoredInterrupt, nil)
+	check(t, err)
+	check(t, keypad.AttachInterruptControllers(nil, vic))
+	write := func(offset, value uint32) {
+		t.Helper()
+		handled, err := keypad.writePrimaryGPIORegister(offset, value)
+		check(t, err)
+		if !handled {
+			t.Fatalf("key-sense register %#x was not handled", offset)
+		}
+	}
+	expectStatus := func(want uint32) {
+		t.Helper()
+		if got, handled := keypad.readPrimaryGPIORegister(0x584); !handled || got != want {
+			t.Fatalf("key-sense status %#x, want %#x", got, want)
+		}
+	}
+	write(0x580, 2) // High polarity.
+	write(0x57c, 2) // Edge detection.
+	write(0x578, 2)
+	check(t, keypad.SetKey("digit-1", true))
+	expectStatus(2)
+	saved, err := keypad.SaveState()
+	check(t, err)
+	write(0x574, 2)
+	check(t, keypad.SetKey("digit-2", true))
+	check(t, keypad.SetKey("digit-1", false))
+	expectStatus(0)
+	keypad.ObserveGPIOBankWrite(QualcommGPIOOutputSecondaryClock, 0x400, 0x400)
+	if got := keypad.InputStatus(0x1f); got != 0x1d {
+		t.Fatalf("sensed columns %#x with only digit-2 held, want %#x", got, 0x1d)
+	}
+	check(t, keypad.SetKey("digit-2", false))
+	expectStatus(0)
+	check(t, keypad.SetKey("digit-3", true))
+	expectStatus(2)
+	check(t, keypad.LoadState(saved))
+	expectStatus(2)
+	write(0x574, 2)
+	check(t, keypad.SetKey("digit-2", true))
+	expectStatus(0) // Digit-1 was restored held.
+}
+
 func TestQualcommGPIOKeypadInterruptStateRoundTripsAndLegacyStateStaysV1(t *testing.T) {
 	profile := testInterruptingQualcommGPIOKeypadProfile()
 	keypad, err := NewQualcommGPIOKeypad(profile)
