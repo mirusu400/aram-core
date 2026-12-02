@@ -2800,26 +2800,11 @@ func SCHW340DC18BoardProfile() BoardProfile {
 		0x0380, 0x0780, 0x0b80, 0x0f80,
 	)
 	profile.SparseBusRegisterReadClearOffsets = []uint32{0x0380, 0x0780, 0x0b80, 0x0f80}
-	// DC18 reads the downloader-owned preload footer as one fixed 0x13ecc-byte
-	// object. The archive stops immediately before it, but a completed handset
-	// download has programmed the whole object (including ECC for otherwise empty
-	// codewords), not merely its header. Materialise the programmed zero padding
-	// so the NAND controller does not report the omitted tail as erased-codeword
-	// failures.
-	//
-	// An entirely empty table cannot finish DC18's native provisioning: its final
-	// step writes the four-byte table version to nvm/preload_ver, but the parent
-	// directory is normally made while walking table entries. Reconstruct the one
-	// generated metadata entry needed for that invariant. Its payload is the
-	// footer's own zero version word, so this does not fabricate an archived
-	// handset asset.
+	// DC18 reads the complete fixed-size preload directory from NAND. This
+	// download contains no preload records. The guest writes nvm/preload_ver
+	// itself after iterating the directory.
 	preloadFooter := make([]byte, 0x00013ecc)
 	copy(preloadFooter, profile.NANDInitialData[0].Data)
-	preloadFooter[4] = 1 // entry count
-	const preloadRecord = 12
-	copy(preloadFooter[preloadRecord:], "nvm/preload_ver")
-	preloadFooter[preloadRecord+0x80] = 8 // source offset: header version word
-	preloadFooter[preloadRecord+0x84] = 4 // source length
 	profile.NANDInitialData[0].Data = preloadFooter
 	// DC18 opens its internal MMC volume as "mmc1" before TFS4 reports task
 	// startup to Main Task.  The inherited W830 idle-status latch leaves that

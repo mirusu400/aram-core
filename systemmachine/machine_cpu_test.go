@@ -525,7 +525,7 @@ func TestSCHW340RetainedLoaderSeedsMatchNativeContracts(t *testing.T) {
 		}
 	}
 	for name, seed := range map[string]system.MemorySeed{
-		"device callback": samsungW340EFS2DeviceCallbackSeed(),
+
 		"IRQ handler":     samsungW340IRQHandlerSeed(),
 		"BCX pool":        samsungW340BCXPoolPointerSeed(),
 		"BCIM_AV signals": samsungW340BCIMAVSignalMaskSeed(),
@@ -534,16 +534,6 @@ func TestSCHW340RetainedLoaderSeedsMatchNativeContracts(t *testing.T) {
 		if len(seed.Bytes) != 4 {
 			t.Fatalf("W340 %s seed length = %d", name, len(seed.Bytes))
 		}
-	}
-	if seed := samsungW340EFS2DeviceCallbackSeed(); seed.Address != samsungW340EFS2DeviceCallback ||
-		binary.LittleEndian.Uint32(seed.Bytes) != samsungW340EFS2AbsentDeviceHandler|1 {
-		t.Fatalf("W340 device callback seed = %#08x/%x", seed.Address, seed.Bytes)
-	}
-	absentDeviceHandler := samsungW340EFS2AbsentDeviceHandlerSeed()
-	if absentDeviceHandler.Address != samsungW340EFS2AbsentDeviceHandler ||
-		len(absentDeviceHandler.Bytes) != 0x20 ||
-		!bytes.Equal(absentDeviceHandler.Bytes[0x0e:0x12], []byte{0x00, 0x22, 0x22, 0x71}) {
-		t.Fatalf("W340 absent-device handler does not release its message slot: %#08x/%x", absentDeviceHandler.Address, absentDeviceHandler.Bytes)
 	}
 	if seed := samsungW340BCXPoolPointerSeed(); seed.Address != samsungW340BCXPoolPointer ||
 		binary.LittleEndian.Uint32(seed.Bytes) != samsungW340BCXPoolBacking ||
@@ -621,35 +611,6 @@ func TestSCHW340RetainedLoaderSeedsMatchNativeContracts(t *testing.T) {
 	} {
 		if got := binary.LittleEndian.Uint32(uimRecord[offset:]); got != want {
 			t.Fatalf("W340 UIM grouped-interrupt[%#x] = %#08x, want %#08x", offset, got, want)
-		}
-	}
-	vtable := samsungW340EFS2DeviceVTableSeed()
-	if vtable.Address != samsungW340EFS2DeviceVTable || len(vtable.Bytes) != 18*4 {
-		t.Fatalf("W340 EFS2 vtable seed = %#08x/%d", vtable.Address, len(vtable.Bytes))
-	}
-	for offset, want := range map[int]uint32{
-		0x00: 0x0206f8bb,
-		0x14: 0x0206fadf,
-		0x18: 0x0206fb2b,
-		0x28: 0x00040000,
-		0x2c: 0x08000000,
-		0x44: 0xffffffff,
-	} {
-		if got := binary.LittleEndian.Uint32(vtable.Bytes[offset:]); got != want {
-			t.Fatalf("W340 EFS2 vtable[%#x] = %#08x, want %#08x", offset, got, want)
-		}
-	}
-	fileVTable := samsungW340POSIXFileVTableSeed()
-	if fileVTable.Address != samsungW340POSIXFileVTable || len(fileVTable.Bytes) != 3*4 {
-		t.Fatalf("W340 POSIX file vtable seed = %#08x/%d", fileVTable.Address, len(fileVTable.Bytes))
-	}
-	for offset, want := range map[int]uint32{
-		0x00: 0x0052825d,
-		0x04: 0x00528133,
-		0x08: 0x00528171,
-	} {
-		if got := binary.LittleEndian.Uint32(fileVTable.Bytes[offset:]); got != want {
-			t.Fatalf("W340 POSIX file vtable[%#x] = %#08x, want %#08x", offset, got, want)
 		}
 	}
 	charset := samsungW340CharsetSeeds()

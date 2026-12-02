@@ -111,10 +111,6 @@ const (
 	samsungW340BCIMSignalMask            = uint32(0x307f00f3)
 	samsungW340InterruptDispatch         = uint32(0x023936f8)
 	samsungW340InterruptZeroHandler      = uint32(0x01ce2e7d)
-	samsungW340EFS2DeviceCallback        = uint32(0x023997d4)
-	samsungW340EFS2DeviceVTable          = uint32(0x02399828)
-	samsungW340POSIXFileVTable           = uint32(0x023998c0)
-	samsungW340EFS2AbsentDeviceHandler   = uint32(0x07fcff00)
 	samsungW340InterruptTable            = uint32(0x02572008)
 	samsungW340GroupedInterruptTable     = uint32(0x025729fc)
 	samsungW340DefaultInterruptHandler   = uint32(0x00c879e5)
@@ -774,6 +770,11 @@ func newSamsungQualcommMachine(
 	if nandConfig.PageSize != flashImage.PageSize() ||
 		nandConfig.EraseBlockSize != flashImage.EraseBlockSize() {
 		return fail(fmt.Errorf("%s NAND geometry does not match normalized flash", firmwareProfile.Model))
+	}
+	if firmwareProfile.ID == samsung.SCHW340DC18ProfileID {
+		if err := samsungDownloadECC(&nandConfig, flashImage.Regions(), flashImage.ProgressiveELF().ProgramHeaders, flashImage.Identity()); err != nil {
+			return fail(fmt.Errorf("assemble %s downloader ECC: %w", firmwareProfile.Model, err))
+		}
 	}
 	nand, err := system.NewQualcommNAND(flash, nandConfig)
 	if err != nil {
@@ -1771,90 +1772,6 @@ func samsungW340BCXInterfaceSeeds() []system.MemorySeed {
 		})
 	}
 	return seeds
-}
-
-func samsungW340EFS2DeviceVTableSeed() system.MemorySeed {
-	// The retail loader keeps this block-device interface table outside the
-	// downloadable module arena. DC18 constructs the EFS2 block-device object at
-	// 0x0335cf30 and publishes this retained address. Preserve the complete native
-	// method and geometry table; only the loader-owned table itself is absent from
-	// the four-piece archive.
-	words := [...]uint32{
-		0x0206f8bb, // Init(this, configuration)
-		0x0206facd, // Close(this)
-		0x0206fad1, // GetRoot(this, **root)
-		0x0206f831, // Allocate(this, request, ...)
-		0x0206fb6b, // Release(this, request)
-		0x0206fadf, // Read(this, request, ...)
-		0x0206fb2b, // Write(this, request, ...)
-		0,
-		0x0000000d,
-		0x00000200,
-		0x00040000,
-		0x08000000,
-		0,
-		0x0000000d,
-		0x0000000e,
-		0x0000000f,
-		0x00000009,
-		0xffffffff,
-	}
-	data := make([]byte, len(words)*4)
-	for index, word := range words {
-		binary.LittleEndian.PutUint32(data[index*4:], word)
-	}
-	return system.MemorySeed{Address: samsungW340EFS2DeviceVTable, Bytes: data}
-}
-
-func samsungW340EFS2DeviceCallbackSeed() system.MemorySeed {
-	// The same retained block holds the MMC1 completion callback immediately
-	// before the vtable. DC18's archived 0x008ad560 handler dispatches the
-	// request back through the TFS4 task itself, which is valid only when the
-	// removable controller was published by the retail loader. The four-piece
-	// archive has no such controller, so retain the non-null callback contract
-	// while completing the probe as an absent device.
-	var data [4]byte
-	binary.LittleEndian.PutUint32(data[:], samsungW340EFS2AbsentDeviceHandler|1)
-	return system.MemorySeed{Address: samsungW340EFS2DeviceCallback, Bytes: data[:]}
-}
-
-func samsungW340POSIXFileVTableSeed() system.MemorySeed {
-	// DC18's open() implementation publishes this retained table in every file
-	// descriptor. The progressive AMSS segment contains the native methods and
-	// the table address literal, but zero-fills the table itself after the retail
-	// loader has gone away. Restore the exact close/read/write method order used
-	// by close(), read(), and write().
-	words := [...]uint32{
-		0x0052825d,
-		0x00528133,
-		0x00528171,
-	}
-	data := make([]byte, len(words)*4)
-	for index, word := range words {
-		binary.LittleEndian.PutUint32(data[index*4:], word)
-	}
-	return system.MemorySeed{Address: samsungW340POSIXFileVTable, Bytes: data}
-}
-
-func samsungW340EFS2AbsentDeviceHandlerSeed() system.MemorySeed {
-	data := []byte{
-		0x10, 0xb5, // push {r4, lr}
-		0x04, 0x1c, // mov r4, r0
-		0x02, 0x20, // movs r0, #2
-		0x4c, 0x21, // movs r1, #0x4c
-		0x08, 0x55, // strb r0, [r1, r4]
-		0xa1, 0x6c, // ldr r1, [r4, #0x48]
-		0x08, 0x70, // strb r0, [r1]
-		0x00, 0x22, // movs r2, #0
-		0x22, 0x71, // strb r2, [r4, #4]
-		0x60, 0x6b, // ldr r0, [r4, #0x34]
-		0xa1, 0x6b, // ldr r1, [r4, #0x38]
-		0x01, 0x4b, // ldr r3, [pc, #4]
-		0x98, 0x47, // blx r3
-		0x10, 0xbd, // pop {r4, pc}
-		0x68, 0xdd, 0x9c, 0x00, // rex_set_sigs veneer
-	}
-	return system.MemorySeed{Address: samsungW340EFS2AbsentDeviceHandler, Bytes: data}
 }
 
 func samsungW340IRQHandlerSeed() system.MemorySeed {
@@ -3315,22 +3232,6 @@ func samsungQualcommMachineHLEHandlers(
 					return fmt.Errorf("publish Samsung W340 BCX interface: %w", err)
 				}
 			}
-			deviceVTable := samsungW340EFS2DeviceVTableSeed()
-			if err := call.CPU.WriteMemory(deviceVTable.Address, deviceVTable.Bytes); err != nil {
-				return fmt.Errorf("publish Samsung W340 EFS2 device vtable: %w", err)
-			}
-			fileVTable := samsungW340POSIXFileVTableSeed()
-			if err := call.CPU.WriteMemory(fileVTable.Address, fileVTable.Bytes); err != nil {
-				return fmt.Errorf("publish Samsung W340 POSIX file vtable: %w", err)
-			}
-			deviceCallback := samsungW340EFS2DeviceCallbackSeed()
-			if err := call.CPU.WriteMemory(deviceCallback.Address, deviceCallback.Bytes); err != nil {
-				return fmt.Errorf("publish Samsung W340 EFS2 device callback: %w", err)
-			}
-			absentDeviceHandler := samsungW340EFS2AbsentDeviceHandlerSeed()
-			if err := call.CPU.WriteMemory(absentDeviceHandler.Address, absentDeviceHandler.Bytes); err != nil {
-				return fmt.Errorf("publish Samsung W340 absent EFS2 device handler: %w", err)
-			}
 			irqHandler := samsungW340IRQHandlerSeed()
 			if err := call.CPU.WriteMemory(irqHandler.Address, irqHandler.Bytes); err != nil {
 				return fmt.Errorf("publish Samsung W340 IRQ handler: %w", err)
@@ -4645,6 +4546,22 @@ func (m *Machine) LoadMedia(media MediaState) error {
 	return nil
 }
 
+func (m *Machine) loadFlashMedia(state []byte) error {
+	err := m.flash.LoadState(state)
+	if err == nil || m.identity.FirmwareBuildID != samsung.SCHW340DC18ProfileID {
+		return err
+	}
+	// Earlier DC18 media used one synthetic preload entry. Its saved dirty
+	// blocks, including any handset files, still belong to the same firmware.
+	seeds := system.SCHW340DC18BoardProfile().NANDInitialData
+	footer := seeds[0].Data
+	footer[4] = 1
+	copy(footer[12:], "nvm/preload_ver")
+	footer[12+0x80] = 8
+	footer[12+0x84] = 4
+	return m.flash.LoadStateFromPreviousSeeds(state, seeds)
+}
+
 func (m *Machine) loadMediaLocked(media MediaState) error {
 	if media.FirmwareBuildID != m.identity.FirmwareBuildID || len(media.Flash) == 0 || len(media.NAND) == 0 ||
 		(m.secondaryFlash != nil) != (len(media.SecondaryFlash) != 0) ||
@@ -4675,7 +4592,7 @@ func (m *Machine) loadMediaLocked(media MediaState) error {
 			_ = m.oneNANDSpare.LoadState(oldOneNANDSpare)
 		}
 	}
-	if err := m.flash.LoadState(media.Flash); err != nil {
+	if err := m.loadFlashMedia(media.Flash); err != nil {
 		return fmt.Errorf("load NAND main area: %w", err)
 	}
 	if m.secondaryFlash != nil {
