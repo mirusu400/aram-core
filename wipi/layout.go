@@ -6,15 +6,18 @@ import (
 )
 
 const (
-	SystemBase           = uint32(0x01000000)
-	SystemSize           = uint32(0x00010000)
-	ImportPointerAddress = uint32(0x01001000)
-	ProcessHolderAddress = uint32(0x01002000)
-	ImportRootAddress    = uint32(0x01003000)
-	PackageTableBase     = uint32(0x01004000)
-	PackageTableStride   = uint32(0x00000100)
-	TrampolineBase       = uint32(0x01100000)
-	TrampolineSize       = uint32(0x00010000)
+	SystemBase = uint32(0x01000000)
+	SystemSize = uint32(0x00010000)
+	// BrokenDownTimeAddress holds the C library's shared struct tm in the
+	// writable system page, before the import pointer and package tables.
+	BrokenDownTimeAddress = SystemBase + 0x100
+	ImportPointerAddress  = uint32(0x01001000)
+	ProcessHolderAddress  = uint32(0x01002000)
+	ImportRootAddress     = uint32(0x01003000)
+	PackageTableBase      = uint32(0x01004000)
+	PackageTableStride    = uint32(0x00000100)
+	TrampolineBase        = uint32(0x01100000)
+	TrampolineSize        = uint32(0x00010000)
 )
 
 var rootFields = map[string]uint32{

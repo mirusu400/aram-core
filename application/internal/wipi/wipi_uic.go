@@ -296,11 +296,7 @@ func (r *Runtime) dispatchUIC(name string) (guest.WIPIReturn, bool, error) {
 		current := component()
 		if current != nil {
 			seconds := uint64(arg(2)) | uint64(arg(3))<<32
-			fields, err := r.timeFields(seconds)
-			if err != nil {
-				return guest.WIPIReturn{}, true, err
-			}
-			current.timeData = fields
+			current.timeData = timeFields(seconds)
 		}
 		return guest.WIPIReturn{}, true, nil
 	case "MC_uicGetTime":

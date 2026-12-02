@@ -11,7 +11,8 @@ import (
 
 func ParseState(r *Runtime, decoder *guest.StateDecoder) (*SavedState, error) {
 	present := decoder.U8()
-	decoder.Reserved(3)
+	hasCRequestSizes := decoder.U8()
+	decoder.Reserved(2)
 	if decoder.Err != nil {
 		return nil, decoder.Err
 	}
@@ -20,6 +21,9 @@ func ParseState(r *Runtime, decoder *guest.StateDecoder) (*SavedState, error) {
 	}
 	if (present == 1) != (r != nil) {
 		return nil, decoder.Fail("public WIPI runtime profile mismatch")
+	}
+	if hasCRequestSizes > present {
+		return nil, decoder.Fail("invalid public WIPI C allocation flag")
 	}
 	if present == 0 {
 		return nil, nil
@@ -59,6 +63,21 @@ func ParseState(r *Runtime, decoder *guest.StateDecoder) (*SavedState, error) {
 	allocationSizes := make(map[uint32]uint32, len(saved.heapAllocations))
 	for _, block := range saved.heapAllocations {
 		allocationSizes[block.Address] = block.Size
+	}
+
+	if hasCRequestSizes != 0 {
+		count := decoder.U32()
+		if count > uint32(len(allocationSizes)) {
+			return nil, decoder.Fail("too many WIPI C allocation sizes")
+		}
+		saved.cRequestSizes = make(map[uint32]uint32, count)
+		for range count {
+			address, size := decoder.U32(), decoder.U32()
+			if _, duplicate := saved.cRequestSizes[address]; duplicate || size >= allocationSizes[address] {
+				return nil, decoder.Fail("invalid WIPI C allocation size")
+			}
+			saved.cRequestSizes[address] = size
+		}
 	}
 
 	framebufferCount := decoder.U32()

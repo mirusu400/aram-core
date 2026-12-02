@@ -185,19 +185,22 @@ func ktfWIPICGraphicsCreateImage(
 		object:      object,
 		body:        body,
 		framebuffer: framebufferObject,
-		source:      memoryID,
 		alpha:       alpha,
 	}
 	runtime.wipicAssetServices[object] = assetID
 	if err := runtime.WriteU32(output, object); err != nil {
 		return 0, err
 	}
-	// A completed still image owns its pixels. Release a dedicated encoded
-	// buffer now, while its ID still identifies this allocation. Clets also
-	// decode slices of caller-owned buffers, which can feed later images.
-	if wholeSource && len(asset.Frames) == 1 {
-		runtime.wipicImages[object].source = 0
-		runtime.releaseWIPICMemory(memoryID)
+	// Only a decode of the entire allocation transfers ownership. Animations
+	// keep that memory ID alive until their last image is destroyed.
+	if wholeSource {
+		if len(asset.Frames) == 1 && allocation.imageRefs == 0 {
+			runtime.releaseWIPICMemory(memoryID)
+		} else if len(asset.Frames) > 1 {
+			runtime.wipicImages[object].ownedSource = memoryID
+			allocation.imageRefs++
+			runtime.wipicMemory[memoryID] = allocation
+		}
 	}
 	runtime.tracef(
 		"wipic_graphics_image:object=0x%08x:framebuffer=0x%08x:%dx%d",
@@ -238,6 +241,14 @@ func ktfWIPICGraphicsDestroyImage(
 	if assetID := runtime.wipicAssetServices[object]; assetID != 0 {
 		_ = runtime.Services.Assets.Release(runtime.ServiceOwner, assetID)
 		delete(runtime.wipicAssetServices, object)
+	}
+	if source := imageState.ownedSource; source != 0 {
+		allocation := runtime.wipicMemory[source]
+		allocation.imageRefs--
+		runtime.wipicMemory[source] = allocation
+		if allocation.imageRefs == 0 {
+			runtime.releaseWIPICMemory(source)
+		}
 	}
 	runtime.Heap.Release(imageState.body)
 	runtime.Heap.Release(imageState.object)

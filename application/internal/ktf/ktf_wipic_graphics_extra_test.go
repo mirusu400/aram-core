@@ -200,7 +200,8 @@ func TestKTFWIPICRGBPixelTransfersHonorPitchAndContext(t *testing.T) {
 	}
 }
 
-func TestKTFWIPICDecodeNextImageAdvancesAnimatedGIF(t *testing.T) {
+func ktfAnimatedTestGIF(t *testing.T) []byte {
+	t.Helper()
 	palette := color.Palette{
 		color.RGBA{},
 		color.RGBA{R: 0xff, A: 0xff},
@@ -222,16 +223,21 @@ func TestKTFWIPICDecodeNextImageAdvancesAnimatedGIF(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
+	return encoded.Bytes()
+}
+
+func TestKTFWIPICDecodeNextImageAdvancesAnimatedGIF(t *testing.T) {
+	encoded := ktfAnimatedTestGIF(t)
 	runtime := newScratchKTFRuntime(t)
-	memoryID, err := runtime.allocateWIPICMemory(uint32(encoded.Len()), false)
+	memoryID, err := runtime.allocateWIPICMemory(uint32(len(encoded)), false)
 	check(t, err)
 	check(t, runtime.CPU.WriteMemory(
 		runtime.wipicMemory[memoryID].data,
-		encoded.Bytes(),
+		encoded,
 	))
 	output := allocWords(t, runtime, 1)
 	setKTFWIPICCallArguments(t, runtime, []uint32{
-		output, memoryID, 0, uint32(encoded.Len()),
+		output, memoryID, 0, uint32(len(encoded)),
 	})
 	if result, err := ktfWIPICGraphicsCreateImage(context.Background(), runtime); err != nil || result != 1 {
 		t.Fatalf("create animated image result=%08x err=%v", result, err)
@@ -254,6 +260,68 @@ func TestKTFWIPICDecodeNextImageAdvancesAnimatedGIF(t *testing.T) {
 	}
 	if got := readKTFWIPICPixel(t, runtime, framebufferHandle, 0, 0); got != 0x07e0 {
 		t.Fatalf("second GIF frame pixel = %04x", got)
+	}
+}
+
+func TestKTFWIPICAnimatedSourceLifetime(t *testing.T) {
+	encoded := ktfAnimatedTestGIF(t)
+	size := uint32(len(encoded))
+	for _, mode := range []string{"shared ownership", "partial decode", "guest frees first", "legacy save"} {
+		t.Run(mode, func(t *testing.T) {
+			r := newScratchKTFRuntime(t)
+			output := allocWords(t, r, 1)
+			allocationSize := size
+			if mode == "partial decode" {
+				allocationSize++
+			}
+			source, err := r.allocateWIPICMemory(allocationSize, true)
+			check(t, err)
+			base := r.wipicMemory[source].base
+			check(t, r.CPU.WriteMemory(r.wipicMemory[source].data, encoded))
+			var handles [2]uint32
+			for i := range handles {
+				setKTFWIPICCallArguments(t, r, []uint32{output, source, 0, size})
+				status, err := ktfWIPICGraphicsCreateImage(context.Background(), r)
+				check(t, err)
+				if status != 1 {
+					t.Fatalf("create image returned %d", status)
+				}
+				handles[i] = readU32(t, r, output)
+			}
+			var state bytes.Buffer
+			check(t, WriteState(r, r.CPU, false, guest.NewStateWriter(&state)))
+			if mode == "legacy save" {
+				// Version 17 used the same field for both dedicated and borrowed IDs.
+				binary.LittleEndian.PutUint32(state.Bytes()[4:8], ktfStateSchemaV17)
+			}
+			decoder := guest.StateDecoder{Reader: bytes.NewReader(state.Bytes())}
+			saved, err := ParseState(r, &decoder)
+			check(t, err)
+			var started bool
+			check(t, RestoreState(r, r.CPU, saved, &started))
+			if mode == "guest frees first" {
+				setKTFWIPICCallArguments(t, r, []uint32{source})
+				_, err := ktfKernelFree(context.Background(), r)
+				check(t, err)
+				reused, err := r.allocateWIPICMemory(allocationSize, true)
+				check(t, err)
+				if reused != source || r.wipicMemory[reused].base != base {
+					t.Fatal("test did not reuse the source ID and payload")
+				}
+			}
+			for i, handle := range handles {
+				setKTFWIPICCallArguments(t, r, []uint32{handle})
+				_, err := ktfWIPICGraphicsDestroyImage(context.Background(), r)
+				check(t, err)
+				wantLive := i == 0 || mode != "shared ownership"
+				_, registered := r.wipicMemory[source]
+				_, idLive := r.Heap.Root().Allocations[source]
+				_, baseLive := r.Heap.Root().Allocations[base]
+				if registered != wantLive || idLive != wantLive || baseLive != wantLive {
+					t.Fatalf("after destroy %d: registered=%t ID=%t payload=%t, want %t", i, registered, idLive, baseLive, wantLive)
+				}
+			}
+		})
 	}
 }
 

@@ -45,3 +45,45 @@ func TestCreateImageKeepsPartiallyDecodedSourceForLaterImages(t *testing.T) {
 		t.Fatal("caller could not release its shared source buffer")
 	}
 }
+
+func TestCreateStillImageUsesRequestedCAllocationSize(t *testing.T) {
+	var pngData bytes.Buffer
+	check(t, png.Encode(&pngData, image.NewRGBA(image.Rect(0, 0, 2, 1))))
+	// Resource padding lets the same PNG exercise both sides of an eight-byte boundary.
+	aligned := uint32((pngData.Len() + 7) &^ 7)
+	r := newPublicRuntime(t)
+	output, err := r.Heap.Allocate(4, true)
+	check(t, err)
+	for _, tc := range []struct {
+		size, length uint32
+		whole        bool
+	}{
+		{aligned, aligned, true},
+		{aligned + 1, aligned + 1, true},
+		{aligned + 1, aligned, false},
+		{aligned + 2, aligned + 1, false},
+	} {
+		source := dispatchPublicAPI(t, r, "MC_knlCalloc", tc.size).Low
+		check(t, r.CPU.WriteMemory(source, pngData.Bytes()))
+		var state bytes.Buffer
+		check(t, WriteState(r, r.CPU, guest.NewStateWriter(&state)))
+		decoder := guest.StateDecoder{Reader: bytes.NewReader(state.Bytes())}
+		saved, err := ParseState(r, &decoder)
+		check(t, err)
+		dispatchPublicAPI(t, r, "MC_knlFree", source)
+		check(t, r.RestoreState(saved))
+		status := dispatchPublicAPI(t, r, "MC_grpCreateImage", output, source, 0, tc.length)
+		if status.Low != uint32(guest.WIPIImageDone) {
+			t.Fatalf("create image returned %d", int32(status.Low))
+		}
+		handle, err := r.ReadU32(output)
+		check(t, err)
+		dispatchPublicAPI(t, r, "MC_grpDestroyImage", handle)
+		if _, live := r.Heap.Allocations[source]; live == tc.whole {
+			t.Fatalf("size %d, decoded %d: source still allocated = %t", tc.size, tc.length, live)
+		}
+		if !tc.whole {
+			dispatchPublicAPI(t, r, "MC_knlFree", source)
+		}
+	}
+}

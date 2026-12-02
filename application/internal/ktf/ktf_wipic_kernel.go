@@ -600,6 +600,15 @@ func ktfIncrementalMemoryFree(
 // direct bridge allocations retain the single-allocation release behavior.
 func (r *Runtime) releaseWIPICMemory(memoryID uint32) {
 	if allocation, ok := r.wipicMemory[memoryID]; ok {
+		// An explicit guest free can precede image destruction. Detach every
+		// owner before the same numeric ID can name another allocation.
+		if allocation.imageRefs != 0 {
+			for _, image := range r.wipicImages {
+				if image.ownedSource == memoryID {
+					image.ownedSource = 0
+				}
+			}
+		}
 		r.Heap.Release(allocation.base)
 		delete(r.wipicMemory, memoryID)
 	}

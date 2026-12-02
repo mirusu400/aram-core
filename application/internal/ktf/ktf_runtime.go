@@ -868,7 +868,7 @@ type ktfWIPICImage struct {
 	object      uint32
 	body        uint32
 	framebuffer uint32
-	source      uint32
+	ownedSource uint32
 	frameIndex  uint32
 	// alpha carries the transparency the 16bpp image framebuffer cannot hold.
 	alpha ktfWIPICImageAlpha
@@ -892,9 +892,10 @@ type ktfWIPICImageAlpha struct {
 }
 
 type ktfWIPICMemory struct {
-	base uint32
-	data uint32
-	size uint32
+	imageRefs uint32 // Animated images that own this allocation.
+	base      uint32
+	data      uint32
+	size      uint32
 }
 
 type ktfIncrementalMemoryRegion struct {

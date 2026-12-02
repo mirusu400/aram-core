@@ -2,30 +2,11 @@ package wipi
 
 import (
 	"encoding/binary"
-	"github.com/mirusu400/aram-core/application/internal/guest"
 	"time"
-)
 
-func (r *Runtime) timeFields(seconds uint64) ([36]byte, error) {
-	temporary, err := r.Heap.Allocate(36, true)
-	if err != nil || temporary == 0 {
-		return [36]byte{}, err
-	}
-	if err := r.writeU64(temporary, seconds); err != nil {
-		return [36]byte{}, err
-	}
-	result, _, err := r.breakDownTime(temporary)
-	r.Heap.Release(temporary)
-	if err != nil {
-		return [36]byte{}, err
-	}
-	var fields [36]byte
-	if err := r.CPU.ReadMemory(result.Low, fields[:]); err != nil {
-		return [36]byte{}, err
-	}
-	r.Heap.Release(result.Low)
-	return fields, nil
-}
+	"github.com/mirusu400/aram-core/application/internal/guest"
+	wipicatalog "github.com/mirusu400/aram-core/wipi"
+)
 
 func (r *Runtime) breakDownTime(pointer uint32) (guest.WIPIReturn, bool, error) {
 	seconds := uint64(r.Services.Clock.WallMillis() / 1000)
@@ -40,11 +21,13 @@ func (r *Runtime) breakDownTime(pointer uint32) (guest.WIPIReturn, bool, error) 
 		}
 		seconds = uint64(low) | uint64(high)<<32
 	}
+	fields := timeFields(seconds)
+	return guest.WIPIReturn{Low: wipicatalog.BrokenDownTimeAddress}, true,
+		r.CPU.WriteMemory(wipicatalog.BrokenDownTimeAddress, fields[:])
+}
+
+func timeFields(seconds uint64) [36]byte {
 	value := time.Unix(int64(seconds), 0).UTC()
-	target, err := r.Heap.Allocate(9*4, true)
-	if err != nil || target == 0 {
-		return guest.WIPIReturn{}, true, err
-	}
 	yearDay := value.YearDay() - 1
 	weekDay := int(value.Weekday())
 	fields := [...]int32{
@@ -62,7 +45,7 @@ func (r *Runtime) breakDownTime(pointer uint32) (guest.WIPIReturn, bool, error) 
 	for index, field := range fields {
 		binary.LittleEndian.PutUint32(encoded[index*4:], uint32(field))
 	}
-	return guest.WIPIReturn{Low: target}, true, r.CPU.WriteMemory(target, encoded[:])
+	return encoded
 }
 
 func (r *Runtime) mktime(pointer uint32) (guest.WIPIReturn, bool, error) {

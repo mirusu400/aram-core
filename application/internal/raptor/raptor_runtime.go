@@ -931,6 +931,7 @@ func (r *Runtime) DispatchPrivateImport(
 		// Keep the block only while it still has AllocateC's spare byte
 		// after the requested size.
 		if size < oldSize {
+			heap.SetCRequestSize(address, size)
 			return guest.WIPIReturn{Low: address}, "RAPTOR.realloc", true, nil
 		}
 		replacement, err := heap.AllocateC(size, false)

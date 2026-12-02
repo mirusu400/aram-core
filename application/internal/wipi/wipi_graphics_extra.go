@@ -214,8 +214,15 @@ func (r *Runtime) createImage(
 	}
 	// A guest can decode several still images from one resource buffer. Only a
 	// whole-buffer decode transfers ownership of that allocation to the image.
-	if !descriptor.animated && offset == 0 && size-uint32(length) < 8 {
-		r.Heap.Release(bufferID)
+	if !descriptor.animated && offset == 0 {
+		// Raw heap blocks and older saves only have their aligned extent.
+		whole := size-uint32(length) < 8
+		if requested, ok := r.Heap.Root().CRequestSizes[bufferID]; ok {
+			whole = requested == uint32(length)
+		}
+		if whole {
+			r.Heap.Release(bufferID)
+		}
 	}
 	r.assetServices[handle] = assetID
 	releaseAsset = false

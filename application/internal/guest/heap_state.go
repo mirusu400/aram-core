@@ -62,6 +62,7 @@ func RestoreHeapMetadata(
 	size uint32,
 	blocks []Block,
 ) error {
+	heap.CRequestSizes = nil
 	heap.Allocations = make(map[uint32]uint32, len(blocks))
 	heap.Free = heap.Free[:0]
 	cursor := base

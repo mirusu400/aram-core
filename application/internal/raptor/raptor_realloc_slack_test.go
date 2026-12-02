@@ -30,9 +30,15 @@ func TestRaptorReallocKeepsSpareByteAfterRequest(t *testing.T) {
 		if have := public.Heap.Root().Allocations[result]; have <= size {
 			t.Fatalf("realloc(0x%08x, %d) block holds %d bytes, want a spare byte", address, size, have)
 		}
+		if got := public.Heap.Root().CRequestSizes[result]; got != size {
+			t.Fatalf("realloc recorded %d bytes, want %d", got, size)
+		}
 		return result
 	}
 	block := realloc(0, 8)
+	if realloc(block, 3) != block {
+		t.Fatal("shrink moved the allocation")
+	}
 	// The block now holds 16 bytes. Growing it to exactly that would use up
 	// the spare byte, so the wrapper must move it.
 	if moved := realloc(block, 16); moved == block {

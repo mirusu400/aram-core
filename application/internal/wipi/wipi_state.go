@@ -32,6 +32,7 @@ type SavedState struct {
 	Stats         WIPIFrameStats
 
 	heapAllocations  []guest.Block
+	cRequestSizes    map[uint32]uint32
 	Framebuffers     []Framebuffer
 	properties       map[string][]byte
 	shared           map[string]uint32
@@ -144,7 +145,13 @@ func WriteState(r *Runtime, backend cpu.Backend, writer *guest.StateWriter) erro
 	}
 
 	writer.U8(1)
-	writer.Write([]byte{0, 0, 0})
+	cSizes := runtime.Heap.Root().CRequestSizes
+	if len(cSizes) != 0 {
+		writer.U8(1)
+	} else {
+		writer.U8(0)
+	}
+	writer.Write([]byte{0, 0})
 	writer.U64(runtime.TickMS)
 	if runtime.ExitRequested {
 		writer.U8(1)
@@ -164,6 +171,9 @@ func WriteState(r *Runtime, backend cpu.Backend, writer *guest.StateWriter) erro
 	writeWIPIBytes(writer, []byte(runtime.Stats.LastUnimplemented))
 
 	guest.WriteHeapAllocations(writer, runtime.Heap.Allocations)
+	if len(cSizes) != 0 {
+		guest.WriteHeapAllocations(writer, cSizes)
+	}
 	handles := guest.SortedUint32Keys(runtime.Framebuffers)
 	writer.U32(uint32(len(handles)))
 	for _, handle := range handles {
@@ -594,6 +604,7 @@ func (r *Runtime) RestoreState(saved *SavedState) error {
 	); err != nil {
 		return err
 	}
+	r.Heap.CRequestSizes = guest.CloneMap(saved.cRequestSizes)
 	r.Framebuffers = make(map[uint32]Framebuffer, len(saved.Framebuffers))
 	for _, framebuffer := range saved.Framebuffers {
 		r.Framebuffers[framebuffer.Handle] = framebuffer

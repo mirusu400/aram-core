@@ -217,6 +217,11 @@ func validateKTFMetadata(
 			assetID == 0 {
 			return fmt.Errorf("invalid WIPI-C image 0x%08x", object)
 		}
+		if value.Source != 0 {
+			if _, ok := meta.WIPICMemory[value.Source]; !ok {
+				return fmt.Errorf("invalid WIPI-C image 0x%08x source", object)
+			}
+		}
 		asset, err := services.Assets.Info(owner, assetID)
 		if err != nil || value.FrameIndex >= uint32(len(asset.Frames)) {
 			return fmt.Errorf("invalid WIPI-C image 0x%08x frame", object)
@@ -695,7 +700,7 @@ func RestoreState(r *Runtime, backend cpu.Backend, saved *SavedState, started *b
 	for object, value := range meta.WIPICImages {
 		r.wipicImages[object] = &ktfWIPICImage{
 			object: value.Object, body: value.Body,
-			framebuffer: value.Framebuffer, source: value.Source,
+			framebuffer: value.Framebuffer, ownedSource: value.Source,
 			frameIndex: value.FrameIndex,
 			// Transparency is derived from the restored asset and pixels
 			// rather than serialized, so an older save without the field still
@@ -716,6 +721,13 @@ func RestoreState(r *Runtime, backend cpu.Backend, saved *SavedState, started *b
 	for handle, value := range meta.WIPICMemory {
 		r.wipicMemory[handle] = ktfWIPICMemory{
 			base: value.Base, data: value.Data, size: value.Size,
+		}
+	}
+	for _, image := range meta.WIPICImages {
+		if image.Source != 0 {
+			allocation := r.wipicMemory[image.Source]
+			allocation.imageRefs++
+			r.wipicMemory[image.Source] = allocation
 		}
 	}
 	r.wipicTimers = make(

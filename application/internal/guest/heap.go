@@ -9,10 +9,11 @@ import (
 )
 
 type Heap struct {
-	CPU         cpu.Backend
-	Free        []Block
-	Allocations map[uint32]uint32
-	Shared      *Heap
+	CPU           cpu.Backend
+	Free          []Block
+	Allocations   map[uint32]uint32
+	CRequestSizes map[uint32]uint32 // Logical C allocation sizes, excluding guard and alignment bytes.
+	Shared        *Heap
 }
 
 type Block struct {
@@ -55,7 +56,21 @@ func (h *Heap) AllocateC(size uint32, clearMemory bool) (uint32, error) {
 	if size == ^uint32(0) {
 		return 0, nil
 	}
-	return h.Allocate(size+1, clearMemory)
+	address, err := h.Allocate(size+1, clearMemory)
+	if err == nil && address != 0 {
+		h.SetCRequestSize(address, size)
+	}
+	return address, err
+}
+
+// SetCRequestSize also records in-place reallocs, whose physical block can be
+// much larger than the new requested size.
+func (h *Heap) SetCRequestSize(address, size uint32) {
+	h = h.Root()
+	if h.CRequestSizes == nil {
+		h.CRequestSizes = make(map[uint32]uint32)
+	}
+	h.CRequestSizes[address] = size
 }
 
 func (h *Heap) Allocate(size uint32, clearMemory bool) (uint32, error) {
@@ -95,6 +110,7 @@ func (h *Heap) Release(address uint32) bool {
 	if !ok {
 		return false
 	}
+	delete(h.CRequestSizes, address)
 	delete(h.Allocations, address)
 	h.Free = append(h.Free, Block{Address: address, Size: size})
 	sort.Slice(h.Free, func(i, j int) bool {
@@ -126,6 +142,7 @@ func (h *Heap) ReleaseAll(addresses []uint32) int {
 		if !ok {
 			continue
 		}
+		delete(h.CRequestSizes, address)
 		delete(h.Allocations, address)
 		h.Free = append(h.Free, Block{Address: address, Size: size})
 		freed++

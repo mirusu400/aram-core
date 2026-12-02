@@ -27,7 +27,8 @@ const (
 	ktfStateSchemaV14    = uint32(14)
 	ktfStateSchemaV15    = uint32(15)
 	ktfStateSchemaV16    = uint32(16)
-	ktfStateSchema       = uint32(17)
+	ktfStateSchemaV17    = uint32(17)
+	ktfStateSchema       = uint32(18)
 	maxKTFStateMetadata  = uint32(64 << 20)
 	maxKTFStateEntries   = 16_384
 	maxKTFStateHostCalls = int(HostSize / 4)
@@ -801,13 +802,7 @@ func parseState(r *Runtime,
 		return nil, decoder.Fail("unexpected KTF state component")
 	}
 	schema := decoder.U32()
-	if schema != ktfStateSchemaV2 && schema != ktfStateSchemaV3 &&
-		schema != ktfStateSchemaV4 && schema != ktfStateSchemaV5 &&
-		schema != ktfStateSchemaV6 && schema != ktfStateSchemaV7 &&
-		schema != ktfStateSchemaV8 && schema != ktfStateSchemaV9 &&
-		schema != ktfStateSchemaV10 && schema != ktfStateSchemaV11 &&
-		schema != ktfStateSchemaV12 && schema != ktfStateSchemaV13 && schema != ktfStateSchemaV14 && schema != ktfStateSchemaV15 && schema != ktfStateSchemaV16 &&
-		schema != ktfStateSchema {
+	if schema < ktfStateSchemaV2 || schema > ktfStateSchema {
 		return nil, decoder.Fail(fmt.Sprintf("unsupported KTF state schema %d", schema))
 	}
 	owner := shared.OwnerID(decoder.U32())
@@ -875,6 +870,14 @@ func parseState(r *Runtime,
 	var metadata ktfMetadataSnapshot
 	if err := shared.UnmarshalStateComponent(metadataBytes, &metadata); err != nil {
 		return nil, decoder.Fail(fmt.Sprintf("invalid KTF adapter metadata: %v", err))
+	}
+	if schema <= ktfStateSchemaV17 {
+		// These saves also recorded borrowed and already-freed IDs. They
+		// cannot establish ownership of the allocation currently at that ID.
+		for object, image := range metadata.WIPICImages {
+			image.Source = 0
+			metadata.WIPICImages[object] = image
+		}
 	}
 	if err := validateKTFIncrementalMemory(metadata.IncrementalMemory, incremental); err != nil {
 		return nil, decoder.Fail(fmt.Sprintf("invalid KTF incremental memory graph: %v", err))
@@ -1495,7 +1498,7 @@ func snapshotKTFMetadata(
 		if value != nil {
 			meta.WIPICImages[object] = ktfWIPICImageSnapshot{
 				Object: value.object, Body: value.body,
-				Framebuffer: value.framebuffer, Source: value.source,
+				Framebuffer: value.framebuffer, Source: value.ownedSource,
 				FrameIndex: value.frameIndex,
 			}
 		}
