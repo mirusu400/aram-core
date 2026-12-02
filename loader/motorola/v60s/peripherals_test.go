@@ -32,8 +32,8 @@ func TestSerialTransactionsAndBatteryIdle(t *testing.T) {
 	if err := h.Write(0x22, system.Width8, 0xf0); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := h.Read(0x22, system.Width8); err != nil {
-		t.Fatal(err)
+	if value, err := h.Read(0x22, system.Width8); err != nil || value != 0xb8 {
+		t.Fatalf("battery command strobes with no device: %#x, %v", value, err)
 	}
 	if value, err := h.Read(0x22, system.Width8); err != nil || value != 8 {
 		t.Fatalf("empty battery bus: %#x, %v", value, err)

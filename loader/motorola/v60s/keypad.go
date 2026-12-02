@@ -20,7 +20,7 @@ var keyContacts = [...]struct {
 	{"star", 0xffdd}, {"digit-0", 0xffbd}, {"pound", 0xfff3},
 	{"menu", 0xffb7}, {"send", 0xffeb}, {"end", 0xffdb},
 	{"soft-left", 0xffe7}, {"soft-right", 0xffbb},
-	{"up", 0xffd7}, {"down", 0xffcf},
+	{"up", 0xffd7}, {"down", 0xffcf}, {"ok", 0xff7b},
 	{"volume-up", 0xffaf}, {"volume-down", 0xff7e},
 }
 

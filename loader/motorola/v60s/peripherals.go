@@ -184,7 +184,11 @@ type handsetIO struct{ *registerBank }
 func (h *handsetIO) Read(off uint32, w system.Width) (uint32, error) {
 	old, err := h.registerBank.Read(off, w)
 	if err == nil && off == 0x22 && w == system.Width8 {
-		h.values[off] = old&^0xf8 | 8
+		// Presence and data are physical inputs. Keep them valid on the first
+		// sample as well as the sample after a command strobe completes.
+		const presence, data, strobes = 0x40, 0x08, 0xb0
+		old = old&^presence | data
+		h.values[off] = old &^ strobes
 	}
 	return old, err
 }

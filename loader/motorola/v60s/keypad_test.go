@@ -61,6 +61,12 @@ func TestKeypadPowerOnAndSharedSenseContacts(t *testing.T) {
 		t.Fatalf("held key sent another edge: %#x", pending)
 	}
 	set("digit-1", false)
+	set("ok", true)
+	if a, b := read(0x728), read(0x72c); a != 0xb7 || b != 0x401b {
+		t.Fatalf("select contacts = %#x/%#x", a, b)
+	}
+	set("ok", false)
+	write(0xc80, keySenseIRQ)
 	set("down", true)
 	if pending := read(0xc80); pending != keySenseIRQ {
 		t.Fatalf("next press missing from pending: %#x", pending)
