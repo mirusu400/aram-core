@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 )
 
@@ -28,6 +29,9 @@ type QualcommGPIOKeypadProfile struct {
 	Keys             []QualcommGPIOKeyProfile
 	InterruptGroups  []QualcommGPIOInterruptGroupProfile
 	ColumnInterrupts []QualcommGPIOKeypadColumnInterruptProfile
+	// KeySenseMask is the dedicated active-high any-key signal on a board
+	// which routes the entire matrix to one GPIO interrupt group.
+	KeySenseMask uint32
 }
 
 type QualcommGPIOOutputBank uint8
@@ -234,8 +238,12 @@ func (p QualcommGPIOKeypadProfile) validate() error {
 		ids[key.ID] = struct{}{}
 		coordinates[coordinate] = struct{}{}
 	}
+	if p.KeySenseMask != 0 && (p.KeySenseMask&(p.KeySenseMask-1) != 0 ||
+		len(p.InterruptGroups) != 1 || len(p.ColumnInterrupts) != 0) {
+		return fmt.Errorf("%w: invalid shared key-sense interrupt", ErrQualcommGPIOKeypad)
+	}
 	if len(p.InterruptGroups) > 256 || len(p.ColumnInterrupts) > len(p.Columns) ||
-		(len(p.InterruptGroups) == 0) != (len(p.ColumnInterrupts) == 0) {
+		(len(p.InterruptGroups) == 0) != (len(p.ColumnInterrupts) == 0 && p.KeySenseMask == 0) {
 		return fmt.Errorf("%w: incomplete GPIO interrupt routing", ErrQualcommGPIOKeypad)
 	}
 	interruptOffsets := make(map[uint32]struct{}, len(p.InterruptGroups)*5)
@@ -346,6 +354,10 @@ func fingerprintQualcommGPIOKeypadProfile(profile QualcommGPIOKeypadProfile) [sh
 			_ = binary.Write(&encoded, binary.LittleEndian, column.Offset)
 			_ = encoded.WriteByte(column.Bit)
 		}
+	}
+	if profile.KeySenseMask != 0 {
+		encoded.WriteString("KEYS")
+		_ = binary.Write(&encoded, binary.LittleEndian, profile.KeySenseMask)
 	}
 	// Keys are host-facing aliases for matrix coordinates. Adding a discovered
 	// name does not alter the electrical device or its serialized pressed bits.
@@ -522,26 +534,29 @@ func (d *QualcommGPIOKeypad) setMatrixKey(row, column int, pressed bool) error {
 	if d.pressed[index] == pressed {
 		return nil
 	}
-	wasActive := d.columnActive(column)
-	d.pressed[index] = pressed
-	nowActive := d.columnActive(column)
-	if wasActive == nowActive {
-		return nil
-	}
 	interrupt, routed := d.columnInterrupts[uint8(column)]
-	if !routed {
+	shared := d.profile.KeySenseMask
+	if !routed && shared == 0 {
+		d.pressed[index] = pressed
 		return nil
 	}
-	groupState := &d.interruptGroups[interrupt.Group]
-	lineHigh := !nowActive
-	activeHigh := groupState.polarity&interrupt.Mask != 0
-	if lineHigh != activeHigh {
+	lineHigh := func() bool {
+		if shared != 0 {
+			return slices.Contains(d.pressed, true)
+		}
+		return !d.columnActive(column)
+	}
+	if shared != 0 {
+		interrupt.Mask = shared // The shared signal uses group zero.
+	}
+	wasHigh := lineHigh()
+	d.pressed[index] = pressed
+	nowHigh := lineHigh()
+	group := &d.interruptGroups[interrupt.Group]
+	if wasHigh == nowHigh || nowHigh != (group.polarity&interrupt.Mask != 0) {
 		return nil
 	}
-	// DA05 programs these keypad lines as active-low. Latch the active
-	// transition exactly once; the guest's shared group ISR clears Status via
-	// ClearOffset after dispatching the registered GPIO callback.
-	groupState.status |= interrupt.Mask
+	group.status |= interrupt.Mask
 	return d.signalInterruptGroup(int(interrupt.Group))
 }
 
@@ -563,6 +578,13 @@ func (d *QualcommGPIOKeypad) columnActive(column int) bool {
 // inside the shared GPIO ISR before the timer can run.
 func (d *QualcommGPIOKeypad) latchEnabledActiveLevelColumns(groupIndex int, enabled uint32) {
 	groupState := &d.interruptGroups[groupIndex]
+	if mask := d.profile.KeySenseMask; mask != 0 {
+		if enabled&mask != 0 && groupState.detect&mask == 0 &&
+			slices.Contains(d.pressed, true) == (groupState.polarity&mask != 0) {
+			groupState.status |= mask
+		}
+		return
+	}
 	for column, interrupt := range d.columnInterrupts {
 		if int(interrupt.Group) != groupIndex || enabled&interrupt.Mask == 0 ||
 			groupState.detect&interrupt.Mask != 0 {
@@ -720,6 +742,9 @@ func (d *QualcommGPIOKeypad) loadState(state []byte, allowReleasedLegacyProfile 
 			return ErrInvalidState
 		}
 		statusMasks := make([]uint32, len(interruptGroups))
+		if d.profile.KeySenseMask != 0 {
+			statusMasks[0] = d.profile.KeySenseMask
+		}
 		for _, interrupt := range d.profile.ColumnInterrupts {
 			statusMasks[interrupt.Group] |= interrupt.Mask
 		}

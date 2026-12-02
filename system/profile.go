@@ -3159,6 +3159,56 @@ func SCHW340DC18BoardProfile() BoardProfile {
 			Size: 0x60, Width: Width16,
 		},
 	)
+	// hsdevice_W340 reads these two secondary GPIO inputs to distinguish
+	// FLIP_OPEN from FLIP_DOWN and FLIP_CLOSE. An open handset exposes its
+	// number pad to the user.
+	for i, reg := range profile.SecondaryClockReadOnlyRegisters {
+		if reg.Offset == 0x444 {
+			profile.SecondaryClockReadOnlyRegisters[i].Value |= 1 << 9
+		}
+	}
+	profile.SecondaryClockReadOnlyRegisters = append(profile.SecondaryClockReadOnlyRegisters,
+		QualcommSecondaryClockReadOnlyRegister{Offset: 0x440, Value: 1 << 4})
+	// Native KEY_SENSE (logical interrupt 0x47) wakes the handset task via
+	// group bit 1 and VIC source 15. The scanner strobes seven row outputs
+	// and reads four active-low inputs at primary GPIO +0x588.
+	profile.Keypad = &QualcommGPIOKeypadProfile{
+		Columns: []uint8{0, 1, 2, 3},
+		InterruptGroups: []QualcommGPIOInterruptGroupProfile{{
+			ClearOffset: 0x574, EnableOffset: 0x578, DetectOffset: 0x57c,
+			PolarityOffset: 0x580, StatusOffset: 0x584,
+			InterruptSource: 15, UseVectoredController: true,
+		}},
+		KeySenseMask: 1 << 1,
+		Rows: []QualcommGPIOKeypadRowProfile{
+			{OutputBank: QualcommGPIOOutputSecondaryClock, OutputOffset: 0x400, OutputMask: 0x400},
+			{OutputBank: QualcommGPIOOutputSecondaryClock, OutputOffset: 0x400, OutputMask: 0x800},
+			{OutputBank: QualcommGPIOOutputSecondaryClock, OutputOffset: 0x400, OutputMask: 0x1000},
+			{OutputBank: QualcommGPIOOutputSecondaryClock, OutputOffset: 0x400, OutputMask: 0x2000},
+			{OutputBank: QualcommGPIOOutputSecondaryClock, OutputOffset: 0x400, OutputMask: 0x4000},
+			{OutputBank: QualcommGPIOOutputSecondaryClock, OutputOffset: 0x404, OutputMask: 0x800},
+			{OutputBank: QualcommGPIOOutputInterrupt, OutputOffset: 0x18, OutputMask: 0x04000000},
+		},
+		Keys: []QualcommGPIOKeyProfile{
+			// DC18 opens the nine-item main menu with 0x5b. Codes 0x54 and
+			// 0x55 raise and lower the level in its native sound overlay.
+			{ID: "soft-left", Row: 5, Column: 3},
+			{ID: "volume-up", Row: 0, Column: 3},
+			{ID: "volume-down", Row: 1, Column: 3},
+			{ID: "digit-1", Row: 0, Column: 0},
+			{ID: "digit-4", Row: 1, Column: 0},
+			{ID: "digit-7", Row: 2, Column: 0},
+			{ID: "star", Row: 3, Column: 0},
+			{ID: "digit-2", Row: 0, Column: 1},
+			{ID: "digit-5", Row: 1, Column: 1},
+			{ID: "digit-8", Row: 2, Column: 1},
+			{ID: "digit-0", Row: 3, Column: 1},
+			{ID: "digit-3", Row: 0, Column: 2},
+			{ID: "digit-6", Row: 1, Column: 2},
+			{ID: "digit-9", Row: 2, Column: 2},
+			{ID: "pound", Row: 3, Column: 2},
+		},
+	}
 	return profile
 }
 
