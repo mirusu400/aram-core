@@ -3001,31 +3001,6 @@ func SCHW340DC18BoardProfile() BoardProfile {
 		Contract: HLEContractSamsungW340DOGStartAcknowledgement,
 		Address:  0x01d8d84e, Mode: cpu.ModeThumb, Return: HLEReturnProgramCounter,
 	})
-	// The empty DC18 preload footer does not contain the optional phonebook
-	// deletion bitmap.  Its helper assumes the file exists and dereferences the
-	// nil IFILE returned by the native manager. Preserve the helper's documented
-	// false result at its own ABI boundary, as on the sibling W320 build.
-	profile.HLECalls = append(profile.HLECalls, HLECallProfile{
-		ID:       "w340-optional-phonebook-preload",
-		Contract: HLEContractSamsungOptionalPreloadFile,
-		Address:  0x00fa88e8, Mode: cpu.ModeThumb, Return: HLEReturnLinkRegister,
-	})
-	// The same empty preload footer omits the indexed multimedia defaults read
-	// by this sibling helper.  Native callers already treat a false result as an
-	// absent optional asset; avoid the otherwise unconditional nil IFILE read.
-	profile.HLECalls = append(profile.HLECalls, HLECallProfile{
-		ID:       "w340-optional-multimedia-preload",
-		Contract: HLEContractSamsungOptionalPreloadFile,
-		Address:  0x00fa9b82, Mode: cpu.ModeThumb, Return: HLEReturnLinkRegister,
-	})
-	// A later-loaded BREW module contains the same optional indexed-file reader
-	// with its own file-manager singleton.  Its empty-media failure path has the
-	// same unchecked IFILE dereference, and its callers likewise accept false.
-	profile.HLECalls = append(profile.HLECalls, HLECallProfile{
-		ID:       "w340-optional-module-preload",
-		Contract: HLEContractSamsungOptionalPreloadFile,
-		Address:  0x01d291c4, Mode: cpu.ModeThumb, Return: HLEReturnLinkRegister,
-	})
 	// The BCX client issues synchronous command 0x0226 and validates the fixed
 	// nine-byte controller identity before allowing Main Task to continue. The
 	// controller image is not part of the archived handset firmware set, so
@@ -3093,41 +3068,6 @@ func SCHW340DC18BoardProfile() BoardProfile {
 		Contract: HLEContractSamsungW340ConnectionManager,
 		Address:  0x0054b0d8, Mode: cpu.ModeThumb, Return: HLEReturnLinkRegister,
 	})
-	profile.HLECalls = append(profile.HLECalls,
-		HLECallProfile{
-			// EVT_APP_START reaches this instruction immediately after MainApp has
-			// been selected from the native event table.  The retail loader retains
-			// the lifecycle callback at object+0x28; the downloader image leaves it
-			// zero, which makes the native start handler tear the applet down before
-			// it can create IdleApp.  Publish it before preserving the original
-			// `movs r6, #0` instruction semantics.
-			ID:       "w340-main-applet-lifecycle-prestart",
-			Contract: HLEContractSamsungW340MainAppletLifecycle,
-			Address:  0x012b3692, Mode: cpu.ModeThumb, Return: HLEReturnNextInstruction,
-		},
-		HLECallProfile{
-			// Event 0x7000 reaches this exact state load after constructing MainApp.
-			// Supply the absent retained lifecycle callback while preserving the
-			// rest of the native event handler.
-			ID:       "w340-main-applet-lifecycle-start",
-			Contract: HLEContractSamsungW340MainAppletLifecycle,
-			Address:  0x012b7cd6, Mode: cpu.ModeThumb, Return: HLEReturnNextInstruction,
-		},
-		HLECallProfile{
-			// Event 0x800c repeats the same readiness gate in its update path.
-			ID:       "w340-main-applet-lifecycle-update",
-			Contract: HLEContractSamsungW340MainAppletLifecycle,
-			Address:  0x012b7e7c, Mode: cpu.ModeThumb, Return: HLEReturnNextInstruction,
-		},
-	)
-	profile.HLECalls = append(profile.HLECalls, HLECallProfile{
-		// IdleApp calls this native wrapper for every event-0x7000 refresh. On
-		// the first call, enter the otherwise-unreachable native carousel
-		// initializer; subsequent calls enter its native updater directly.
-		ID:       "w340-idle-carousel-lifecycle",
-		Contract: HLEContractSamsungW340IdleCarouselLifecycle,
-		Address:  0x01959ec4, Mode: cpu.ModeThumb, Return: HLEReturnProgramCounter,
-	})
 	profile.HLECalls = append(profile.HLECalls, HLECallProfile{
 		// IdleApp requests SECIA class 0x010127d6 here. The native static-table
 		// fallback is present in the archived image, but its index-four provider is
@@ -3140,44 +3080,12 @@ func SCHW340DC18BoardProfile() BoardProfile {
 		Address:  0x01349f68, Mode: cpu.ModeThumb, Return: HLEReturnNextInstruction,
 	})
 	profile.HLECalls = append(profile.HLECalls, HLECallProfile{
-		// The native class-0x0100638f request completes, but the missing retail
-		// lifecycle provider leaves its output word at sp+0x28 null. Emulate the
-		// following load while supplying the quiescent retained interface.
-		ID:       "w340-idle-sim-main-target",
-		Contract: HLEContractSamsungW340IdleSimMainTarget,
-		Address:  0x01351376, Mode: cpu.ModeThumb, Return: HLEReturnNextInstruction,
-	})
-	profile.HLECalls = append(profile.HLECalls, HLECallProfile{
-		// The retained loader releases the temporary class-manager result after the
-		// handoff, clearing IdleApp's paired interface at r4+0x18. Restore that
-		// interface while emulating the synthetic target's quiescent activation.
-		ID:       "w340-idle-sim-main-activation",
-		Contract: HLEContractSamsungW340IdleSimMainActivation,
-		Address:  0x01351670, Mode: cpu.ModeThumb, Return: HLEReturnNextInstruction,
-	})
-	profile.HLECalls = append(profile.HLECalls, HLECallProfile{
 		// IdleApp has constructed the OEM annunciator object by this point, but
 		// its retained-loader vtable has a null lifecycle entry. The retail
 		// implementation only activates the already-created status-bar object.
 		ID:       "w340-annunciator-start",
 		Contract: HLEContractSamsungW340AnnunciatorStart,
 		Address:  0x004d4b18, Mode: cpu.ModeThumb, Return: HLEReturnNextInstruction,
-	})
-	profile.HLECalls = append(profile.HLECalls, HLECallProfile{
-		// The archived class constructor leaves its retained provider at r4+0x28
-		// null. Emulate the following load while publishing the quiescent extended
-		// interface expected through vtable slots +0x4c and +0xc4.
-		ID:       "w340-idle-extended-provider",
-		Contract: HLEContractSamsungW340IdleExtendedProvider,
-		Address:  0x0134edac, Mode: cpu.ModeThumb, Return: HLEReturnNextInstruction,
-	})
-	profile.HLECalls = append(profile.HLECalls, HLECallProfile{
-		// The downloader-only loader publishes foreground records as the retained
-		// secondary type 0x01011b98. The retail bridge aliases those records to the
-		// primary 0x010060d2 path before IdleApp evaluates the payload.
-		ID:       "w340-idle-primary-notification",
-		Contract: HLEContractSamsungW340IdlePrimaryNotification,
-		Address:  0x00c67ae2, Mode: cpu.ModeThumb, Return: HLEReturnNextInstruction,
 	})
 	profile.HLECalls = append(profile.HLECalls, HLECallProfile{
 		// Class 0x0100638f operation 0xb returns successfully without filling its
