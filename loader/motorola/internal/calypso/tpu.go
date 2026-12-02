@@ -18,13 +18,14 @@ type tpu struct {
 
 type tpuPort struct {
 	unit    *tpu
+	iota    *IotaSPI
 	program bool
 }
 
 func mapTPU(bus *system.Bus, clock *BootClock) error {
 	d := &tpu{control: 0x81}
 	clock.tpu = d
-	if err := bus.MapMMIO("tpu", 0xffff1000, 0x22, &tpuPort{unit: d}); err != nil {
+	if err := bus.MapMMIO("tpu", 0xffff1000, 0x22, &tpuPort{unit: d, iota: clock.iota}); err != nil {
 		return err
 	}
 	return bus.MapMMIO("tpu-program", 0xffff9000, 0x800, &tpuPort{unit: d, program: true})
@@ -95,6 +96,10 @@ func (p *tpuPort) Write(off uint32, w system.Width, v uint32) error {
 					d.tsp[addr] = data
 					if addr == 1 && data&2 != 0 {
 						d.tx = uint32(d.tsp[4])<<24 | uint32(d.tsp[3])<<16 | uint32(d.tsp[2])<<8 | uint32(d.tsp[5])
+						// Both Compal boards connect the 7-bit Iota TSP to TSPEN0.
+						if d.tsp[0] == 6 {
+							p.iota.writeTSP(d.tsp[4])
+						}
 						d.tsp[1] &^= 2
 					}
 				case 5:

@@ -62,8 +62,8 @@ func TestC139OriginalBootScreens(t *testing.T) {
 	}{
 		{"FFS Formatting", 60_000_000, 0, 12_288, "1cddb87b85473738f154de0d5dab30454332f15ab03b1444a3ebfb82c05e026d"},
 		{"Motorola boot animation", 90_000_000, 1, 49_152, "b87c62141452b84145cceff365f20a72bb369456bd32e7cd9faf29c1aa8d9409"},
-		{"SIM card absent", 60_000_000, 1, 104_448, "60e02c217df58a8cc76a7cd09918dea62a2ad27e866f264a88e5c0fb01066934"},
-		{"SIM prompt after regulator sleep", 790_000_000, 1, 104_592, "60e02c217df58a8cc76a7cd09918dea62a2ad27e866f264a88e5c0fb01066934"},
+		{"SIM card absent", 60_000_000, 1, 104_448, "5f00126a60acc60690359bf9fa7781eebcae27f34ab9b24a48c0e5e09efc9544"},
+		{"SIM prompt after regulator sleep", 790_000_000, 1, 104_592, "5f00126a60acc60690359bf9fa7781eebcae27f34ab9b24a48c0e5e09efc9544"},
 	} {
 		r, err := b.Run(context.Background(), stage.instructions)
 		if err != nil || r.CPU.Err != nil || r.CPU.Reason != cpu.StopBudget || r.Elapsed != stage.instructions || r.CPU.Instructions > r.Elapsed || r.CPU.Instructions == 0 || r.Resets != stage.resets || r.PixelWrites != stage.writes || r.Screen == nil {
@@ -105,7 +105,7 @@ func TestC155OriginalBootScreens(t *testing.T) {
 		Flex:     referenceSet(t, "ARAM_MOTOROLA_C155_FLEX_REFERENCE"),
 	}
 	board := openReferenceBoard(t, "C155", packs)
-	const insertSIM = "0575c71348379644d0e07a1ae6d2f71dcf7100651ab6a673ee7f6c6d63e0ecf2"
+	const insertSIM = "e5a00e4e0deb98155b32303f7a1fe21f750ff8455488d05b1536b85b130280b1"
 	for _, stage := range []struct {
 		name                   string
 		cycles, resets, writes uint64
@@ -113,9 +113,9 @@ func TestC155OriginalBootScreens(t *testing.T) {
 	}{
 		{"formatting FMGR", 60_000_000, 0, 13_132, "56f36d81ba51cde85f3cd7a2a0fc35e897b4b35d9bcea32c74207096355f5575"},
 		{"power-on animation", 186_000_000, 1, 26_264, "bef7514f8a9b7c26eab4cf1797cfc484a6e98b480a9a8d00f788c5d1901a8eab"},
-		{"insert SIM", 94_000_000, 1, 85_358, insertSIM},
-		{"insert SIM still displayed", 120_000_000, 1, 85_358, insertSIM},
-		{"watchdog remains serviced", 340_000_000, 1, 85_808, insertSIM},
+		{"insert SIM", 94_000_000, 1, 85_502, insertSIM},
+		{"insert SIM still displayed", 120_000_000, 1, 85_502, insertSIM},
+		{"watchdog remains serviced", 340_000_000, 1, 85_952, insertSIM},
 	} {
 		r, err := board.Run(context.Background(), stage.cycles)
 		if err != nil || r.CPU.Err != nil || r.CPU.Reason != cpu.StopBudget || r.Elapsed != stage.cycles || r.Resets != stage.resets || r.PixelWrites != stage.writes || r.Screen == nil {
@@ -185,8 +185,8 @@ func TestOriginalKeypadDialEntry(t *testing.T) {
 		boot          uint64
 		digit, erased string
 	}{
-		{"C139", 220_000_000, "ecdd8ae9fec0f264abe3be3c0bf27ac123147f1d7866f276c854c5f8c2e35715", "5b76367e79c7370d4865d4e068e59a56f47752e33d60079b7789216d9eef9e30"},
-		{"C155", 340_000_000, "4754ba6be4a54f6843bc41a7133ba0fe769c2f56983d52dd9ae385c1117d1de4", "0575c71348379644d0e07a1ae6d2f71dcf7100651ab6a673ee7f6c6d63e0ecf2"},
+		{"C139", 220_000_000, "124c168df97ccf317ddc5d38280b347e9539df53a2c9189573da9bf5fb8d24ac", "80205d55c78097c0689508da0a9acfd753d43a7f7c91ff2c7b162209b4526ab5"},
+		{"C155", 340_000_000, "8a97eadcf666bc21d8ab21c8e4c9fa5523ef7ede0e58dd857136de94a9d32ddc", "e5a00e4e0deb98155b32303f7a1fe21f750ff8455488d05b1536b85b130280b1"},
 	} {
 		t.Run(tc.model, func(t *testing.T) {
 			var packs BoardPacks
@@ -223,8 +223,8 @@ func TestOriginalKeypadDialEntry(t *testing.T) {
 
 func TestOriginalOfflineSIMHome(t *testing.T) {
 	for _, tc := range []struct{ model, initial, home, menu string }{
-		{"C139", "0300263a4059295790fdd8113b69f698d62f4a9cdf152dc5edf93bc9d5453fb1", "0300263a4059295790fdd8113b69f698d62f4a9cdf152dc5edf93bc9d5453fb1", "aa2c64edda0a73abbf730d9a0a3586bf8e5d97dde206495eed31c57ed778d7b8"},
-		{"C155", "174d73b39f80b56257da75b19909ce93e6d9168aa8b1e23035582e71066f24cd", "5274ae0a6673e70e71e2ea5eda0f5f044450f4bff874c97ed8560eb17d6c1b33", "04f0053fe7e12ca6d031f1774a6a98e29fe61f267080fa8de8df1a0461b312ca"},
+		{"C139", "82a0e3f12edd10bd590dd710122f987d5c8752e94a2c4d8840f2bc3949424239", "2077f804757e17a6a5eec0eca42420aeb7a06cf15bc6bdc1b9f376232d8586cc", "aa2c64edda0a73abbf730d9a0a3586bf8e5d97dde206495eed31c57ed778d7b8"},
+		{"C155", "207a7766ee5c1b360b3ffcc5532be8288b4f696088dda617875d19e2871b7983", "65532c72f0218469a2706a90dd1e668eb42d94cd59e59c1497f0055a32c86991", "04f0053fe7e12ca6d031f1774a6a98e29fe61f267080fa8de8df1a0461b312ca"},
 	} {
 		t.Run(tc.model, func(t *testing.T) {
 			var packs BoardPacks
@@ -254,7 +254,7 @@ func TestOriginalOfflineSIMHome(t *testing.T) {
 					t.Fatalf("unexpected %s display after %d writes", tc.model, r.PixelWrites)
 				}
 			}
-			click := func(key string) BoardResult {
+			click := func(key string, afterRelease uint64) BoardResult {
 				t.Helper()
 				if err := board.SetKey(key, true); err != nil {
 					t.Fatal(err)
@@ -263,13 +263,21 @@ func TestOriginalOfflineSIMHome(t *testing.T) {
 				if err := board.SetKey(key, false); err != nil {
 					t.Fatal(err)
 				}
-				return run(32_000_000)
+				return run(afterRelease)
 			}
 			check(run(600_000_000), tc.initial)
-			if tc.model == "C155" {
-				check(click("soft-right"), tc.home)
+			// Dismiss the stock first-run clock setting on either handset.
+			check(click("soft-right", 92_000_000), tc.home)
+			// The Messages icon animates. Observe the fully drawn menu during
+			// the animation instead of depending on the phase of a GSM frame.
+			r := click("menu", 1_000_000)
+			for range 100 {
+				if r.Screen != nil && fmt.Sprintf("%x", sha256.Sum256(r.Screen.Pix)) == tc.menu {
+					break
+				}
+				r = run(1_000_000)
 			}
-			check(click("menu"), tc.menu)
+			check(r, tc.menu)
 			media, err := board.SaveMedia()
 			if err != nil {
 				t.Fatal(err)

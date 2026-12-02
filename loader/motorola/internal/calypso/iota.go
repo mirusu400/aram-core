@@ -2,6 +2,8 @@ package calypso
 
 import (
 	"fmt"
+	"math/bits"
+
 	"github.com/mirusu400/aram-core/system"
 )
 
@@ -9,6 +11,9 @@ import (
 // chip select zero. Transfers complete synchronously. The Iota read response
 // appears one command later on the independent MCU serial interface.
 type IotaSPI struct {
+	adcRemaining                    uint64
+	adcBuffer                       uint16
+	tspADC                          bool
 	simTurnOn                       uint64
 	setup1, setup2, control, status uint16
 	txHi, txLo, rx, nextRX          uint16
@@ -114,7 +119,7 @@ func (d *IotaSPI) command(word uint16) error {
 		case addr == 27:
 			d.nextRX = d.regs[0][27] << 6
 			d.regs[0][27] = 0 // reading interrupt status acknowledges it
-		case d.page == 0 && (addr == 7 || addr == 8 || addr == 12 || addr >= 15 && addr <= 22 || addr == 31 || addr == 30 || addr == 24 || addr == 26 || addr == 28 || addr == 29):
+		case d.page == 0 && (addr == 7 || addr == 8 || addr == 12 || addr == 13 || addr >= 15 && addr <= 22 || addr == 31 || addr == 30 || addr == 24 || addr == 26 || addr == 28 || addr == 29):
 			d.nextRX = d.regs[0][addr] << 6
 		case d.page == 1 && (addr == 30 || addr == 31 || addr == 29 || addr == 23 || addr == 24 || addr == 21 || addr == 20 || addr == 13):
 			d.nextRX = d.regs[1][addr] << 6
@@ -164,7 +169,12 @@ func (d *IotaSPI) command(word uint16) error {
 		d.regs[0][8] = val & 7
 	case d.page == 0 && addr == 7:
 		d.regs[0][7] = val
-	case d.page == 0 && addr >= 15 && addr <= 22:
+	case d.page == 0 && addr == 13:
+		d.adcBuffer = val & 0xff
+	case d.page == 0 && addr == 15:
+		// The serial conversion request writes VBATREG; data is ignored.
+		d.startADC()
+	case d.page == 0 && addr >= 16 && addr <= 22:
 		// The ADC owns these result registers. A serial write does not
 		// replace a converted sample (SWRS021 section 5.3.2).
 		return nil
@@ -183,10 +193,8 @@ func (d *IotaSPI) command(word uint16) error {
 		if d.regs[1][19] != 0 {
 			d.regs[1][20] = val & 0x3f
 		}
-	case d.page == 0 && (addr == 12 || addr == 13 || addr == 26 || addr == 28 || addr == 29):
+	case d.page == 0 && (addr == 12 || addr == 26 || addr == 28 || addr == 29):
 		switch addr {
-		case 13:
-			val &= 0xff // eight monitoring ADC channel enables
 		case 26:
 			val &= 0x2e // ADC, charger and power key events
 		case 28:
@@ -211,6 +219,10 @@ func (d *IotaSPI) command(word uint16) error {
 			if val&(2<<(2*bit)) != 0 {
 				d.enabled |= mask
 			}
+		}
+		if d.enabled&(1<<4) == 0 {
+			d.adcRemaining = 0
+			d.regs[0][24] = 0
 		}
 	case d.page == 1 && addr == 21:
 		// AFCCTLADD holds AFCBYP and AFCCK[1:0] (TI SWRS021, section 5.3.5.3).
@@ -242,3 +254,50 @@ func (d *IotaSPI) advanceSIM(ticks uint64) {
 
 // The SIM data shifters require both regulator readiness and SIMLEN.
 func (d *IotaSPI) simPowered() bool { return d.regs[1][23]&0xe == 0xe }
+
+// SWRS021 sections 4.6 and 5.3.2: each request copies the buffered
+// channel selection to the active sequence. The results are read over SPI.
+func (d *IotaSPI) startADC() {
+	if d.enabled&(1<<4) == 0 || d.adcRemaining != 0 {
+		return
+	}
+	d.regs[0][13] = d.adcBuffer
+	channels := bits.OnesCount16(d.adcBuffer)
+	if channels != 0 {
+		// 24.5 us per channel at 1 MHz, expressed in 52 MHz MCU cycles.
+		d.adcRemaining = uint64(channels) * 1274
+		d.regs[0][24] = 1
+	}
+}
+
+func (d *IotaSPI) writeTSP(word byte) {
+	start := word&0x02 != 0
+	if start && !d.tspADC {
+		d.startADC()
+	}
+	d.tspADC = start
+}
+
+func (d *IotaSPI) advanceADC(ticks uint64) {
+	if d.adcRemaining == 0 {
+		return
+	}
+	if ticks < d.adcRemaining {
+		d.adcRemaining -= ticks
+		return
+	}
+	d.adcRemaining = 0
+	d.regs[0][24] = 0
+	if d.regs[0][13]&1 != 0 {
+		d.regs[0][15] = 0
+		if d.regs[0][28]&1 != 0 { // BCICTL1.MESBAT enables the divider
+			// A fitted 4.0 V battery at 6.836 mV per count.
+			d.regs[0][15] = 585
+		}
+	}
+	d.regs[0][27] |= 1 << 5 // ADCEND
+}
+
+func (d *IotaSPI) interruptPending() bool {
+	return d.regs[0][27]&^d.regs[0][26] != 0
+}
