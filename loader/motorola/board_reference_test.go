@@ -62,6 +62,7 @@ func TestC139OriginalBootScreens(t *testing.T) {
 		{"FFS Formatting", 60_000_000, 0, 12_288, "1cddb87b85473738f154de0d5dab30454332f15ab03b1444a3ebfb82c05e026d"},
 		{"Motorola boot animation", 90_000_000, 1, 49_152, "b87c62141452b84145cceff365f20a72bb369456bd32e7cd9faf29c1aa8d9409"},
 		{"SIM card absent", 60_000_000, 1, 104_448, "60e02c217df58a8cc76a7cd09918dea62a2ad27e866f264a88e5c0fb01066934"},
+		{"SIM prompt after regulator sleep", 790_000_000, 1, 104_592, "60e02c217df58a8cc76a7cd09918dea62a2ad27e866f264a88e5c0fb01066934"},
 	} {
 		r, err := b.Run(context.Background(), stage.instructions)
 		if err != nil || r.CPU.Err != nil || r.CPU.Reason != cpu.StopBudget || r.Elapsed != stage.instructions || r.CPU.Instructions > r.Elapsed || r.CPU.Instructions == 0 || r.Resets != stage.resets || r.PixelWrites != stage.writes || r.Screen == nil {

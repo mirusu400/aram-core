@@ -113,10 +113,12 @@ func (d *IotaSPI) command(word uint16) error {
 		case addr == 27:
 			d.nextRX = d.regs[0][27] << 6
 			d.regs[0][27] = 0 // reading interrupt status acknowledges it
-		case d.page == 0 && (addr == 12 || addr >= 15 && addr <= 22 || addr == 31 || addr == 30 || addr == 24 || addr == 26 || addr == 28 || addr == 29):
+		case d.page == 0 && (addr == 7 || addr == 8 || addr == 12 || addr >= 15 && addr <= 22 || addr == 31 || addr == 30 || addr == 24 || addr == 26 || addr == 28 || addr == 29):
 			d.nextRX = d.regs[0][addr] << 6
-		case d.page == 1 && (addr == 30 || addr == 31 || addr == 29 || addr == 23 || addr == 24 || addr == 20 || addr == 13):
+		case d.page == 1 && (addr == 30 || addr == 31 || addr == 29 || addr == 23 || addr == 24 || addr == 21 || addr == 20 || addr == 13):
 			d.nextRX = d.regs[1][addr] << 6
+		case d.page == 1 && addr == 22:
+			d.nextRX = d.regs[1][22] << 6
 		default:
 			return fmt.Errorf("unsupported Iota read page %d register %d", d.page, addr)
 		}
@@ -124,6 +126,9 @@ func (d *IotaSPI) command(word uint16) error {
 	}
 	if addr == 1 {
 		switch val {
+		case 0:
+			// UCP0/UCP1 are write-one page selection strobes.
+			return nil
 		case 1:
 			d.page = 0
 		case 2:
@@ -142,17 +147,22 @@ func (d *IotaSPI) command(word uint16) error {
 		return nil
 	}
 	switch {
+	case d.page == 0 && addr == 8:
+		// AUXAFC2 holds the three high bits of the 13-bit AFC DAC input.
+		d.regs[0][8] = val & 7
+	case d.page == 0 && addr == 7:
+		d.regs[0][7] = val
 	case d.page == 0 && addr >= 15 && addr <= 22:
 		// The ADC owns these result registers. A serial write does not
 		// replace a converted sample (SWRS021 section 5.3.2).
 		return nil
 	case d.page == 0 && addr == 30:
-		// DEVOFF arms the power sequencer. Stopping here preserves the
-		// distinction between a requested shutdown and a running handset.
-		if val&3 != 0 {
+		// DEVSLP selects low-power regulator operation while the board
+		// retains its state. DEVOFF requests a supply shutdown.
+		if val&1 != 0 {
 			return fmt.Errorf("Iota voltage regulator transition requested %#x", val&3)
 		}
-		d.regs[0][30] = 0
+		d.regs[0][30] = val & 2
 	case d.page == 4 && addr == 30:
 		d.testTrim = val
 	case d.page == 1 && addr == 19:
@@ -190,7 +200,15 @@ func (d *IotaSPI) command(word uint16) error {
 				d.enabled |= mask
 			}
 		}
-	case d.page == 1 && (addr == 30 || addr == 31 || addr == 29 || addr == 23 || addr == 24 || addr == 21 || addr == 13):
+	case d.page == 1 && addr == 21:
+		// AFCCTLADD holds AFCBYP and AFCCK[1:0] (TI SWRS021, section 5.3.5.3).
+		d.regs[1][addr] = val & 7
+	case d.page == 1 && addr == 22:
+		// In bypass mode the serial port owns the eight AFC output bits.
+		if d.regs[1][21]&4 != 0 {
+			d.regs[1][22] = val & 0xff
+		}
+	case d.page == 1 && (addr == 30 || addr == 31 || addr == 29 || addr == 23 || addr == 24 || addr == 13):
 		d.regs[1][addr] = val
 	default:
 		return fmt.Errorf("unsupported Iota write page %d register %d value %#x", d.page, addr, val)
