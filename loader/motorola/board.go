@@ -37,6 +37,8 @@ type Board struct {
 	session      *romprobe.Session
 	entry        uint32
 	resets       uint64
+	simCard      *calypso.OfflineSIM
+	simInserted  bool
 }
 
 // BootBoard runs a bounded slice from a fresh, unformatted board.
@@ -95,10 +97,10 @@ func NewBoardWithPacks(ctx context.Context, set firmwareset.Set, pkg Package, pa
 	if err != nil {
 		return nil, err
 	}
-	return newPoweredBoard(ctx, profile, im.EntryAddress, nor)
+	return newPoweredBoard(ctx, profile, im.EntryAddress, nor, nil, false)
 }
 
-func newPoweredBoard(ctx context.Context, profile BuildProfile, entry uint32, nor *calypso.NOR) (*Board, error) {
+func newPoweredBoard(ctx context.Context, profile BuildProfile, entry uint32, nor *calypso.NOR, card *calypso.OfflineSIM, inserted bool) (*Board, error) {
 	ramSize := uint32(0x80000)
 	if profile.ID == C155R0484ProfileID {
 		ramSize = 0x200000
@@ -123,6 +125,9 @@ func newPoweredBoard(ctx context.Context, profile BuildProfile, entry uint32, no
 	clock := calypso.NewBootClock(iota)
 	if err := calypso.MapBootControls(bus, clock); err != nil {
 		return nil, err
+	}
+	if inserted {
+		clock.ConnectSIM(card)
 	}
 	if profile.ID == C155R0484ProfileID {
 		if err := calypso.MapC155Melody(bus, clock); err != nil {
@@ -150,7 +155,7 @@ func newPoweredBoard(ctx context.Context, profile BuildProfile, entry uint32, no
 	if err != nil {
 		return nil, err
 	}
-	return &Board{profile: profile, nor: nor, bus: bus, clock: clock, panel: panel, session: s, entry: entry, resetDevices: []system.Device{irda, modem, nor}}, nil
+	return &Board{profile: profile, nor: nor, simCard: card, simInserted: inserted, bus: bus, clock: clock, panel: panel, session: s, entry: entry, resetDevices: []system.Device{irda, modem, nor}}, nil
 }
 
 // Reset asserts an MCU watchdog reset. Flash, SRAM, and the powered external

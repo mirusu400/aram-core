@@ -22,6 +22,7 @@ type BootClock struct {
 	iota           *IotaSPI
 	gpio, irq      *registerBank
 	contacts       [5]uint16
+	sim            *simController
 	tpu            *tpu
 	cpu            system.InterruptLineSink
 	elapsed, phase uint64
@@ -34,6 +35,10 @@ func (c *BootClock) ConnectCPU(core system.InterruptLineSink) { c.cpu = core }
 func (c *BootClock) ConnectCPUHalt(h *system.CPUHaltLine)     { c.halt = h }
 func (c *BootClock) Advance(retired uint64) error {
 	c.elapsed += retired
+	c.iota.advanceSIM(retired)
+	if c.sim != nil {
+		c.sim.advance()
+	}
 	// Release the power key after a one-second press. Both the PMIC and key
 	// matrix see the same contact transition.
 	if c.elapsed >= 52_000_000 && c.gpio.powerKey {
@@ -163,4 +168,7 @@ func (c *BootClock) WatchdogReset() {
 	c.prescale = [2]uint64{}
 	c.sleepPhase = 0
 	c.sampleKeyboard()
+	if c.sim != nil {
+		c.sim.Reset()
+	}
 }

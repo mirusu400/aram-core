@@ -9,6 +9,7 @@ import (
 // chip select zero. Transfers complete synchronously. The Iota read response
 // appears one command later on the independent MCU serial interface.
 type IotaSPI struct {
+	simTurnOn                       uint64
 	setup1, setup2, control, status uint16
 	txHi, txLo, rx, nextRX          uint16
 	page                            int
@@ -147,6 +148,17 @@ func (d *IotaSPI) command(word uint16) error {
 		return nil
 	}
 	switch {
+	case d.page == 1 && addr == 23:
+		// TWL3025 SWRS021 sections 5.3.8 and 6.6: RSIMEN enables the
+		// regulator, with a typical 0.2 ms turn-on. SIMRSU is read-only.
+		ready := d.regs[1][23] & 4
+		if val&2 == 0 {
+			ready = 0
+			d.simTurnOn = 0
+		} else if d.regs[1][23]&2 == 0 {
+			d.simTurnOn = 10_400
+		}
+		d.regs[1][23] = (val & 0xb) | ready
 	case d.page == 0 && addr == 8:
 		// AUXAFC2 holds the three high bits of the 13-bit AFC DAC input.
 		d.regs[0][8] = val & 7
@@ -208,10 +220,25 @@ func (d *IotaSPI) command(word uint16) error {
 		if d.regs[1][21]&4 != 0 {
 			d.regs[1][22] = val & 0xff
 		}
-	case d.page == 1 && (addr == 30 || addr == 31 || addr == 29 || addr == 23 || addr == 24 || addr == 13):
+	case d.page == 1 && (addr == 30 || addr == 31 || addr == 29 || addr == 24 || addr == 13):
 		d.regs[1][addr] = val
 	default:
 		return fmt.Errorf("unsupported Iota write page %d register %d value %#x", d.page, addr, val)
 	}
 	return nil
 }
+
+func (d *IotaSPI) advanceSIM(ticks uint64) {
+	if d.simTurnOn == 0 {
+		return
+	}
+	if ticks < d.simTurnOn {
+		d.simTurnOn -= ticks
+		return
+	}
+	d.simTurnOn = 0
+	d.regs[1][23] |= 4
+}
+
+// The SIM data shifters require both regulator readiness and SIMLEN.
+func (d *IotaSPI) simPowered() bool { return d.regs[1][23]&0xe == 0xe }
