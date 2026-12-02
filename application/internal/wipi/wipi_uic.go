@@ -1,6 +1,7 @@
 package wipi
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/mirusu400/aram-core/application/internal/guest"
@@ -75,13 +76,17 @@ func (r *Runtime) dispatchUIC(name string) (guest.WIPIReturn, bool, error) {
 		}
 		return guest.WIPIReturn{Low: handle}, true, nil
 	case "MC_uicDestroy":
-		if _, ok := r.UicComponents[arg(0)]; ok {
-			delete(r.UicComponents, arg(0))
-			r.Heap.Release(arg(0))
+		handle := arg(0)
+		if _, ok := r.UicComponents[handle]; ok {
+			delete(r.UicComponents, handle)
+			r.UicRepaints = slices.DeleteFunc(r.UicRepaints, func(repaint UICRepaint) bool {
+				return repaint.Component == handle
+			})
+			r.Heap.Release(handle)
 		}
-		if r.UicContexts[arg(0)] {
-			delete(r.UicContexts, arg(0))
-			r.Heap.Release(arg(0))
+		if r.UicContexts[handle] {
+			delete(r.UicContexts, handle)
+			r.Heap.Release(handle)
 		}
 		return guest.WIPIReturn{}, true, nil
 	case "MC_uicRepaint":
@@ -331,7 +336,10 @@ func (r *Runtime) dispatchUIC(name string) (guest.WIPIReturn, bool, error) {
 			start := guest.Clamp(int(int32(arg(1))), 0, len(current.text))
 			count := max(0, int(int32(arg(2))))
 			end := min(len(current.text), start+count)
-			current.text = append(current.text[:start], current.text[end:]...)
+			if end > start {
+				current.textInput.Commit()
+				current.text = append(current.text[:start], current.text[end:]...)
+			}
 		}
 		return guest.WIPIReturn{}, true, nil
 	case "MC_uicGetMaxTextSize":
@@ -347,6 +355,7 @@ func (r *Runtime) dispatchUIC(name string) (guest.WIPIReturn, bool, error) {
 		}
 		current.MaxText = maximum
 		if len(current.text) > int(maximum) {
+			current.textInput.Commit()
 			current.text = current.text[:maximum]
 		}
 		return guest.WIPIReturn{}, true, nil
@@ -590,6 +599,9 @@ func (r *Runtime) insertUICText(component *Component, index int32, source uint32
 	data := make([]byte, length)
 	if err := r.CPU.ReadMemory(source, data); err != nil {
 		return guest.WIPIReturn{}, true, err
+	}
+	if len(data) != 0 {
+		component.textInput.Commit()
 	}
 	position := int(index)
 	component.text = append(component.text, make([]byte, len(data))...)

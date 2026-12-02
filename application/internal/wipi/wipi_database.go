@@ -75,7 +75,7 @@ func (r *Runtime) dispatchDatabase(name string) (guest.WIPIReturn, bool, error) 
 		return guest.WIPIReturn{}, true, nil
 	case "MC_dbInsertRecord":
 		database, ok := r.openDatabaseByHandle(int32(arg(0)))
-		if !ok || int32(arg(2)) < 0 || arg(2) > database.RecordSize {
+		if !ok || database.RecordSize == 0 || int32(arg(2)) < 0 || arg(2) > database.RecordSize {
 			return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 		}
 		record := make([]byte, database.RecordSize)
@@ -206,6 +206,11 @@ func (r *Runtime) databaseKey(address uint32, mode int32) (string, error) {
 	return string(rune('0'+mode)) + ":" + string(name), nil
 }
 
+// ValidDatabaseRecordSize reports whether a title can declare this fixed width.
+func ValidDatabaseRecordSize(size uint32) bool {
+	return size > 0 && size <= maxWIPIString
+}
+
 func (r *Runtime) openDatabase(nameAddress uint32, recordSize int32, create bool, mode int32) (guest.WIPIReturn, bool, error) {
 	key, err := r.databaseKey(nameAddress, mode)
 	if err != nil {
@@ -213,7 +218,7 @@ func (r *Runtime) openDatabase(nameAddress uint32, recordSize int32, create bool
 	}
 	database, exists := r.Databases[key]
 	if !exists {
-		if !create || recordSize <= 0 || recordSize > int32(maxWIPIString) {
+		if !create || !ValidDatabaseRecordSize(uint32(recordSize)) {
 			return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 		}
 		raw, err := r.ReadCString(nameAddress)
@@ -236,6 +241,9 @@ func (r *Runtime) openDatabase(nameAddress uint32, recordSize int32, create bool
 		}
 		r.DatabaseServices[key] = serviceID
 		r.Databases[key] = database
+	} else if database.RecordSize == 0 && ValidDatabaseRecordSize(uint32(recordSize)) {
+		// An empty store from a legacy save gets its width on the next typed open.
+		database.RecordSize = uint32(recordSize)
 	}
 	handle := r.NextDatabase
 	r.NextDatabase++
@@ -444,7 +452,7 @@ func (e *databaseError) Error() string {
 //
 // Call it after storage persistence is imported and before the title starts,
 // while no database handle is open.
-func (r *Runtime) AdoptPersistedDatabases() error {
+func (r *Runtime) AdoptPersistedDatabases(emptySizes map[string]uint32) error {
 	if r == nil || r.Services == nil || r.Services.Storage == nil {
 		return fmt.Errorf("public WIPI services are missing")
 	}
@@ -464,14 +472,16 @@ func (r *Runtime) AdoptPersistedDatabases() error {
 		if database == nil {
 			database = &Database{Name: name, Mode: mode}
 		}
+		if size := emptySizes[saved.Name]; len(saved.Records) == 0 && size != 0 {
+			database.RecordSize = size
+		}
 		database.NextRecord = int32(saved.NextID)
 		database.Records = make(map[int32][]byte, len(saved.Records))
 		for _, record := range saved.Records {
 			database.Records[int32(record.ID)] = bytes.Clone(record.Data)
 		}
 		if database.RecordSize == 0 {
-			// Save data carries records, not the fixed record size the title
-			// declared, so the widest restored record is the closest match.
+			// Each WIPI record is padded to the store's declared width.
 			for _, record := range database.Records {
 				if uint32(len(record)) > database.RecordSize {
 					database.RecordSize = uint32(len(record))

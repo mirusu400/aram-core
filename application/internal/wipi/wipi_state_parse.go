@@ -292,7 +292,7 @@ func ParseState(r *Runtime, decoder *guest.StateDecoder) (*SavedState, error) {
 		}
 		recordCount := decoder.U32()
 		if key == "" || database.Name == "" ||
-			database.RecordSize == 0 || database.RecordSize > maxWIPIString ||
+			(database.RecordSize == 0 && recordCount != 0) || database.RecordSize > maxWIPIString ||
 			database.NextRecord < 0 || recordCount > MaxSavedEntries {
 			return nil, decoder.Fail("invalid public WIPI database metadata")
 		}
@@ -446,7 +446,8 @@ func ParseState(r *Runtime, decoder *guest.StateDecoder) (*SavedState, error) {
 			Height:    int32(decoder.U32()),
 		}
 		if saved.UicComponents[repaint.Component] == nil {
-			return nil, decoder.Fail("public WIPI repaint refers to an absent component")
+			// Older writers retained repaint history after component destruction.
+			continue
 		}
 		saved.UicRepaints = append(saved.UicRepaints, repaint)
 	}

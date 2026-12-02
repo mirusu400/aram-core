@@ -1924,6 +1924,47 @@ func TestWIPIRuntimeUICTextComposesCheonjiinFromKeyEvents(t *testing.T) {
 	}
 }
 
+func TestWIPIUICTextEditCommitsComposition(t *testing.T) {
+	r := newPublicRuntime(t)
+	call := func(name string, args ...uint32) uint32 {
+		t.Helper()
+		return dispatchPublicAPI(t, r, name, args...).Low
+	}
+	ctx := call("MC_uicCreateApplicationContext")
+	data := call("MC_knlCalloc", 16)
+	check(t, r.CPU.WriteMemory(data, []byte("TextField\x00")))
+	class := call("MC_uicGetClass", data)
+	check(t, r.CPU.WriteMemory(data, []byte("X")))
+	for _, test := range []struct{ edit, want string }{
+		{"insert", "XㄴXㅣ"},
+		{"delete", "Xㅣ"},
+		{"truncate", "Xㅣ"},
+		{"no change", "X니"},
+	} {
+		c := call("MC_uicCreate", ctx, class)
+		call("MC_uicInsertText", c, 0, data, 1)
+		call("MC_uicHandleEvent", c, wipiKeyPressEvent, '5', 0)
+		switch test.edit {
+		case "insert":
+			call("MC_uicInsertText", c, call("MC_uicGetTextSize", c), data, 1)
+		case "delete":
+			call("MC_uicDeleteText", c, 1, 2)
+		case "truncate":
+			call("MC_uicSetMaxTextSize", c, 1)
+			call("MC_uicSetMaxTextSize", c, 16)
+		case "no change":
+			call("MC_uicInsertText", c, 0, data, 0)
+			call("MC_uicDeleteText", c, 0, 0)
+		}
+		call("MC_uicHandleEvent", c, wipiKeyPressEvent, '1', 0)
+		value, err := r.Services.Text.Decode(r.UicComponents[c].text, shared.EncodingEUCKR)
+		check(t, err)
+		if value != test.want {
+			t.Errorf("%s followed by next key = %q, want %q", test.edit, value, test.want)
+		}
+	}
+}
+
 func TestWIPIRuntimeUICHandleEventUsesSynchronousCallbacks(t *testing.T) {
 	runtime := newPublicRuntime(t)
 	applicationContext := dispatchPublicAPI(
