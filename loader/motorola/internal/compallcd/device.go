@@ -39,12 +39,16 @@ func (d *Device) Reset() error {
 	if d.model == "C155" {
 		width, height = 98, 67
 	}
-	d.panel = panel{
+	d.panel = newPanel(width, height)
+	return nil
+}
+
+func newPanel(width, height int) panel {
+	return panel{
 		gram:   image.NewRGBA(image.Rect(0, 0, width, height)),
 		colors: make(map[color.RGBA]int),
 		x1:     width - 1, y1: height - 1,
 	}
-	return nil
 }
 
 func (d *Device) Read(offset uint32, width system.Width) (uint32, error) {
@@ -67,7 +71,7 @@ func (d *Device) Write(offset uint32, width system.Width, value uint32) error {
 				return fmt.Errorf("unsupported uWire LCD transfer %#x", v)
 			}
 			word := d.regs[0] >> 7 // nine bits aligned to bit 15 of DATA
-			if err := d.panel.transfer(d.model, word); err != nil {
+			if err := d.panel.transfer(d.model == "C155", word); err != nil {
 				return err
 			}
 		}
@@ -81,13 +85,16 @@ func (d *Device) Write(offset uint32, width system.Width, value uint32) error {
 // Snapshot copies visible GRAM. Unwritten pixels are transparent. A disabled
 // panel or a panel with no guest-written pixels has no snapshot.
 func (d *Device) Snapshot() *image.RGBA {
-	p := &d.panel
+	return d.panel.snapshot(false)
+}
+
+func (p *panel) snapshot(reversePolarity bool) *image.RGBA {
 	if !p.on || p.sleep || p.writes == 0 {
 		return nil
 	}
 	got := image.NewRGBA(p.gram.Rect)
 	copy(got.Pix, p.gram.Pix)
-	if p.inverse {
+	if p.inverse != reversePolarity {
 		for i := 0; i < len(got.Pix); i += 4 {
 			if got.Pix[i+3] != 0 {
 				got.Pix[i] ^= 0xff

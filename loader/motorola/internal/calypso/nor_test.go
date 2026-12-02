@@ -8,10 +8,49 @@ import (
 	"github.com/mirusu400/aram-core/system"
 )
 
+func TestW30RAMProbePreservesPartitionMode(t *testing.T) {
+	factory := make([]byte, 8<<20)
+	const probe = 0x2e
+	factory[probe] = 0x3f
+	flash, err := NewW30B(factory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bus := system.NewBus()
+	if err := bus.MapXIP("W30", 0, flash.Size(), flash); err != nil {
+		t.Fatal(err)
+	}
+	for _, pattern := range []uint32{0xaa, 0x55} {
+		if err := flash.Write(probe, system.Width16, pattern); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := flash.Read(probe, system.Width16); err != nil || got != 0x3f {
+			t.Fatalf("RAM probe %#x changed array output to %#x: %v", pattern, got, err)
+		}
+	}
+	if err := flash.Write(0, system.Width16, 0x90); err != nil {
+		t.Fatal(err)
+	}
+	if err := flash.Write(probe, system.Width16, 0xaa); err != nil {
+		t.Fatal(err)
+	}
+	var word [4]byte
+	if err := bus.Read(0, word[:], cpu.PermissionRead); err != nil || word != [4]byte{0x89, 0, 0x55, 0x88} {
+		t.Fatalf("identifier output = %x: %v", word, err)
+	}
+	if err := flash.Write(0, system.Width16, 0xff); err != nil {
+		t.Fatal(err)
+	}
+	var instruction [2]byte
+	if err := bus.Read(probe, instruction[:], cpu.PermissionExecute); err != nil || instruction != [2]byte{0x3f, 0x00} {
+		t.Fatalf("array fetch after software ID = %x: %v", instruction, err)
+	}
+}
+
 func TestC155FlashPartitions(t *testing.T) {
 	source := bytes.Repeat([]byte{0xff}, 8<<20)
 	source[0], source[1] = 0x71, 0x47
-	n, err := NewC155NOR(source)
+	n, err := NewW30B(source)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +75,7 @@ func TestC155FlashPartitions(t *testing.T) {
 
 func TestW30MaskedWordProgram(t *testing.T) {
 	const at = 0x70fa74
-	n, err := NewC155NOR(bytes.Repeat([]byte{0xff}, 8<<20))
+	n, err := NewW30B(bytes.Repeat([]byte{0xff}, 8<<20))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +212,7 @@ func TestC3ReadIdentifier(t *testing.T) {
 }
 
 func TestW30PartitionIdentifiers(t *testing.T) {
-	n, err := NewC155NOR(make([]byte, 8<<20))
+	n, err := NewW30B(make([]byte, 8<<20))
 	if err != nil {
 		t.Fatal(err)
 	}
