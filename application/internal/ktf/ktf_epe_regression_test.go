@@ -61,3 +61,35 @@ func TestKTFFindResourceFallsBackToPrivateFile(t *testing.T) {
 		t.Fatalf("bundled resource precedence broken: ok=%v data=%q", ok, dup)
 	}
 }
+
+func TestKTFResourceIDReportsSelectedResourceSize(t *testing.T) {
+	r := newScratchKTFRuntime(t)
+	r.Pkg.Resources = map[string][]byte{
+		"menu/icon.dat":   []byte("M"),
+		"battle/icon.dat": []byte("BBBB"),
+		"title.dat":       []byte("lower"),
+		"TITLE.DAT":       []byte("UP"),
+	}
+	check(t, r.Services.Storage.ReplacePackage(r.Pkg.Resources))
+	output := allocWords(t, r, 1)
+	for _, tc := range []struct{ name, want string }{
+		{"MENU/ICON.DAT", "M"},
+		{"/MENU/ICON.DAT", "M"},
+		{"icon.dat", "BBBB"},
+		{"TITLE.DAT", "UP"},
+		{"title.dat", "lower"},
+		{"TITLE.DAT", "UP"},
+	} {
+		name, err := r.allocateBytes([]byte(tc.name), true)
+		check(t, err)
+		setKTFWIPICCallArguments(t, r, []uint32{name, output})
+		for range 32 {
+			id, err := ktfGetResourceID(context.Background(), r)
+			check(t, err)
+			size := readU32(t, r, output)
+			if got := string(r.wipicResources[id]); got != tc.want || size != uint32(len(tc.want)) {
+				t.Fatalf("%s: resource %q, size %d, want %q", tc.name, got, size, tc.want)
+			}
+		}
+	}
+}

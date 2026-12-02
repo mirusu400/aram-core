@@ -534,6 +534,16 @@ func (s *Storage) Read(owner OwnerID, id ServiceID, size uint64) ([]byte, error)
 }
 
 func (s *Storage) Write(owner OwnerID, id ServiceID, data []byte) (int, error) {
+	if _, err := s.WriteWithLimit(owner, id, data, math.MaxUint64); err != nil {
+		return 0, err
+	}
+	return len(data), nil
+}
+
+// WriteWithLimit writes at the effective file position, including append mode,
+// and returns the resulting cursor. Adapters may impose a tighter file-size
+// budget than the storage service. A rejected write leaves the cursor intact.
+func (s *Storage) WriteWithLimit(owner OwnerID, id ServiceID, data []byte, maxEnd uint64) (uint64, error) {
 	handle, err := s.handle(owner, id)
 	if err != nil {
 		return 0, err
@@ -549,15 +559,15 @@ func (s *Storage) Write(owner OwnerID, id ServiceID, data []byte) (int, error) {
 		return 0, ErrReadOnly
 	}
 	if len(data) == 0 {
-		return 0, nil
+		return handle.position, nil
 	}
 	position := handle.position
 	if handle.mode&OpenAppend != 0 {
 		position = uint64(len(current.data))
 	}
 	end := position + uint64(len(data))
-	if end < position {
-		return 0, fmt.Errorf("%w: file position overflow", ErrLimitExceeded)
+	if end < position || end > maxEnd {
+		return 0, fmt.Errorf("%w: write exceeds file position limit", ErrLimitExceeded)
 	}
 	if err := s.checkResize(current, end); err != nil {
 		return 0, err
@@ -571,7 +581,7 @@ func (s *Storage) Write(owner OwnerID, id ServiceID, data []byte) (int, error) {
 	copy(current.data[position:end], data)
 	handle.position = end
 	current.modified = s.clock.Monotonic()
-	return len(data), nil
+	return end, nil
 }
 
 func (s *Storage) Seek(owner OwnerID, id ServiceID, offset int64, whence SeekWhence) (uint64, error) {

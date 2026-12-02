@@ -2,6 +2,7 @@ package wipi
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"path"
 	"sort"
@@ -286,33 +287,21 @@ func (r *Runtime) readFile(fd int32, destination uint32, length int32) (guest.WI
 	if !ok || !handle.readable || length < 0 {
 		return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 	}
-	data := r.Files[handle.path]
-	if handle.offset > len(data) {
-		handle.offset = len(data)
-	}
-	count := min(int(length), len(data)-handle.offset)
-	serviceData, serviceErr := r.Services.Storage.Read(
-		r.ServiceOwner,
-		r.fileServices[fd],
-		uint64(count),
-	)
-	if serviceErr != nil {
+	serviceID := r.fileServices[fd]
+	data, err := r.Services.Storage.Read(r.ServiceOwner, serviceID, uint64(length))
+	if err != nil {
 		return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 	}
-	if len(serviceData) != count {
-		return guest.WIPIReturn{}, true, fmt.Errorf(
-			"shared WIPI file %q read %d bytes, want %d",
-			handle.path,
-			len(serviceData),
-			count,
-		)
+	if len(data) == 0 {
+		return guest.WIPIReturn{}, true, nil
 	}
-	if err := r.CPU.WriteMemory(destination, serviceData); err != nil {
-		return guest.WIPIReturn{}, true, err
+	if err := r.CPU.WriteMemory(destination, data); err != nil {
+		_, seekErr := r.Services.Storage.Seek(r.ServiceOwner, serviceID, -int64(len(data)), shared.SeekCurrent)
+		return guest.WIPIReturn{}, true, errors.Join(err, seekErr)
 	}
-	handle.offset += count
+	handle.offset += len(data)
 	r.fileHandles[fd] = handle
-	return guest.WIPIReturn{Low: uint32(count)}, true, nil
+	return guest.WIPIReturn{Low: uint32(len(data))}, true, nil
 }
 
 func (r *Runtime) writeFile(fd int32, source uint32, length int32) (guest.WIPIReturn, bool, error) {
@@ -326,28 +315,24 @@ func (r *Runtime) writeFile(fd int32, source uint32, length int32) (guest.WIPIRe
 		}
 		return guest.WIPIReturn{}, true, nil
 	}
-	if length > wipiFilesystemCapacity ||
-		r.filesystemUsed()-len(r.Files[handle.path])+max(len(r.Files[handle.path]), handle.offset+int(length)) >
-			wipiFilesystemCapacity {
+	file := r.Files[handle.path]
+	maxEnd := wipiFilesystemCapacity - (r.filesystemUsed() - len(file))
+	if maxEnd < max(len(file), int(length)) {
 		return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 	}
 	data := make([]byte, length)
 	if err := r.CPU.ReadMemory(source, data); err != nil {
 		return guest.WIPIReturn{}, true, err
 	}
-	if _, serviceErr := r.Services.Storage.Write(
-		r.ServiceOwner,
-		r.fileServices[fd],
-		data,
-	); serviceErr != nil {
+	position, err := r.Services.Storage.WriteWithLimit(r.ServiceOwner, r.fileServices[fd], data, uint64(maxEnd))
+	if err != nil {
 		return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 	}
-	file := r.Files[handle.path]
-	end := handle.offset + len(data)
+	end := int(position)
 	if end > len(file) {
 		file = append(file, make([]byte, end-len(file))...)
 	}
-	copy(file[handle.offset:end], data)
+	copy(file[end-len(data):end], data)
 	r.Files[handle.path] = file
 	handle.offset = end
 	r.fileHandles[fd] = handle

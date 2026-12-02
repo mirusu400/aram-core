@@ -747,29 +747,42 @@ func ktfRGBABytes(source image.Image) []byte {
 }
 
 func (r *Runtime) findKTFResource(name string) ([]byte, bool) {
+	_, data, ok := r.lookupKTFResource(name)
+	return data, ok
+}
+
+func (r *Runtime) lookupKTFResource(name string) (string, []byte, bool) {
 	if name == "." || name == ".." || strings.HasPrefix(name, "../") {
-		return nil, false
+		return "", nil, false
 	}
-	if data, err := r.Services.Storage.ReadFile(
-		shared.NamespacePackage,
-		name,
-	); err == nil {
-		return data, true
+	if data, err := r.Services.Storage.ReadFile(shared.NamespacePackage, name); err == nil {
+		return name, data, true
 	}
 	if data, ok := r.Pkg.Resources[name]; ok {
-		return data, true
+		return name, data, true
 	}
-	for candidate, data := range r.Pkg.Resources {
-		if strings.EqualFold(candidate, name) ||
-			strings.EqualFold(path.Base(candidate), path.Base(name)) {
-			if mounted, err := r.Services.Storage.ReadFile(
-				shared.NamespacePackage,
-				candidate,
-			); err == nil {
-				return mounted, true
-			}
-			return data, true
+	// Prefer the complete path before trying a basename. Break ties by
+	// package path so the same request always selects the same resource.
+	var fullMatch, baseMatch string
+	requestedPath := strings.TrimPrefix(normalizeKTFFileName(name), "/")
+	base := path.Base(requestedPath)
+	for candidate := range r.Pkg.Resources {
+		if strings.EqualFold(strings.TrimPrefix(candidate, "/"), requestedPath) && (fullMatch == "" || candidate < fullMatch) {
+			fullMatch = candidate
 		}
+		if strings.EqualFold(path.Base(candidate), base) && (baseMatch == "" || candidate < baseMatch) {
+			baseMatch = candidate
+		}
+	}
+	match := fullMatch
+	if match == "" {
+		match = baseMatch
+	}
+	if match != "" {
+		if data, err := r.Services.Storage.ReadFile(shared.NamespacePackage, match); err == nil {
+			return match, data, true
+		}
+		return match, r.Pkg.Resources[match], true
 	}
 	// A handset exposes a Clet's own written files back through
 	// MC_knlGetResource: titles persist a save with MC_fsWrite and then decide
@@ -778,13 +791,11 @@ func (r *Runtime) findKTFResource(name string) ([]byte, bool) {
 	// notice, and exits; on the relaunch it reloads gopt.sav this way to skip
 	// the calibration. Package resources are checked first, so a bundled asset
 	// is never shadowed — only names absent from the jar fall through here.
-	if data, err := r.Services.Storage.ReadFile(
-		shared.NamespacePrivate,
-		normalizeKTFFileName(name),
-	); err == nil {
-		return data, true
+	privateName := normalizeKTFFileName(name)
+	if data, err := r.Services.Storage.ReadFile(shared.NamespacePrivate, privateName); err == nil {
+		return privateName, data, true
 	}
-	return nil, false
+	return "", nil, false
 }
 
 type ktfJavaImageDraw struct {

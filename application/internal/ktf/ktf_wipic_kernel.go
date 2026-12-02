@@ -1081,7 +1081,7 @@ func ktfGetResourceID(
 	if err != nil {
 		return 0, err
 	}
-	resource, ok := runtime.findKTFResource(name)
+	resolved, resource, ok := runtime.lookupKTFResource(name)
 	if !ok {
 		runtime.trace("wipic_resource_missing:" + name)
 		return ktfWIPICErrorNoEntry, nil
@@ -1089,7 +1089,7 @@ func ktfGetResourceID(
 	if err := runtime.WriteU32(sizeAddress, uint32(len(resource))); err != nil {
 		return 0, err
 	}
-	key := strings.ToLower(strings.ReplaceAll(path.Clean(name), `\`, "/"))
+	key := strings.TrimPrefix(path.Clean(resolved), "/")
 	id := runtime.wipicResourceIDs[key]
 	if id == 0 {
 		id = uint32(len(runtime.wipicResources) + 1)
@@ -1097,8 +1097,8 @@ func ktfGetResourceID(
 			id++
 		}
 		runtime.wipicResourceIDs[key] = id
-		runtime.wipicResources[id] = resource
 	}
+	runtime.wipicResources[id] = resource
 	runtime.tracef(
 		"wipic_resource_id:%s:id=%d:size=%d:lr=0x%08x",
 		name,

@@ -316,13 +316,14 @@ func (r *Runtime) SetTimer(
 }
 
 func (r *Runtime) UnsetTimer(address uint32, writeGuestState bool) error {
-	delete(r.Timers, address)
 	if serviceID := r.TimerServices[address]; serviceID != 0 {
-		if err := r.Services.Timers.Cancel(serviceID, r.ServiceOwner); err != nil &&
+		if err := r.Services.Timers.Destroy(serviceID, r.ServiceOwner, r.Services.Events); err != nil &&
 			!errors.Is(err, shared.ErrNotFound) {
 			return err
 		}
+		delete(r.TimerServices, address)
 	}
+	delete(r.Timers, address)
 	if address != 0 && writeGuestState {
 		return r.WriteU32(address+24, 0)
 	}

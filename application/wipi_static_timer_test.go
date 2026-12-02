@@ -68,3 +68,32 @@ func TestLoadStateRejectsTimerInFreeHeap(t *testing.T) {
 		t.Fatal("a timer at a freed heap address loaded")
 	}
 }
+
+func TestSaveStateRoundTripWithHeapTimer(t *testing.T) {
+	for _, cancel := range []bool{false, true} {
+		mode := "embedded active timer"
+		if cancel {
+			mode = "cancel and free"
+		}
+		t.Run(mode, func(t *testing.T) {
+			m := newSyntheticMachine(t)
+			block := dispatchPublicAPI(t, m.wipi, "MC_knlCalloc", 64).Low
+			timer := block + 8
+			dispatchPublicAPI(t, m.wipi, "MC_knlDefTimer", timer, 0x02000001)
+			if ret := dispatchPublicAPI(t, m.wipi, "MC_knlSetTimer", timer, 0, 500, 0, 0); ret.Low != 0 {
+				t.Fatalf("set timer = %d", int32(ret.Low))
+			}
+			if cancel {
+				dispatchPublicAPI(t, m.wipi, "MC_knlUnsetTimer", timer)
+				dispatchPublicAPI(t, m.wipi, "MC_knlFree", block)
+			}
+			var saved bytes.Buffer
+			check(t, m.SaveState(&saved))
+			check(t, m.LoadState(bytes.NewReader(saved.Bytes())))
+			_, active := m.wipi.Timers[timer]
+			if active == cancel || (m.wipi.TimerServices[timer] != 0) == cancel {
+				t.Fatalf("restored timer active=%t service=%v", active, m.wipi.TimerServices[timer])
+			}
+		})
+	}
+}

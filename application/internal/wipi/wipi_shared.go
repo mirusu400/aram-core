@@ -593,15 +593,18 @@ func (r *Runtime) validateSavedServices(saved *SavedState) error {
 		}
 	}
 	for address, serviceID := range saved.TimerServices {
-		if !r.savedTimerBacked(saved, address) {
-			return fmt.Errorf("timer address 0x%08x is not allocated", address)
-		}
-		if err := candidate.Registry.Validate(
-			serviceID,
-			saved.ServiceOwner,
-			shared.KindTimer,
-		); err != nil {
+		current, err := candidate.Timers.Get(serviceID, saved.ServiceOwner)
+		if err != nil {
 			return err
+		}
+		_, active := saved.Timers[address]
+		if active != current.Active {
+			return fmt.Errorf("timer 0x%08x activity differs", address)
+		}
+		// Older saves also mapped canceled timers. Their descriptors may
+		// already have been freed by the title.
+		if active && !r.savedTimerBacked(saved, address) {
+			return fmt.Errorf("timer address 0x%08x is not allocated", address)
 		}
 	}
 	for address, timer := range saved.Timers {
@@ -755,8 +758,22 @@ func validateSavedWIPIStorage(
 			return err
 		}
 		handle, ok := openFiles[serviceID]
-		if !ok || handle.Position != uint64(expected.offset) {
-			return fmt.Errorf("file descriptor %d position differs", descriptor)
+		namespace, servicePath := wipiStoragePath(expected.path)
+		servicePath, err := candidate.Storage.NormalizePath(servicePath)
+		if err != nil || !ok || handle.Namespace != namespace || handle.Path != servicePath {
+			return fmt.Errorf("file descriptor %d refers to a different file", descriptor)
+		}
+		if handle.Position != uint64(expected.offset) {
+			// Older adapters advanced their own cursor from the pre-append
+			// offset, or clamped it to EOF on an empty read. The service
+			// saved the actual cursor in both cases.
+			clampedEOF := expected.readable && expected.offset == len(saved.Files[expected.path]) &&
+				handle.Position > uint64(expected.offset)
+			if handle.Position > wipiFilesystemCapacity || (handle.Mode&shared.OpenAppend == 0 && !clampedEOF) {
+				return fmt.Errorf("file descriptor %d position differs", descriptor)
+			}
+			expected.offset = int(handle.Position)
+			saved.fileHandles[descriptor] = expected
 		}
 	}
 	for key, database := range saved.Databases {
@@ -799,15 +816,23 @@ func validateSavedWIPIStorage(
 // state from another source before this runs), and which reading does not
 // mutate.
 func (r *Runtime) savedTimerBacked(saved *SavedState, address uint32) bool {
-	const timerSize = 28
-	if address >= guest.HeapBase && address-guest.HeapBase < guest.HeapSize {
-		return savedHeapContains(saved.heapAllocations, address, timerSize)
+	var descriptor [28]byte
+	timerSize := len(descriptor)
+	if r.serviceName == "lgt-raptor" {
+		timerSize = 4 // MCTimer holds only the callback word.
 	}
-	if address+timerSize < address || r.CPU == nil {
+	if address >= guest.HeapBase && address-guest.HeapBase < guest.HeapSize {
+		for _, block := range saved.heapAllocations {
+			if address >= block.Address && uint64(address-block.Address)+uint64(timerSize) <= uint64(block.Size) {
+				return true
+			}
+		}
 		return false
 	}
-	var descriptor [timerSize]byte
-	return r.CPU.ReadMemory(address, descriptor[:]) == nil
+	if address+uint32(timerSize) < address || r.CPU == nil {
+		return false
+	}
+	return r.CPU.ReadMemory(address, descriptor[:timerSize]) == nil
 }
 
 func savedHeapContains(blocks []guest.Block, address, size uint32) bool {

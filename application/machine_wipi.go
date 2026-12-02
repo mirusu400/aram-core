@@ -390,22 +390,14 @@ func (m *Machine) pumpWIPICallbacks(
 			if !active || m.wipi.TimerServices[address] != event.ServiceID {
 				continue
 			}
-			delete(m.wipi.Timers, address)
-			// Public WIPI timers expose an active field at +24. LGT Raptor's
-			// MCTimer is only a callback word, so adjacent application memory
-			// must remain untouched when the timer fires.
-			if address != 0 && m.raptor == nil {
-				if err := m.wipi.WriteU32(address+24, 0); err != nil {
-					m.state = machinecore.StateFaulted
-					m.lastResult = cpu.Result{Reason: cpu.StopFault, Err: err}
-					_ = m.wipi.FinishServiceExecution(
-						m.state,
-						0,
-						err.Error(),
-					)
-					m.mu.Unlock()
-					return cpu.Result{Reason: cpu.StopFault, Err: err}, false, err
-				}
+			// Raptor's MCTimer has only a callback word. Public WIPI also
+			// clears the active field at +24 when the one-shot timer fires.
+			if err := m.wipi.UnsetTimer(address, m.raptor == nil); err != nil {
+				m.state = machinecore.StateFaulted
+				m.lastResult = cpu.Result{Reason: cpu.StopFault, Err: err}
+				_ = m.wipi.FinishServiceExecution(m.state, 0, err.Error())
+				m.mu.Unlock()
+				return cpu.Result{Reason: cpu.StopFault, Err: err}, false, err
 			}
 			if timer.Callback != 0 {
 				callbacks = append(callbacks, wipirt.GuestCallback{

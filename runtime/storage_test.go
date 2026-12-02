@@ -149,6 +149,24 @@ func TestStorageFailedAppendDoesNotMoveHandle(t *testing.T) {
 	}
 }
 
+func TestStorageAppendWithCallerLimit(t *testing.T) {
+	_, _, storage := newTestStorage(t)
+	check(t, storage.WriteFile(NamespacePrivate, "score", []byte("ABC")))
+	fd, err := storage.Open(1, NamespacePrivate, "score", OpenWrite|OpenAppend)
+	check(t, err)
+	_, err = storage.Seek(1, fd, 0, SeekStart)
+	check(t, err)
+	if _, err := storage.WriteWithLimit(1, fd, []byte("XY"), 4); !errors.Is(err, ErrLimitExceeded) {
+		t.Fatalf("append beyond caller limit returned %v", err)
+	}
+	if pos, err := storage.Seek(1, fd, 0, SeekCurrent); err != nil || pos != 0 {
+		t.Fatalf("cursor after rejected append = %d, %v", pos, err)
+	}
+	if end, err := storage.WriteWithLimit(1, fd, []byte("X"), 4); err != nil || end != 4 {
+		t.Fatalf("append at limit ended at %d, %v", end, err)
+	}
+}
+
 func TestStorageDirectoriesRenameOpenFilesAndRoundTrip(t *testing.T) {
 	registry, _, storage := newTestStorage(t)
 	check(t, storage.MakeDirectory(
