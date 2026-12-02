@@ -17,6 +17,7 @@ type NOR struct {
 	mediaIdentity string
 	array         []byte
 	unlocked      map[uint32]bool
+	idAddressMask uint32
 	partitionSize uint32
 	parts         []norPartition
 }
@@ -44,6 +45,20 @@ func NewW30B(image []byte) (*NOR, error) {
 	}
 	return newNOR(image, 512<<10), nil
 }
+
+// NewV60sNOR selects the identifier decode exercised by the 8610 board. The
+// retail driver probes both 0x400000 and 0x540000. Bit 18 of the byte address
+// is mirrored in its ID window. Array data, locks and erases use the full address.
+// The physical flash package on this board has not been independently identified.
+func NewV60sNOR(image []byte) (*NOR, error) {
+	chip, err := NewW30B(image)
+	if err != nil {
+		return nil, err
+	}
+	chip.idAddressMask = 0x40000
+	return chip, nil
+}
+
 func newNOR(image []byte, partitionSize uint32) *NOR {
 	n := &NOR{
 		factory: bytes.Clone(image), array: bytes.Clone(image),
@@ -123,7 +138,7 @@ func (n *NOR) identifier(offset uint32) (uint16, error) {
 		base = offset / n.partitionSize * n.partitionSize
 		device = 0x8855
 	}
-	switch (offset - base) / 2 {
+	switch ((offset - base) &^ n.idAddressMask) / 2 {
 	case 0:
 		return 0x89, nil
 	case 1:
@@ -214,6 +229,12 @@ func (n *NOR) Write(offset uint32, width system.Width, value uint32) error {
 		part.setup = command
 	case 0x10:
 		part.setup = 0x40
+	case 0xb0, 0xd0:
+		// A suspend or resume received after a synchronous W30 operation has
+		// finished leaves the ready partition in its current mode.
+		if len(n.parts) == 1 {
+			return fmt.Errorf("unsupported NOR command %#x", command)
+		}
 	case 0xaa, 0x55:
 		// Stock firmware probes for writable RAM using alternating patterns.
 		// W30 table 31 leaves the partition output unchanged on an illegal
@@ -264,7 +285,7 @@ func (n *NOR) WithMedia(state []byte) (*NOR, error) {
 		return nil, err
 	}
 	next := &NOR{
-		factory: n.factory, mediaIdentity: n.mediaIdentity,
+		factory: n.factory, mediaIdentity: n.mediaIdentity, idAddressMask: n.idAddressMask,
 		partitionSize: n.partitionSize, parts: make([]norPartition, len(n.parts)), array: make([]byte, len(n.array)),
 	}
 	if _, err = overlay.ReadAt(next.array, 0); err != nil {

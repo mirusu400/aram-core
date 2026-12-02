@@ -185,7 +185,7 @@ instruction address in `Fault.PC` for a rejected access.
 ## Private Motorola V60s flat-JTAG evidence gate
 
 When `ARAM_MOTOROLA_V60S_REFERENCE` points to the authorized exact image, the
-gate proves the following narrow loader and CPU boundary:
+gates exercise the original reset vector and the interactive 96x64 handset display.
 
 | Check | Measured result |
 |---|---|
@@ -195,14 +195,18 @@ gate proves the following narrow loader and CPU boundary:
 | normalized JTAG mapping / reset vector | `0x00000000` / `0x00000000` |
 | statically decoded reset branch | ARM `B 0x00000124` |
 | first original code | reset branch and first reset-target instruction retired; budget stops at `0x00000124`, then `0x00000128` |
-| source mutation, patches, MMIO, or traps | none |
+| home screen | No Service with clock and PH.BOOK / MESSAGE softkeys |
+| physical input | Menu opens Phonebook, the left softkey exits and digit 1 opens the native dialer |
 
-This is not a boot claim. The gate intentionally stops after the first original
-instruction at the reset target. Advancing from `0x00000128` requires evidenced Motorola platform, memory,
-interrupt, flash-controller, and board-device contracts. The current loader does
-not guess those contracts or turn unknown accesses into silent MMIO behavior.
-Public tests use only synthetic ARM-vector images; the reference path and image
-bytes remain outside the repository.
+The board models a parallel page-addressed monochrome LCD, writable NOR, MSM interrupt
+and serial-bus controllers, a keypad, and a periodic REX interrupt. Selecting a firmware
+directory powers on the handset with a three-second power-key hold. Its battery
+identification bus has no device attached, so the original home screen reports
+Invalid Battery. The RF and QDSP do not provide cellular service. The emulated NOR ID
+decode mirrors address bit 18 on the retail driver's two probes. The physical flash
+package and instruction-rate timing have not been measured on a handset.
+The opt-in test checks the original framebuffer after cold boot, key events and a
+restart with retained writable media. Firmware bytes are supplied locally.
 
 ## Private Motorola C350 SHX normalization gate
 
