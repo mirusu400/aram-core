@@ -466,6 +466,9 @@ type QualcommPrimaryClockKeyProfile struct {
 	ID        string
 	InputLine uint8
 	ActiveLow bool
+	// MatrixColumn allows an active-low bootstrap input to pull down a line
+	// that the application later uses as a scanned keypad column.
+	MatrixColumn bool
 }
 
 // QualcommGPIOInputKeyProfile names a handset key wired straight to one bit
@@ -747,7 +750,8 @@ func (p BoardProfile) Validate() error {
 		}
 		lineMask := uint32(1) << key.InputLine
 		idleHigh := p.PrimaryClockStatus&lineMask != 0
-		if lineMask&primaryClockInputMask == 0 || idleHigh != key.ActiveLow {
+		if lineMask&primaryClockInputMask == 0 || idleHigh != key.ActiveLow ||
+			(key.MatrixColumn && (!key.ActiveLow || p.Keypad == nil)) {
 			return fmt.Errorf("board profile %q has invalid primary-clock key %q", p.ID, key.ID)
 		}
 		if _, duplicate := primaryClockKeyIDs[key.ID]; duplicate {
@@ -860,9 +864,10 @@ func (p BoardProfile) Validate() error {
 				return fmt.Errorf("board profile %q repeats control ID %q", p.ID, key.ID)
 			}
 		}
-		for line := range primaryClockKeyLines {
-			if keypadInputMask&(uint32(1)<<line) != 0 {
-				return fmt.Errorf("board profile %q shares primary-clock input line %d with its keypad", p.ID, line)
+		for _, key := range p.PrimaryClockKeys {
+			shared := keypadInputMask&(uint32(1)<<key.InputLine) != 0
+			if shared != key.MatrixColumn {
+				return fmt.Errorf("board profile %q has inconsistent keypad sharing for primary-clock input line %d", p.ID, key.InputLine)
 			}
 		}
 		for _, column := range keypad.AuxiliaryColumns {
@@ -2624,7 +2629,61 @@ func SCHW320DC18BoardProfile() BoardProfile {
 	// setup and takes a dedicated boot path only while that active-low line is
 	// asserted.
 	profile.PrimaryClockKeys = []QualcommPrimaryClockKeyProfile{
-		{ID: "download", InputLine: 1, ActiveLow: true},
+		{ID: "download", InputLine: 1, ActiveLow: true, MatrixColumn: true},
+	}
+	// hsdevice_W320 samples GPIO_IN_0 bit 4 for the open slider. The headset
+	// detector samples GPIO_IN_1 bit 10 high with an empty jack. If the jack
+	// reads as occupied, AMSS also scans its active-low remote button.
+	profile.SecondaryClockReadOnlyRegisters = append(profile.SecondaryClockReadOnlyRegisters,
+		QualcommSecondaryClockReadOnlyRegister{Offset: 0x440, Value: 1 << 4})
+	for i, reg := range profile.SecondaryClockReadOnlyRegisters {
+		if reg.Offset == 0x444 {
+			profile.SecondaryClockReadOnlyRegisters[i].Value |= 1 << 10
+		}
+	}
+	// The DC18 handset task scans the low four inputs at 0x84000588. Its
+	// column-major key table follows the row selectors at 0x01979e44.
+	profile.Keypad = &QualcommGPIOKeypadProfile{
+		Columns: []uint8{0, 1, 2, 3},
+		InterruptGroups: []QualcommGPIOInterruptGroupProfile{{
+			ClearOffset: 0x574, EnableOffset: 0x578, DetectOffset: 0x57c,
+			PolarityOffset: 0x580, StatusOffset: 0x584,
+			InterruptSource: 15, UseVectoredController: true,
+		}},
+		KeySenseMask: 1 << 1,
+		Rows: []QualcommGPIOKeypadRowProfile{
+			{OutputBank: QualcommGPIOOutputSecondaryClock, OutputOffset: 0x400, OutputMask: 1 << 10},
+			{OutputBank: QualcommGPIOOutputSecondaryClock, OutputOffset: 0x400, OutputMask: 1 << 11},
+			{OutputBank: QualcommGPIOOutputSecondaryClock, OutputOffset: 0x400, OutputMask: 1 << 12},
+			{OutputBank: QualcommGPIOOutputSecondaryClock, OutputOffset: 0x400, OutputMask: 1 << 13},
+			{OutputBank: QualcommGPIOOutputSecondaryClock, OutputOffset: 0x400, OutputMask: 1 << 14},
+			{OutputBank: QualcommGPIOOutputSecondaryClock, OutputOffset: 0x404, OutputMask: 1 << 9},
+			{OutputBank: QualcommGPIOOutputSecondaryClock, OutputOffset: 0x404, OutputMask: 1 << 11},
+		},
+		Keys: []QualcommGPIOKeyProfile{
+			{ID: "right", Row: 0, Column: 0},
+			{ID: "down", Row: 1, Column: 0},
+			{ID: "left", Row: 2, Column: 0},
+			{ID: "up", Row: 3, Column: 0},
+			{ID: "ok", Row: 4, Column: 0},
+			{ID: "digit-2", Row: 5, Column: 0},
+			{ID: "digit-1", Row: 6, Column: 0},
+			{ID: "send", Row: 1, Column: 1},
+			{ID: "digit-3", Row: 3, Column: 1},
+			{ID: "digit-6", Row: 4, Column: 1},
+			{ID: "digit-5", Row: 5, Column: 1},
+			{ID: "digit-4", Row: 6, Column: 1},
+			{ID: "soft-left", Row: 0, Column: 2},
+			{ID: "back", Row: 1, Column: 2},
+			{ID: "digit-9", Row: 4, Column: 2},
+			{ID: "digit-8", Row: 5, Column: 2},
+			{ID: "digit-7", Row: 6, Column: 2},
+			{ID: "volume-up", Row: 1, Column: 3},
+			{ID: "volume-down", Row: 2, Column: 3},
+			{ID: "pound", Row: 4, Column: 3},
+			{ID: "digit-0", Row: 5, Column: 3},
+			{ID: "star", Row: 6, Column: 3},
+		},
 	}
 	// DC18's AMSS clears runtime arenas at 0x09800000 and 0x0a000000 through
 	// its ordinary word-copy loop. Its identity-mapped MMU table covers the
