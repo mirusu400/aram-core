@@ -91,7 +91,7 @@ func NewBoardWithPacks(ctx context.Context, set firmwareset.Set, pkg Package, pa
 	}
 	newFlash := calypso.NewNOR
 	if profile.ID == C155R0484ProfileID {
-		newFlash = calypso.NewC155NOR
+		newFlash = calypso.NewW30B
 	}
 	nor, err := newFlash(flash)
 	if err != nil {

@@ -2,7 +2,9 @@ package c215
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
+	"fmt"
 	"os"
 	"testing"
 
@@ -51,4 +53,42 @@ func TestC2150321PrivateReference(t *testing.T) {
 	if result.Err != nil || result.Reason != cpu.StopBudget || result.Instructions != 1 || result.PC != image.EntryAddress {
 		t.Fatalf("C215 first original instruction result = %+v", result)
 	}
+
+	ctx := context.Background()
+	board, err := NewBoard(ctx, set, EmulatedRevision)
+	checkTestError(t, err)
+	t.Cleanup(func() { _ = board.Close() })
+	run := func(ticks uint64) {
+		t.Helper()
+		trace, err := board.Run(ctx, ticks)
+		checkTestError(t, err)
+		if trace.CPU.Err != nil || trace.CPU.Reason != cpu.StopBudget || trace.CPU.Instructions != ticks {
+			t.Fatalf("C215 board stopped at %#x after %d instructions: %v", trace.CPU.PC, trace.CPU.Instructions, trace.CPU.Err)
+		}
+	}
+	checkScreen := func(want string) {
+		t.Helper()
+		screen := board.Screen()
+		if screen == nil || screen.Rect.Dx() != 98 || screen.Rect.Dy() != 68 {
+			t.Fatal("C215 LCD frame missing")
+		}
+		if got := fmt.Sprintf("%x", sha256.Sum256(screen.Pix)); got != want {
+			t.Fatalf("guest LCD SHA-256 = %s, want %s", got, want)
+		}
+	}
+	tap := func(key string) {
+		t.Helper()
+		checkTestError(t, board.SetKey(key, true))
+		run(5_000_000)
+		checkTestError(t, board.SetKey(key, false))
+		run(10_000_000)
+	}
+	run(220_000_000)
+	checkScreen("ccaa0e9a98d1fdf856d3d66d8482e5b3a43d8b362911038882cb700bdc0899cc") // Searching for Network
+	tap("end")
+	checkScreen("0b816ce7e83a91025345b064675618f6fe22f6051d019dc2c8d2799c86edb08a") // Hello, PH.BOOK, CALLS
+	for _, key := range []string{"digit-1", "digit-2", "digit-3"} {
+		tap(key)
+	}
+	checkScreen("6f7bb63da568e7fa2e9714f63d75f813861a5b3464f4194f9ee4bd25e23907f9") // 123, DELETE, STORE
 }

@@ -21,11 +21,11 @@ type panel struct {
 	packed444                    bool
 }
 
-func (p *panel) transfer(model string, word uint16) error {
+func (p *panel) transfer(ssd1783 bool, word uint16) error {
 	v := byte(word)
 	if word&0x100 == 0 {
 		p.command, p.count, p.bytes = v, 0, 0
-		if model == "C155" {
+		if ssd1783 {
 			switch v {
 			case 0x5c:
 				if !p.packed444 {
@@ -48,7 +48,7 @@ func (p *panel) transfer(model string, word uint16) error {
 		}
 		return nil
 	}
-	if model == "C155" {
+	if ssd1783 {
 		return p.ssdData(v)
 	}
 	return p.tdData(v)

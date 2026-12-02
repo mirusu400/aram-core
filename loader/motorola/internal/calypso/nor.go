@@ -36,11 +36,11 @@ func NewNOR(image []byte) (*NOR, error) {
 	return newNOR(image, 4<<20), nil
 }
 
-// NewC155NOR models the Intel W30 on the Compal E99 board. Sixteen independent
+// NewW30B models the Intel 28F640W30 bottom-parameter x16 flash. Sixteen independent
 // 512 KiB partitions permit array reads while another partition reports status.
-func NewC155NOR(image []byte) (*NOR, error) {
+func NewW30B(image []byte) (*NOR, error) {
 	if len(image) != 8<<20 {
-		return nil, fmt.Errorf("C155 W30 flash requires an 8 MiB image")
+		return nil, fmt.Errorf("Intel 28F640W30B requires an 8 MiB image")
 	}
 	return newNOR(image, 512<<10), nil
 }
@@ -214,6 +214,13 @@ func (n *NOR) Write(offset uint32, width system.Width, value uint32) error {
 		part.setup = command
 	case 0x10:
 		part.setup = 0x40
+	case 0xaa, 0x55:
+		// Stock firmware probes for writable RAM using alternating patterns.
+		// W30 table 31 leaves the partition output unchanged on an illegal
+		// first command in Ready. This also applies while reading IDs.
+		if len(n.parts) == 1 {
+			return fmt.Errorf("unsupported NOR command %#x", command)
+		}
 	default:
 		return fmt.Errorf("unsupported NOR command %#x", command)
 	}

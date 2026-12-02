@@ -13,6 +13,11 @@ go run ./cmd/aram-motorola-inspect --screen C155.png --language-pack LP12_C155_0
 
 Place `--` before a relative filename that starts with a dash, for example `--startup 1 -- -firmware.mot`.
 
+For C215 03.21, run `go run ./cmd/aram-motorola-inspect --screen C215.png C215.03.21.BIN`.
+On a fresh flash image the firmware initializes its filesystem, plays HELLOMOTO and displays
+“Searching for Network..”. On the interactive board, press and release End to reach the
+clock, Phonebook and Calls softkeys. The board models the handset without cellular service.
+
 C155 build 0.4.84 ships its language pack and carrier configuration (FLEX) in separate S-records. Supply the matching files with `--language-pack` and `--flex` when running the board. With LP12 and FLEX M304, the phone formats its filesystem, restarts, plays the Motorola animation and displays “Вставьте SIM” (Insert SIM). A screen capture with both companions defaults to 340 million virtual ticks. The base image on its own displays a language-pack error. The JSON report records the SHA-256 of each supplied companion.
 
 For an F3 board run, `--f3-boot-rom PATH` supplies a local 32-byte LoCosto vector capture or the vector table from a 64 KiB chip ROM image. The F3 application and resource files remain required. The loader checks the vector instruction layout. The ROM digest in the report identifies the caller's input. After an electronic-paper refresh the report includes the latched electrode banks and any active outputs whose positions are unknown.

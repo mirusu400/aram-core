@@ -312,6 +312,17 @@ func inspect(family string, set firmwareset.Set, opts options) (report, error) {
 		r.Model, r.Build, r.ProfileID = profile.Model, profile.Build, profile.ID
 		r.Reset = address(profile.LoadAddress + pkg.ResetVectorOffset)
 		r.Target = address(profile.LoadAddress + pkg.EntryOffset)
+		if opts.board {
+			ctx := context.Background()
+			board, err := c215.NewBoard(ctx, set, c215.EmulatedRevision)
+			if err != nil {
+				return report{}, errors.New("could not initialize the C215 board")
+			}
+			defer board.Close()
+			trace, err := board.Run(ctx, budget)
+			r.screen = board.Screen()
+			r.Board, probeErr = describeBoard(trace, board.PixelWrites(), r.screen, budget, err)
+		}
 	case v60s.FamilyFlatJTAG:
 		pkg, err := v60s.Inspect(set)
 		if err != nil {
