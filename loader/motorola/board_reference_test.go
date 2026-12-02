@@ -3,6 +3,7 @@
 package motorola
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"fmt"
@@ -215,6 +216,70 @@ func TestOriginalKeypadDialEntry(t *testing.T) {
 				if r.Screen == nil || fmt.Sprintf("%x", sha256.Sum256(r.Screen.Pix)) != action.rgba {
 					t.Fatalf("unexpected LCD after %s", action.name)
 				}
+			}
+		})
+	}
+}
+
+func TestOriginalOfflineSIMHome(t *testing.T) {
+	for _, tc := range []struct{ model, initial, home, menu string }{
+		{"C139", "0300263a4059295790fdd8113b69f698d62f4a9cdf152dc5edf93bc9d5453fb1", "0300263a4059295790fdd8113b69f698d62f4a9cdf152dc5edf93bc9d5453fb1", "aa2c64edda0a73abbf730d9a0a3586bf8e5d97dde206495eed31c57ed778d7b8"},
+		{"C155", "174d73b39f80b56257da75b19909ce93e6d9168aa8b1e23035582e71066f24cd", "5274ae0a6673e70e71e2ea5eda0f5f044450f4bff874c97ed8560eb17d6c1b33", "04f0053fe7e12ca6d031f1774a6a98e29fe61f267080fa8de8df1a0461b312ca"},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			var packs BoardPacks
+			if tc.model == "C155" {
+				packs.Language = referenceSet(t, "ARAM_MOTOROLA_C155_LANGUAGE_REFERENCE")
+				packs.Flex = referenceSet(t, "ARAM_MOTOROLA_C155_FLEX_REFERENCE")
+			}
+			board := openReferenceBoard(t, tc.model, packs)
+			ctx := context.Background()
+			if board.OfflineSIM() {
+				t.Fatal("fresh board slot is occupied")
+			}
+			if err := board.RestartWithOfflineSIM(ctx, true); err != nil {
+				t.Fatal(err)
+			}
+			run := func(ticks uint64) BoardResult {
+				t.Helper()
+				r, err := board.Run(ctx, ticks)
+				if err != nil || r.CPU.Err != nil || r.CPU.Reason != cpu.StopBudget || r.Elapsed != ticks {
+					t.Fatalf("run: %+v, %v", r.CPU, err)
+				}
+				return r
+			}
+			check := func(r BoardResult, hash string) {
+				t.Helper()
+				if r.Screen == nil || fmt.Sprintf("%x", sha256.Sum256(r.Screen.Pix)) != hash {
+					t.Fatalf("unexpected %s display after %d writes", tc.model, r.PixelWrites)
+				}
+			}
+			click := func(key string) BoardResult {
+				t.Helper()
+				if err := board.SetKey(key, true); err != nil {
+					t.Fatal(err)
+				}
+				run(8_000_000)
+				if err := board.SetKey(key, false); err != nil {
+					t.Fatal(err)
+				}
+				return run(32_000_000)
+			}
+			check(run(600_000_000), tc.initial)
+			if tc.model == "C155" {
+				check(click("soft-right"), tc.home)
+			}
+			check(click("menu"), tc.menu)
+			media, err := board.SaveMedia()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := board.RestartWithOfflineSIM(ctx, false); err != nil {
+				t.Fatal(err)
+			}
+			after, err := board.SaveMedia()
+			if err != nil || !bytes.Equal(media, after) || board.OfflineSIM() || board.Display() != nil {
+				t.Fatal("restarting with an empty slot lost NOR or retained volatile state")
 			}
 		})
 	}

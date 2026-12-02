@@ -86,6 +86,19 @@ func (b *Board) SaveMedia() ([]byte, error) {
 // PowerCycle resets SRAM, peripherals, CPU and display. A nil overlay retains
 // on-board NOR. Supplying a saved overlay starts a fresh boot with that medium.
 func (b *Board) PowerCycle(ctx context.Context, media []byte) error {
+	return b.coldBoot(ctx, media, b.simInserted)
+}
+
+// OfflineSIM reports whether the dedicated test card is inserted. A new board
+// starts with an empty slot.
+func (b *Board) OfflineSIM() bool { return b.simInserted }
+
+// RestartWithOfflineSIM changes the slot and powers up with the same writable NOR.
+func (b *Board) RestartWithOfflineSIM(ctx context.Context, inserted bool) error {
+	return b.coldBoot(ctx, nil, inserted)
+}
+
+func (b *Board) coldBoot(ctx context.Context, media []byte, inserted bool) error {
 	if ctx == nil || b.session == nil {
 		return errors.New("missing Compal board session or context")
 	}
@@ -100,7 +113,11 @@ func (b *Board) PowerCycle(ctx context.Context, media []byte) error {
 			return err
 		}
 	}
-	next, err := newPoweredBoard(ctx, b.profile, b.entry, nor)
+	card := b.simCard
+	if inserted && card == nil {
+		card = calypso.NewOfflineSIM()
+	}
+	next, err := newPoweredBoard(ctx, b.profile, b.entry, nor, card, inserted)
 	if err != nil {
 		return err
 	}

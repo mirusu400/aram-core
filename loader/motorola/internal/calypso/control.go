@@ -272,6 +272,9 @@ func MapBootControls(bus *system.Bus, clock *BootClock) error {
 	// during initialization. A programmed-wait-state MEMIF write completes
 	// after the programmed count, independently of the external target. No
 	// external device identification or read response is inferred.
+	if err := mapSIM(bus, clock); err != nil {
+		return err
+	}
 	if err := mapTPU(bus, clock); err != nil {
 		return err
 	}
