@@ -35,6 +35,10 @@ const (
 	pxoKeyPressEvent   = uint32(3)
 	pxoKeyReleaseEvent = uint32(4)
 	maxPXOPendingKeys  = 1024
+
+	pxoLauncherRows       = 4
+	pxoLauncherRowHeight  = 24
+	pxoLauncherTextColumn = 24
 )
 
 type pxoScheduledKey struct {
@@ -44,20 +48,23 @@ type pxoScheduledKey struct {
 }
 
 type pxoMachine struct {
-	mu          sync.Mutex
-	state       machinecore.State
-	source      machinecore.Source
-	pkg         *pxoloader.Package
-	newCPU      CPUFactory
-	backend     cpu.Backend
-	runtime     *pxort.Runtime
-	host        *pxort.Host
-	frame       *image.RGBA
-	budget      uint64
-	gameActive  bool
-	now         time.Duration
-	pendingKeys []pxoScheduledKey
-	closed      bool
+	mu      sync.Mutex
+	state   machinecore.State
+	source  machinecore.Source
+	pkg     *pxoloader.Package
+	newCPU  CPUFactory
+	backend cpu.Backend
+	runtime *pxort.Runtime
+	host    *pxort.Host
+	frame   *image.RGBA
+	budget  uint64
+	// launcherHandler is the event handler the application activates at start;
+	// gameHandler is nonzero once the launcher activates another handler.
+	launcherHandler uint32
+	gameHandler     uint32
+	now             time.Duration
+	pendingKeys     []pxoScheduledKey
+	closed          bool
 }
 
 func (f Factory) createPXOMachine(ctx context.Context, source machinecore.Source) (machinecore.Machine, bool, error) {
@@ -154,7 +161,11 @@ func (m *pxoMachine) Start(ctx context.Context) error {
 	if _, err := m.runtime.CallEvent(ctx, 1, 0, 0, pxoInitBudget); err != nil {
 		return m.fault("start PXO1 application", err)
 	}
-	if err := m.callHandler(ctx, 1, []uint32{1, 1, 0}, pxoInitBudget); err != nil {
+	m.launcherHandler = m.host.Active()
+	if m.launcherHandler == 0 {
+		return m.fault("start PXO1 application", fmt.Errorf("no event handler was activated"))
+	}
+	if err := m.callHandler(ctx, m.launcherHandler, []uint32{1, 1, 0}, pxoInitBudget); err != nil {
 		return m.fault("initialize PXO1 launcher", err)
 	}
 	m.drawLauncher()
@@ -210,7 +221,7 @@ func (m *pxoMachine) Reset(ctx context.Context) error {
 	old := m.backend
 	m.backend, m.runtime, m.host = backend, runtime, host
 	m.frame = nil
-	m.gameActive = false
+	m.launcherHandler, m.gameHandler = 0, 0
 	m.now = 0
 	m.pendingKeys = nil
 	m.state = machinecore.StateReady
@@ -240,11 +251,11 @@ func (m *pxoMachine) StepFrame(ctx context.Context) error {
 			return err
 		}
 	}
-	if !m.gameActive {
+	if m.gameHandler == 0 {
 		m.drawLauncher()
 		return nil
 	}
-	if err := m.callHandler(ctx, 2, []uint32{5, 1, 1}, m.budget); err != nil {
+	if err := m.callHandler(ctx, m.gameHandler, []uint32{5, 1, 1}, m.budget); err != nil {
 		return m.fault("step PXO1 game", err)
 	}
 	if err := m.syncFramebuffer(); err != nil {
@@ -281,7 +292,7 @@ func (m *pxoMachine) QueueInput(event machinecore.InputEvent) error {
 }
 
 func (m *pxoMachine) guestKeyCode(key profile.KeyCode) (uint32, bool) {
-	if m.gameActive {
+	if m.gameHandler != 0 {
 		return pxoGameGuestCode(key)
 	}
 	return pxoLauncherGuestCode(key)
@@ -292,9 +303,21 @@ func (m *pxoMachine) dispatchKey(ctx context.Context, key profile.KeyCode, press
 	if !supported {
 		return ErrGVMInputUnavailable
 	}
-	handler := uint32(1)
-	if m.gameActive {
-		handler = 2
+	if m.gameHandler == 0 && pxoLauncherNavigation(key) {
+		// The handset menu widget owns focus movement. The launcher forwards
+		// keys to that widget and then starts the focused entry, so arrows it
+		// receives itself would launch instead of moving the focus.
+		if _, items, _ := m.host.Menu(); len(items) > 0 {
+			if pressed {
+				m.host.MenuKey(code)
+			}
+			m.drawLauncher()
+			return nil
+		}
+	}
+	handler := m.launcherHandler
+	if m.gameHandler != 0 {
+		handler = m.gameHandler
 	}
 	eventID := pxoKeyReleaseEvent
 	if pressed {
@@ -303,12 +326,12 @@ func (m *pxoMachine) dispatchKey(ctx context.Context, key profile.KeyCode, press
 	if err := m.callHandler(ctx, handler, []uint32{eventID, code, 0}, m.budget); err != nil {
 		return m.fault(fmt.Sprintf("deliver PXO1 key %v", key), err)
 	}
-	if !m.gameActive && m.host.Active() == 2 {
-		if err := m.callHandler(ctx, 2, []uint32{1, 1, 0}, pxoInitBudget); err != nil {
+	if active := m.host.Active(); m.gameHandler == 0 && active != 0 && active != m.launcherHandler {
+		if err := m.callHandler(ctx, active, []uint32{1, 1, 0}, pxoInitBudget); err != nil {
 			return m.fault("initialize PXO1 game", err)
 		}
-		m.gameActive = true
-		if err := m.callHandler(ctx, 2, []uint32{5, 1, 1}, pxoInitBudget); err != nil {
+		m.gameHandler = active
+		if err := m.callHandler(ctx, active, []uint32{5, 1, 1}, pxoInitBudget); err != nil {
 			return m.fault("render first PXO1 game frame", err)
 		}
 		if err := m.syncFramebuffer(); err != nil {
@@ -316,7 +339,7 @@ func (m *pxoMachine) dispatchKey(ctx context.Context, key profile.KeyCode, press
 		}
 		return nil
 	}
-	if m.gameActive {
+	if m.gameHandler != 0 {
 		if err := m.syncFramebuffer(); err != nil {
 			return m.fault("read PXO1 framebuffer after input", err)
 		}
@@ -324,6 +347,15 @@ func (m *pxoMachine) dispatchKey(ctx context.Context, key profile.KeyCode, press
 		m.drawLauncher()
 	}
 	return nil
+}
+
+func pxoLauncherNavigation(key profile.KeyCode) bool {
+	switch key {
+	case profile.KeyLeft, profile.KeyRight, profile.KeyUp, profile.KeyDown:
+		return true
+	default:
+		return false
+	}
 }
 
 // pxoLauncherGuestCode converts ARAM's canonical handset keys to the event
@@ -438,20 +470,40 @@ func (m *pxoMachine) drawLauncher() {
 	frame := image.NewRGBA(image.Rect(0, 0, pxort.FramebufferWidth, pxort.FramebufferHeight))
 	draw.Draw(frame, frame.Bounds(), &image.Uniform{C: color.RGBA{R: 8, G: 18, B: 44, A: 255}}, image.Point{}, draw.Src)
 	drawer := &font.Drawer{Dst: frame, Src: image.White, Face: basicfont.Face7x13}
-	drawer.Dot = fixed.P(30, 45)
-	drawer.DrawString("LG C260 GAMES")
-	items := []string{"SANAKAN", "3D BLOCK"}
-	for index, item := range items {
+	title, items, selection := m.host.Menu()
+	if title = pxoClipText(title, pxort.FramebufferWidth); title != "" {
+		drawer.Dot = fixed.P((pxort.FramebufferWidth-drawer.MeasureString(title).Round())/2, 45)
+		drawer.DrawString(title)
+	}
+	first := 0
+	if int(selection) >= pxoLauncherRows {
+		first = int(selection) - pxoLauncherRows + 1
+	}
+	for row := 0; row < pxoLauncherRows && first+row < len(items); row++ {
+		index := first + row
+		label := items[index].Label
+		if label == "" {
+			label = fmt.Sprintf("ITEM %d", index+1)
+		}
 		prefix := "  "
-		if uint32(index) == m.host.Selection() {
+		if uint32(index) == selection {
 			prefix = "> "
 		}
-		drawer.Dot = fixed.P(42, 90+index*30)
-		drawer.DrawString(prefix + item)
+		drawer.Dot = fixed.P(pxoLauncherTextColumn, 90+row*pxoLauncherRowHeight)
+		drawer.DrawString(pxoClipText(prefix+label, pxort.FramebufferWidth-pxoLauncherTextColumn))
 	}
 	drawer.Dot = fixed.P(28, 190)
 	drawer.DrawString("UP/DOWN + SELECT")
 	m.frame = frame
+}
+
+// pxoClipText keeps ASCII launcher text within width pixels of the fixed
+// seven-pixel host font.
+func pxoClipText(text string, width int) string {
+	if limit := width / basicfont.Face7x13.Advance; len(text) > limit {
+		return text[:limit]
+	}
+	return text
 }
 
 func (m *pxoMachine) fault(operation string, err error) error {

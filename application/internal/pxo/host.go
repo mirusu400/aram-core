@@ -3,6 +3,7 @@ package pxo
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sync"
 
 	"github.com/mirusu400/aram-core/cpu"
@@ -15,7 +16,17 @@ const (
 	FramebufferWidth    = 176
 	FramebufferHeight   = 220
 	FramebufferByteSize = uint32(FramebufferWidth * FramebufferHeight * 2)
+
+	maxMenuItems    = 64
+	maxHandsetText  = 64
+	handsetSegments = 2
 )
+
+// MenuItem is one entry the guest appended to the handset menu widget.
+type MenuItem struct {
+	Label string
+	ID    uint32
+}
 
 // Host supplies the small LG handset service surface used by PXO1 games.
 // Most of the game engine, resource decoder and renderer live in the guest;
@@ -30,6 +41,8 @@ type Host struct {
 	Properties        map[uint32]uint32
 	MenuSelection     uint32
 	PresentCount      uint64
+	menuTitle         string
+	menuItems         []MenuItem
 	heapMapped        bool
 	framebufferMapped bool
 	heapCursor        uint32
@@ -77,17 +90,21 @@ func (h *Host) Dispatch(_ context.Context, runtime *Runtime, call Call) (uint32,
 			return 0, err
 		}
 		return FramebufferBase, nil
-	case call.Group == 0x44 && call.Ordinal == 0x5f && len(call.Args) >= 2:
-		switch call.Args[1] {
-		case 0, 2:
-			if h.MenuSelection == 0 {
-				h.MenuSelection = 1
-			} else {
-				h.MenuSelection--
-			}
-		case 1, 3:
-			h.MenuSelection = (h.MenuSelection + 1) % 2
+	case call.Group == 0x44 && call.Ordinal == 0x49 && len(call.Args) == 1:
+		// The handset menu widget is created empty; its owner then supplies the
+		// title and entries.
+		h.menuTitle, h.menuItems, h.MenuSelection = "", nil, 0
+		return 0, nil
+	case call.Group == 0x44 && call.Ordinal == 0xda && len(call.Args) == 2:
+		h.menuTitle = handsetText(runtime, call.Args[1])
+		return 0, nil
+	case call.Group == 0x44 && call.Ordinal == 0x110 && len(call.Args) == 4:
+		if len(h.menuItems) < maxMenuItems {
+			h.menuItems = append(h.menuItems, MenuItem{Label: handsetText(runtime, call.Args[1]), ID: call.Args[3]})
 		}
+		return 0, nil
+	case call.Group == 0x44 && call.Ordinal == 0x5f && len(call.Args) >= 2:
+		h.menuKey(call.Args[1])
 		return 1, nil
 	case call.Group == 0x44 && call.Ordinal == 0x127:
 		return h.MenuSelection, nil
@@ -125,6 +142,37 @@ func (h *Host) Selection() uint32 {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.MenuSelection
+}
+
+// Menu returns the handset menu widget's title, entries and focused entry.
+func (h *Host) Menu() (string, []MenuItem, uint32) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.menuTitle, slices.Clone(h.menuItems), h.MenuSelection
+}
+
+// MenuKey applies a launcher navigation key to the handset-owned menu widget
+// and reports whether the widget consumed it.
+func (h *Host) MenuKey(code uint32) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.menuKey(code)
+}
+
+func (h *Host) menuKey(code uint32) bool {
+	count := uint32(len(h.menuItems))
+	if count == 0 {
+		return false
+	}
+	switch code {
+	case 0, 2:
+		h.MenuSelection = (h.MenuSelection%count + count - 1) % count
+	case 1, 3:
+		h.MenuSelection = (h.MenuSelection + 1) % count
+	default:
+		return false
+	}
+	return true
 }
 
 func (h *Host) FramebufferMapped() bool {
@@ -169,6 +217,48 @@ func (h *Host) ensureFramebuffer() error {
 	}
 	h.framebufferMapped = true
 	return nil
+}
+
+// handsetText reads a PXO1 UI string: a NUL-terminated local-language string
+// followed by a NUL-terminated English one. The host font covers ASCII only,
+// so the first printable ASCII segment is shown.
+func handsetText(runtime *Runtime, address uint32) string {
+	for segment := 0; segment < handsetSegments; segment++ {
+		text, next, ok := readHandsetString(runtime, address)
+		if !ok {
+			return ""
+		}
+		if text != "" && printableASCII(text) {
+			return text
+		}
+		address = next
+	}
+	return ""
+}
+
+func readHandsetString(runtime *Runtime, address uint32) (string, uint32, bool) {
+	text := make([]byte, 0, maxHandsetText)
+	var value [1]byte
+	for len(text) < maxHandsetText && address != ^uint32(0) {
+		if err := runtime.ReadMemory(address, value[:]); err != nil {
+			return "", 0, false
+		}
+		address++
+		if value[0] == 0 {
+			return string(text), address, true
+		}
+		text = append(text, value[0])
+	}
+	return "", 0, false
+}
+
+func printableASCII(text string) bool {
+	for index := 0; index < len(text); index++ {
+		if text[index] < 0x20 || text[index] > 0x7e {
+			return false
+		}
+	}
+	return true
 }
 
 func handsetColour(index uint32) uint32 {

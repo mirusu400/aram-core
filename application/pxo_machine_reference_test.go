@@ -56,11 +56,20 @@ func TestReferencePXO1Machine(t *testing.T) {
 				t.Fatal("PXO1 launcher did not request a presentation")
 			}
 			if test.down {
+				launcherFrame := created.Framebuffer()
 				if err := created.QueueInput(machinecore.InputEvent{Control: "down", Pressed: true}); err != nil {
 					t.Fatal(err)
 				}
 				if err := created.QueueInput(machinecore.InputEvent{Control: "down", Pressed: false}); err != nil {
 					t.Fatal(err)
+				}
+				machine := created.(*pxoMachine)
+				if machine.gameHandler != 0 || machine.host.Selection() != 1 {
+					t.Fatalf("Down left launcher at game handler %d, selection %d; want launcher focus on entry 1",
+						machine.gameHandler, machine.host.Selection())
+				}
+				if sameRGBA(t, launcherFrame, created.Framebuffer()) {
+					t.Fatal("launcher frame did not show the moved focus")
 				}
 			}
 			if err := created.QueueInput(machinecore.InputEvent{Control: "select", Pressed: true}); err != nil {
