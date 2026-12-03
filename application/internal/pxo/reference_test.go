@@ -46,9 +46,12 @@ func TestReferencePXO1GameFrames(t *testing.T) {
 			}
 			_, err = runtime.CallFunction(context.Background(), launcher, []uint32{1, 1, 0}, 100_000_000)
 			check(t, err)
-			if test.selection != 0 {
-				_, err = runtime.CallFunction(context.Background(), launcher, []uint32{3, 3, 0}, 100_000_000)
-				check(t, err)
+			title, items, _ := host.Menu()
+			if title != "3D Game" || len(items) != 2 || items[0].Label != "Sanakan" || items[1].Label != "3D Block" {
+				t.Fatalf("launcher menu = (%q, %+v)", title, items)
+			}
+			if test.selection != 0 && !host.MenuKey(3) {
+				t.Fatal("launcher menu did not consume Down")
 			}
 			_, err = runtime.CallFunction(context.Background(), launcher, []uint32{3, 0x14, 0}, 100_000_000)
 			check(t, err)
