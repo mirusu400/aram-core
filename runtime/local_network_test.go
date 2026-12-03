@@ -26,44 +26,6 @@ func funterPacket(code uint16, body []byte) []byte {
 	return p
 }
 
-func TestLocalServersKnownResponsesAndEndpointIsolation(t *testing.T) {
-	for _, tc := range []struct {
-		name, host        string
-		port              uint16
-		request, response []byte
-	}{
-		{"gpang-auth", "222.237.78.175", 40240, []byte{0, 0, 0, 3, 'I', 'R', 9}, []byte{0, 0, 0, 12, 'I', 'R', 'O', 'K', 0, 0, 0, 0, 0, 0, 0, 0}},
-		{"gpang-cash", "222.237.78.175", 10020, []byte("CASH|identity|"), []byte{0, 4, 'S', 'A', 'S', 'H'}},
-		{"gpang-balance", "222.237.78.175", 10020, []byte("CKN_C|identity|"), append([]byte{0, 13}, []byte("SKN_C|0|9999|")...)},
-		{"gpang-pay", "222.237.78.175", 10020, []byte("CKN_U|identity|"), append([]byte{0, 8}, []byte("SKN_U|0|")...)},
-		{"dragoneyes", "211.110.18.253", 8501, []byte{2, 0, 0xf8, 0x2a}, []byte{3, 0, 0xf9, 0x2a, 0}},
-		{"snowboard-data", "211.234.104.44", 10279, []byte("0311"), []byte("0311000000000001000000001000000000000000")},
-		{"snowboard-extended", "211.234.104.44", 10279, []byte("0111"), append([]byte("0011000000610001000000001000000000000000"), []byte{0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0x20, 0, 0, 0, 0, 0, 0, 0, 0}...)},
-		{"snowboard-gateway", "203.236.40.219", 6200, make([]byte, 83), append(append(make([]byte, 4), append([]byte{'0'}, make([]byte, 37)...)...), '0')},
-		{"foreign-host", "127.0.0.1", 8501, []byte{2, 0, 0xf8, 0x2a}, nil},
-		{"foreign-port", "211.110.18.253", 8502, []byte{2, 0, 0xf8, 0x2a}, nil},
-		{"unknown-dragon-opcode", "211.110.18.253", 8503, []byte{2, 0, 1, 0}, nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s, err := NewServices(Config{})
-			check(t, err)
-			id := localSocket(t, s, tc.host, tc.port)
-			for _, part := range [][]byte{tc.request[:1], tc.request[1:]} {
-				n, err := s.WriteSocketRequest(1, id, part)
-				check(t, err)
-				if n != len(part) {
-					t.Fatalf("write = %d", n)
-				}
-			}
-			got, err := s.Network.SocketRead(1, id, 1024)
-			check(t, err)
-			if !bytes.Equal(got, tc.response) {
-				t.Fatalf("reply = %x, want %x", got, tc.response)
-			}
-		})
-	}
-}
-
 func TestLocalServerFailureDoesNotConsumeRequest(t *testing.T) {
 	for _, failure := range []string{"frame", "buffer", "events", "replay"} {
 		t.Run(failure, func(t *testing.T) {

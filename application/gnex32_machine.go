@@ -19,6 +19,7 @@ import (
 	"github.com/mirusu400/aram-core/loader"
 	"github.com/mirusu400/aram-core/loader/gnex"
 	"github.com/mirusu400/aram-core/profile"
+	shared "github.com/mirusu400/aram-core/runtime"
 )
 
 const (
@@ -100,6 +101,7 @@ type gnex32Machine struct {
 	// wallEpochMillis is the host-selected wall-clock start, reapplied when a
 	// reset rebuilds the runtime. Zero keeps the runtime default.
 	wallEpochMillis int64
+	socketExchange  shared.SocketExchange
 	budget          uint64
 	closed          bool
 
@@ -170,6 +172,7 @@ func (f Factory) createGNEX32Machine(ctx context.Context, source machinecore.Sou
 	if err != nil {
 		return nil, true, err
 	}
+	runtime.SetSocketExchange(f.SocketExchange)
 	if err := runtime.SetWallEpoch(f.WallEpochMillis); err != nil {
 		_ = runtime.Close()
 		return nil, true, fmt.Errorf("set GNEX32 wall clock: %w", err)
@@ -191,6 +194,7 @@ func (f Factory) createGNEX32Machine(ctx context.Context, source machinecore.Sou
 		profile:             compatibility.Device,
 		runtime:             runtime,
 		wallEpochMillis:     f.WallEpochMillis,
+		socketExchange:      f.SocketExchange,
 		budget:              budget,
 		audioGeneration:     1,
 		mediaOutputRevision: runtime.AudioOutputRevision(),
@@ -298,6 +302,7 @@ func (m *gnex32Machine) Reset(ctx context.Context) error {
 		m.state = machinecore.StateFaulted
 		return err
 	}
+	runtime.SetSocketExchange(m.socketExchange)
 	if err := runtime.SetWallEpoch(m.wallEpochMillis); err != nil {
 		_ = runtime.Close()
 		m.state = machinecore.StateFaulted

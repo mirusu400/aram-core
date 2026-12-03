@@ -28,17 +28,32 @@ type smsEntry struct {
 // Only the entries can be modified concurrently by a native handset host.
 // The reader, its cursor, and Java objects belong to the guest execution thread.
 type smsInbox struct {
-	mu      sync.Mutex
-	entries []smsEntry
+	mu       sync.Mutex
+	entries  []smsEntry
+	receipts [][32]byte
 }
 
 func (r *Runtime) ReceiveSMSMessage(sender string, payload []byte) error {
+	return r.receiveSMS([32]byte{}, sender, payload)
+}
+
+func (r *Runtime) ReceiveSMSWithReceipt(receipt [32]byte, sender string, payload []byte) error {
+	if receipt == ([32]byte{}) {
+		return fmt.Errorf("empty virtual SMS receipt")
+	}
+	return r.receiveSMS(receipt, sender, payload)
+}
+
+func (r *Runtime) receiveSMS(receipt [32]byte, sender string, payload []byte) error {
 	if err := machinecore.ValidateSMSMessage(sender, payload); err != nil {
 		return err
 	}
 	inbox := &r.smsInbox
 	inbox.mu.Lock()
 	defer inbox.mu.Unlock()
+	if receipt != ([32]byte{}) && slices.Contains(inbox.receipts, receipt) {
+		return nil
+	}
 	if len(inbox.entries) >= maxInboxEntries {
 		return fmt.Errorf("WIPI SMS inbox is full")
 	}
@@ -51,19 +66,26 @@ func (r *Runtime) ReceiveSMSMessage(sender string, payload []byte) error {
 		index++
 	}
 	inbox.entries = append(inbox.entries, smsEntry{index: index, sender: sender, body: string(payload)})
+	if receipt != ([32]byte{}) {
+		if len(inbox.receipts) == maxInboxEntries {
+			inbox.receipts = slices.Delete(inbox.receipts, 0, 1)
+		}
+		inbox.receipts = append(inbox.receipts, receipt)
+	}
 	return nil
 }
 
-func (inbox *smsInbox) snapshot() []smsEntry {
+func (inbox *smsInbox) snapshot() ([]smsEntry, [][32]byte) {
 	inbox.mu.Lock()
 	defer inbox.mu.Unlock()
-	return slices.Clone(inbox.entries)
+	return slices.Clone(inbox.entries), slices.Clone(inbox.receipts)
 }
 
-func (inbox *smsInbox) restore(entries []smsEntry) {
+func (inbox *smsInbox) restore(entries []smsEntry, receipts [][32]byte) {
 	inbox.mu.Lock()
 	defer inbox.mu.Unlock()
 	inbox.entries = slices.Clone(entries)
+	inbox.receipts = slices.Clone(receipts)
 }
 
 // CopySMSInboxFrom carries the handset's messages into a relaunched Java host.
@@ -226,8 +248,7 @@ func (r *Runtime) queueSMS(address string, payload []byte) error {
 	return err
 }
 
-func (r *Runtime) writeSMSState(w *guest.StateWriter) {
-	entries := r.smsInbox.snapshot()
+func (r *Runtime) writeSMSState(w *guest.StateWriter, entries []smsEntry) {
 	w.U32(r.smsReader)
 	w.U8(uint8(r.smsCursor))
 	w.U8(uint8(len(entries)))

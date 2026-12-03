@@ -314,6 +314,7 @@ func (r *Runtime) UnmarshalBinary(data []byte) error {
 	if err != nil {
 		return err
 	}
+	candidate.SetSocketExchange(r.services.SocketExchange)
 	committed := false
 	defer func() {
 		if !committed {

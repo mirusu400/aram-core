@@ -56,6 +56,7 @@ func (f Factory) createJ2MEMachine(ctx context.Context, source machinecore.Sourc
 		return nil, true, err
 	}
 	machine.Services().RankingExchange = f.RankingExchange
+	machine.Services().SocketExchange = f.SocketExchange
 	machine.Services().HTTPRoutes = f.HTTPRoutes
 	if err := machine.SetWallEpoch(f.WallEpochMillis); err != nil {
 		return nil, true, fmt.Errorf("set J2ME wall clock: %w", err)

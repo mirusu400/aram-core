@@ -9,6 +9,12 @@ import (
 	"github.com/mirusu400/aram-core/gnex32"
 )
 
+func (m *gnex32Machine) ReplayPlaybackActive() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.runtime != nil && m.runtime.ReplayPlaybackActive()
+}
+
 func (m *gnex32Machine) NetworkRequests() []machinecore.NetworkRequest {
 	m.mu.Lock()
 	defer m.mu.Unlock()

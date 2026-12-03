@@ -23,6 +23,7 @@ import (
 	"github.com/mirusu400/aram-core/cpu/interpreter"
 	"github.com/mirusu400/aram-core/loader"
 	shared "github.com/mirusu400/aram-core/runtime"
+	"github.com/mirusu400/aram-networkd/protocol"
 )
 
 const (
@@ -102,15 +103,17 @@ type Factory struct {
 	Resources          map[string][]byte
 	// RaptorNet, when set, services the LGT carrier network/DRM ordinals
 	// (106/238) for raptor titles. The composition root (aram-emu) injects an
-	// aram-authd backend; leaving it nil keeps the default behavior.
+	// aram-networkd backend; leaving it nil keeps the default behavior.
 	RaptorNet       netauth.Backend
 	RankingExchange shared.RankingExchange
+	SocketExchange  shared.SocketExchange
 	HTTPRoutes      shared.HTTPRouteProvider
 	// OfflineCarrierAuth acknowledges LGT carrier billing-auth socket requests
 	// so an auth-gated title (테일즈위버's 게임시작 login) reaches gameplay offline
 	// instead of blocking on its connecting screen forever, the way a live
 	// carrier would answer. NewFactory enables it; set it false to opt out.
 	OfflineCarrierAuth bool
+	CarrierExchange    protocol.CarrierExchange
 	// FallbackFont selects the embedded handset bitmap font used to render
 	// guest text that has no glyphs of its own. Empty inherits the runtime
 	// default (galmuri9); "neodgm" selects the softer NeoDunggeunmo look.
@@ -233,8 +236,10 @@ func (f Factory) Create(ctx context.Context, source machinecore.Source) (machine
 		raptorFrameRunBudget: f.RaptorFrameRunBudget,
 		raptorNet:            f.RaptorNet,
 		rankingExchange:      f.RankingExchange,
+		socketExchange:       f.SocketExchange,
 		httpRoutes:           f.HTTPRoutes,
 		offlineCarrierAuth:   f.OfflineCarrierAuth,
+		carrierExchange:      f.CarrierExchange,
 		fallbackFont:         f.FallbackFont,
 		wallEpochMillis:      f.WallEpochMillis,
 		audioMixMode:         f.AudioMixMode,
@@ -319,6 +324,7 @@ type ImageInfo struct {
 
 type Machine struct {
 	rankingExchange        shared.RankingExchange
+	socketExchange         shared.SocketExchange
 	httpRoutes             shared.HTTPRouteProvider
 	mu                     sync.Mutex
 	audioMu                sync.Mutex
@@ -330,6 +336,7 @@ type Machine struct {
 	clet                   *cletRuntime
 	raptorNet              netauth.Backend
 	offlineCarrierAuth     bool
+	carrierExchange        protocol.CarrierExchange
 	fallbackFont           string
 	wallEpochMillis        int64
 	audioMixMode           bool

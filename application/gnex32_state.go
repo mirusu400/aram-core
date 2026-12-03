@@ -109,6 +109,7 @@ func (m *gnex32Machine) LoadState(input io.Reader) error {
 	if err != nil {
 		return err
 	}
+	candidate.SetSocketExchange(m.socketExchange)
 	if err := candidate.UnmarshalBinary(parsed.runtime); err != nil {
 		_ = candidate.Close()
 		return fmt.Errorf("load GNEX32 runtime: %w", err)

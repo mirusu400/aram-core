@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/mirusu400/aram-networkd/protocol"
 )
 
 type NetworkLimits struct {
@@ -27,10 +29,10 @@ func DefaultNetworkLimits() NetworkLimits {
 		MaxSockets:      128,
 		MaxHTTPRequests: 128,
 		MaxSerialPorts:  32,
-		MaxBufferBytes:  8 << 20,
+		MaxBufferBytes:  protocol.MaxHTTPBodyBytes,
 		MaxTotalBytes:   64 << 20,
-		MaxProperties:   128,
-		MaxNameBytes:    4096,
+		MaxProperties:   protocol.MaxHTTPProperties,
+		MaxNameBytes:    protocol.MaxHTTPNameBytes,
 	}
 }
 
@@ -86,10 +88,7 @@ type SocketState struct {
 	LocalFile   string
 }
 
-type HTTPProperty struct {
-	Name  string
-	Value string
-}
+type HTTPProperty = protocol.HTTPProperty
 
 type HTTPInfo struct {
 	ID            ServiceID
@@ -720,7 +719,7 @@ func (n *Network) Restore(state NetworkState) error {
 	if err != nil {
 		return fmt.Errorf("%w: %v", ErrInvalidState, err)
 	}
-	if !validRankings(state.Rankings) {
+	if !ValidRankingEntries(state.Rankings) {
 		return fmt.Errorf("%w: invalid local rankings", ErrInvalidState)
 	}
 	candidate.rankings = append([]RankingEntry(nil), state.Rankings...)
@@ -742,7 +741,7 @@ func (n *Network) Restore(state NetworkState) error {
 			uint64(len(saved.WriteData)) > state.Limits.MaxBufferBytes ||
 			saved.LocalCursor > uint64(len(saved.WriteData)) ||
 			(localServerKind(saved.Host, saved.Port, saved.Type) == "" && (saved.LocalCursor != 0 || saved.LocalFile != "")) ||
-			(saved.LocalFile != "" && (localServerKind(saved.Host, saved.Port, saved.Type) != "funter" || !validFunterName(saved.LocalFile))) ||
+			(saved.LocalFile != "" && (localServerKind(saved.Host, saved.Port, saved.Type) != "funter" || !protocol.ValidFunterName(saved.LocalFile))) ||
 			n.registry.Validate(saved.ID, saved.Owner, KindSocket) != nil {
 			return fmt.Errorf("%w: invalid socket state %d", ErrInvalidState, index)
 		}

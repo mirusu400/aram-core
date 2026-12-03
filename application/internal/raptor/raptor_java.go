@@ -620,6 +620,7 @@ func (r *Runtime) ensureJavaRuntime() (*JavaRuntime, error) {
 	}
 	privateMedia := host.Services.Media
 	host.Services.RankingExchange = r.Public.Services.RankingExchange
+	host.Services.SocketExchange = r.Public.Services.SocketExchange
 	host.Services.HTTPRoutes = r.Public.Services.HTTPRoutes
 	host.SMSOutbox = func(target string, data []byte) error {
 		_, err := r.Public.Services.Device.Request(r.Public.ServiceOwner, shared.RequestSMS, target, data, r.Public.Services.Clock.Monotonic())

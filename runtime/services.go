@@ -231,6 +231,7 @@ type ServicesState struct {
 type Services struct {
 	// RankingExchange is host configuration and is never serialized.
 	RankingExchange RankingExchange
+	SocketExchange  SocketExchange
 	HTTPRoutes      HTTPRouteProvider
 	Config          Config
 	Registry        *Registry
@@ -473,6 +474,7 @@ func (s *Services) Restore(state ServicesState) error {
 		s.Media == nil || s.Device == nil || s.Network == nil ||
 		s.Replay == nil || s.Coordinator == nil || s.Text == nil {
 		candidate.HTTPRoutes, candidate.RankingExchange = s.HTTPRoutes, s.RankingExchange
+		candidate.SocketExchange = s.SocketExchange
 		*s = *candidate
 		s.Trace = trace
 		return nil

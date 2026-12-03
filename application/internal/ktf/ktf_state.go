@@ -31,7 +31,8 @@ const (
 	ktfStateSchemaV17    = uint32(17)
 	ktfStateSchemaV18    = uint32(18)
 	ktfStateSchemaV19    = uint32(19)
-	ktfStateSchema       = uint32(20)
+	ktfStateSchemaV20    = uint32(20)
+	ktfStateSchema       = uint32(21)
 	maxKTFStateMetadata  = uint32(64 << 20)
 	maxKTFStateEntries   = 16_384
 	maxKTFStateHostCalls = int(HostSize / 4)
@@ -46,6 +47,7 @@ type ktfClipBufferSnapshot struct{ Array, Front uint32 }
 type SavedState struct {
 	inferredWidths     map[string]bool
 	smsEntries         []smsEntry
+	smsReceipts        [][32]byte
 	smsReader          uint32
 	smsCursor          int
 	socketServices     map[uint32]shared.ServiceID
@@ -81,6 +83,7 @@ type SavedState struct {
 
 type ktfPersistentState struct {
 	smsEntries     []smsEntry
+	smsReceipts    [][32]byte
 	owner          shared.OwnerID
 	storage        shared.StoragePersistenceState
 	FileData       map[string][]byte
@@ -91,8 +94,10 @@ func (r *Runtime) CapturePersistentState() (ktfPersistentState, error) {
 	if r == nil || r.Services == nil {
 		return ktfPersistentState{}, fmt.Errorf("KTF services are missing")
 	}
+	entries, receipts := r.smsInbox.snapshot()
 	state := ktfPersistentState{
-		smsEntries:     r.smsInbox.snapshot(),
+		smsEntries:     entries,
+		smsReceipts:    receipts,
 		owner:          r.ServiceOwner,
 		storage:        r.Services.Storage.ExportPersistence(),
 		FileData:       make(map[string][]byte),
@@ -167,7 +172,7 @@ func (r *Runtime) RestorePersistentState(state ktfPersistentState) error {
 		return fmt.Errorf("restore KTF persistence: %w", err)
 	}
 	r.FileData = guest.CloneSliceMap(state.FileData)
-	r.smsInbox.restore(state.smsEntries)
+	r.smsInbox.restore(state.smsEntries, state.smsReceipts)
 	r.DatabaseStores = make(
 		map[string]*Database,
 		len(state.DatabaseStores),
@@ -606,9 +611,13 @@ func writeState(r *Runtime, backend cpu.Backend, started bool, writer *guest.Sta
 	schema := ktfStateSchemaV19
 	for name := range metadata.DatabaseStores {
 		if r.DatabaseStores[name].widthInferred {
-			schema = ktfStateSchema
+			schema = ktfStateSchemaV20
 			break
 		}
+	}
+	entries, receipts := r.smsInbox.snapshot()
+	if len(receipts) != 0 {
+		schema = ktfStateSchema
 	}
 	writer.U32(schema)
 	writer.U32(uint32(r.ServiceOwner))
@@ -728,7 +737,7 @@ func writeState(r *Runtime, backend cpu.Backend, started bool, writer *guest.Sta
 	for _, task := range r.Tasks {
 		writer.U32(uint32(r.taskIndexOf(task.serialAfter)))
 	}
-	r.writeSMSState(writer)
+	r.writeSMSState(writer, entries)
 	if schema > ktfStateSchemaV19 {
 		for _, name := range guest.SortedStringKeys(metadata.DatabaseStores) {
 			if r.DatabaseStores[name].widthInferred {
@@ -736,6 +745,12 @@ func writeState(r *Runtime, backend cpu.Backend, started bool, writer *guest.Sta
 			} else {
 				writer.U8(0)
 			}
+		}
+	}
+	if schema > ktfStateSchemaV20 {
+		writer.U8(uint8(len(receipts)))
+		for _, receipt := range receipts {
+			writer.Write(receipt[:])
 		}
 	}
 	return nil
@@ -1176,6 +1191,19 @@ func parseState(r *Runtime,
 			}
 		}
 	}
+	var receipts [][32]byte
+	if schema > ktfStateSchemaV20 {
+		seen := make(map[[32]byte]bool)
+		for range int(decoder.U8()) {
+			var receipt [32]byte
+			copy(receipt[:], decoder.Bytes(32))
+			if receipt == ([32]byte{}) || seen[receipt] {
+				return nil, decoder.Fail("invalid virtual SMS receipt")
+			}
+			seen[receipt] = true
+			receipts = append(receipts, receipt)
+		}
+	}
 	resolvedCalls, err := resolveKTFHostCalls(r, metadata.HostCalls)
 	if err != nil {
 		return nil, decoder.Fail(fmt.Sprintf("invalid KTF host-call graph: %v", err))
@@ -1196,6 +1224,7 @@ func parseState(r *Runtime,
 		incrementalHeaps:   incremental,
 		metadata:           metadata,
 		smsEntries:         smsEntries,
+		smsReceipts:        receipts,
 		smsReader:          smsReader,
 		smsCursor:          smsCursor,
 		taskWakeAtMS:       taskWakeAtMS,

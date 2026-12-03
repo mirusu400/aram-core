@@ -10,6 +10,15 @@ import (
 
 const maxGNEX32NetworkRequests = 1024
 
+// SetSocketExchange selects the provider for modeled game-server sockets.
+func (r *Runtime) SetSocketExchange(exchange shared.SocketExchange) {
+	r.services.SocketExchange = exchange
+}
+
+func (r *Runtime) ReplayPlaybackActive() bool {
+	return r.services.Replay.Mode() == shared.ReplayPlayback
+}
+
 var ErrNetworkRequestUnavailable = errors.New("gnex32: network request unavailable")
 
 type NetworkRequestKind uint8

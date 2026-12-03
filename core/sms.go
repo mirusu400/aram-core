@@ -14,6 +14,18 @@ type SMSMessageReceiver interface {
 	ReceiveSMSMessage(sender string, payload []byte) error
 }
 
+// VirtualSMSInbox records a receipt atomically with delivery so a retried
+// network acknowledgement cannot add a second copy to the handset.
+type VirtualSMSInbox interface {
+	SMSMessageReceiver
+	ReceiveSMSWithReceipt(receipt [32]byte, sender string, payload []byte) error
+}
+
+// ReplayPlaybackMachine reports when external network actions must be suppressed.
+type ReplayPlaybackMachine interface {
+	ReplayPlaybackActive() bool
+}
+
 func ValidateSMSMessage(sender string, payload []byte) error {
 	if len(sender) == 0 || len(sender) > MaxSMSAddressBytes {
 		return fmt.Errorf("SMS address must contain 1..%d digits", MaxSMSAddressBytes)

@@ -56,29 +56,6 @@ func TestLocalRankingPersonalBestAndSavedBoard(t *testing.T) {
 	}
 }
 
-func TestLocalPristonRankingOrderAndEndpointIsolation(t *testing.T) {
-	s, err := NewServices(Config{})
-	check(t, err)
-	const endpoint = "http://www.dadumbi.com/nate_pte/rank.php"
-	for _, test := range []struct{ query, rank string }{
-		{"?p_num=1&id=A&level=2&exp=3", "00001"},
-		{"?p_num=2&id=B&level=2&exp=6", "00001"},
-		{"?p_num=3&id=C&level=3&exp=0", "00001"},
-		{"?p_num=1&id=A&level=1&exp=10", "00003"},
-		{"?p_num=1&id=A&level=2&exp=9", "00002"},
-	} {
-		body, code := rankingRequest(t, s, endpoint+test.query, "GET", "")
-		if code != 200 || body != test.rank {
-			t.Fatalf("report rank = %d %q, want %s", code, body, test.rank)
-		}
-	}
-	for _, raw := range []string{"https://www.dadumbi.com/nate_pte/rank.php", endpoint + "x", "http://elsewhere.invalid/nate_pte/rank.php", "http://www.dadumbi.com:8080/nate_pte/rank.php"} {
-		if IsLocalHTTPURL(raw) {
-			t.Fatalf("unexpected handler for %s", raw)
-		}
-	}
-}
-
 func TestFailedLocalRankingResponseDoesNotRegisterScore(t *testing.T) {
 	s, err := NewServices(Config{})
 	check(t, err)

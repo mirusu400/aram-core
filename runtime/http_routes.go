@@ -3,15 +3,14 @@ package runtime
 import (
 	"crypto/sha256"
 	"encoding/binary"
+
+	"github.com/mirusu400/aram-networkd/protocol"
 )
 
 // HTTPRouteProvider forwards explicitly selected guest destinations to a host
 // service. Matches is a local configuration lookup. Exchange receives copies
 // of guest data, and playback consumes the response captured during recording.
-type HTTPRouteProvider interface {
-	Matches(rawURL string) bool
-	Exchange(method, rawURL string, headers []HTTPProperty, body []byte) (int32, []HTTPProperty, []byte)
-}
+type HTTPRouteProvider = protocol.HTTPRouteProvider
 
 const (
 	replayHTTPRouteOpen = "http.route.open"

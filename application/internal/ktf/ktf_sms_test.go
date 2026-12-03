@@ -104,6 +104,28 @@ func TestMSFSMSLegacyStateAndLimits(t *testing.T) {
 	}
 }
 
+func TestVirtualSMSReceiptSurvivesGuestDeletionAndRelaunch(t *testing.T) {
+	r := newTestRuntime(t)
+	id := [32]byte{1}
+	check(t, r.ReceiveSMSWithReceipt(id, "123", []byte("m")))
+	// Deleting a guest entry leaves its network receipt on the handset.
+	r.smsInbox.entries = nil
+	relaunched := newTestRuntime(t)
+	relaunched.CopySMSInboxFrom(r)
+	check(t, relaunched.ReceiveSMSWithReceipt(id, "123", []byte("m")))
+	entries, receipts := relaunched.smsInbox.snapshot()
+	if len(entries) != 0 || len(receipts) != 1 {
+		t.Fatalf("retry after deletion produced %d messages, %d receipts", len(entries), len(receipts))
+	}
+	var state bytes.Buffer
+	check(t, WriteState(relaunched, relaunched.CPU, true, guest.NewStateWriter(&state)))
+	bad := bytes.Clone(state.Bytes())
+	clear(bad[len(bad)-32:])
+	if _, err := ParseState(r, &guest.StateDecoder{Reader: bytes.NewReader(bad)}); err == nil {
+		t.Fatal("accepted an all-zero receipt in a state")
+	}
+}
+
 func TestWIPICPhoneSMSInterface(t *testing.T) {
 	r := newTestRuntime(t)
 	service := writeKTFTestCString(t, r, "SHORTMSG")
@@ -143,7 +165,8 @@ func TestWIPICPhoneSMSInterface(t *testing.T) {
 		t.Fatal("restored native delete reader failed")
 	}
 	check(t, r.CPU.ReadMemory(out, data))
-	if data[1] != 1 || len(r.smsInbox.snapshot()) != 0 {
+	entries, _ := r.smsInbox.snapshot()
+	if data[1] != 1 || len(entries) != 0 {
 		t.Fatal("mark-read flag or delete operation lost")
 	}
 	if call(6) != 90 || call(5, service, writeKTFTestCString(t, r, "01042"), out+15, 2) != 0 {

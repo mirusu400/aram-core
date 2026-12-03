@@ -16,6 +16,7 @@ import (
 	"github.com/mirusu400/aram-core/internal/ime"
 	shared "github.com/mirusu400/aram-core/runtime"
 	wipicatalog "github.com/mirusu400/aram-core/wipi"
+	"github.com/mirusu400/aram-networkd/protocol"
 )
 
 const CallbackInstructionLimit = uint64(2_000_000)
@@ -350,6 +351,7 @@ type Runtime struct {
 	// auth-gated title reaches gameplay instead of blocking on its connecting
 	// screen forever. See dispatchNetwork's MC_netSocketWrite case.
 	OfflineCarrierAuth bool
+	CarrierExchange    protocol.CarrierExchange
 	http               map[int32]*wipiHTTP
 	nextHTTP           int32
 	PendingCallbacks   []GuestCallback
@@ -628,6 +630,7 @@ func (r *Runtime) Reset() error {
 		return fmt.Errorf("reset public WIPI shared services: %w", err)
 	}
 	services.HTTPRoutes, services.RankingExchange = r.Services.HTTPRoutes, r.Services.RankingExchange
+	services.SocketExchange = r.Services.SocketExchange
 	if r.wallEpoch != 0 {
 		if err := services.Clock.SetWallEpoch(r.wallEpoch); err != nil {
 			return fmt.Errorf("reset public WIPI wall clock: %w", err)

@@ -407,8 +407,9 @@ func RestoreState(r *Runtime, backend cpu.Backend, saved *SavedState, started *b
 	}
 
 	saved.Services.HTTPRoutes, saved.Services.RankingExchange = r.Services.HTTPRoutes, r.Services.RankingExchange
+	saved.Services.SocketExchange = r.Services.SocketExchange
 	r.Services = saved.Services
-	r.smsInbox.restore(saved.smsEntries)
+	r.smsInbox.restore(saved.smsEntries, saved.smsReceipts)
 	r.smsReader, r.smsCursor = saved.smsReader, saved.smsCursor
 	r.socketServices = guest.CloneMap(saved.socketServices)
 	r.serviceConfig = saved.Services.Config

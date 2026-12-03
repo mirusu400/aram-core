@@ -1,11 +1,58 @@
 package wipi
 
 import (
+	"bytes"
 	"encoding/binary"
 	"testing"
 
 	shared "github.com/mirusu400/aram-core/runtime"
 )
+
+func TestCarrierExchangeReplaysExactReplyWithoutContactingServer(t *testing.T) {
+	for _, reply := range [][]byte{[]byte("virtual handset response"), nil} {
+		var log shared.ReplayState
+		for _, mode := range []shared.ReplayMode{shared.ReplayRecord, shared.ReplayPlayback} {
+			r := newPublicRuntime(t)
+			r.OfflineCarrierAuth = true
+			if mode == shared.ReplayRecord {
+				r.CarrierExchange = func([]byte) []byte { return reply }
+				check(t, r.Services.Replay.SetMode(mode))
+			} else {
+				r.CarrierExchange = func([]byte) []byte {
+					t.Fatal("playback contacted the carrier")
+					return nil
+				}
+				log.Mode = mode
+				check(t, r.Services.Replay.Restore(log))
+			}
+			call := func(name string, args ...uint32) uint32 { return dispatchPublicAPI(t, r, name, args...).Low }
+			fd := call("MC_netSocket", 2, 1)
+			call("MC_netSocketConnect", fd, 0x7f000001, 8000, 0, 0)
+			request := []byte("ENSLGT 0123")
+			addr, err := r.Heap.Allocate(64, true)
+			check(t, err)
+			check(t, r.CPU.WriteMemory(addr, request))
+			if n := call("MC_netSocketWrite", fd, addr, uint32(len(request))); n != uint32(len(request)) {
+				t.Fatalf("write = %d", n)
+			}
+			n := call("MC_netSocketRead", fd, addr, 64)
+			if n != uint32(len(reply)) {
+				t.Fatalf("read length = %d, want %d", n, len(reply))
+			}
+			got := make([]byte, n)
+			if n > 0 {
+				check(t, r.CPU.ReadMemory(addr, got))
+			}
+			if !bytes.Equal(got, reply) {
+				t.Fatalf("read = %x, want %x", got, reply)
+			}
+			log = r.Services.Replay.Snapshot()
+			if mode == shared.ReplayPlayback && int(log.Cursor) != len(log.Entries) {
+				t.Fatal("carrier replay left unused entries")
+			}
+		}
+	}
+}
 
 // TestAnswerOfflineCarrierAcknowledgesCarrierRequests pins the offline LGT
 // carrier auth responder: an auth-gated title frames each request as

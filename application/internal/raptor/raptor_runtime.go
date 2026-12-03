@@ -178,7 +178,7 @@ type Runtime struct {
 	CallbackTasks []*CallbackTask
 
 	// Net services the LGT carrier network/DRM ordinals (106/238). Nil keeps
-	// the runtime's default behavior; aram-emu injects an aram-authd backend.
+	// the runtime's default behavior; aram-emu injects an aram-networkd backend.
 	Net netauth.Backend
 
 	ModuleInitialized bool
@@ -1196,7 +1196,7 @@ func (r *Runtime) DispatchPrivateImport(
 		// keep the primary backlight on. Route it through the catalog.
 		return guest.WIPIReturn{}, "", false, nil
 	case 106, 238:
-		// The LGT carrier network/DRM API. When a NetBackend (aram-authd) is
+		// The LGT carrier network/DRM API. When a NetBackend (aram-networkd) is
 		// installed it services the auth handshake; otherwise fall through to
 		// the default so behavior is unchanged.
 		result, handled, err := r.dispatchNet(ordinal)

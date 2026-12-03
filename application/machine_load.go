@@ -290,6 +290,7 @@ func (m *Machine) Load(ctx context.Context, source machinecore.Source) error {
 	}
 	m.wipi = publicRuntime
 	publicRuntime.OfflineCarrierAuth = m.offlineCarrierAuth
+	publicRuntime.CarrierExchange = m.carrierExchange
 	publicRuntime.InvokeSync = func(
 		callbackContext context.Context,
 		callback wipirt.GuestCallback,
@@ -452,6 +453,7 @@ func (m *Machine) loadRaptor(
 	}
 	m.wipi = publicRuntime
 	publicRuntime.OfflineCarrierAuth = m.offlineCarrierAuth
+	publicRuntime.CarrierExchange = m.carrierExchange
 	publicRuntime.InvokeSync = func(
 		callbackContext context.Context,
 		callback wipirt.GuestCallback,

@@ -93,6 +93,7 @@ func (m *Machine) loadDAF(ctx context.Context, source machinecore.Source, pkg da
 	m.wipi = publicRuntime
 	publicRuntime.IndirectMemoryIDs = true
 	publicRuntime.OfflineCarrierAuth = m.offlineCarrierAuth
+	publicRuntime.CarrierExchange = m.carrierExchange
 	publicRuntime.InvokeSync = func(
 		callbackContext context.Context,
 		callback wipirt.GuestCallback,

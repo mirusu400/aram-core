@@ -11,6 +11,11 @@ import (
 
 func newNetworkRuntime(t *testing.T) *Runtime {
 	t.Helper()
+	return newNetworkRuntimeForHost(t, "211.233.42.196")
+}
+
+func newNetworkRuntimeForHost(t *testing.T, host string) *Runtime {
+	t.Helper()
 	symbols := make([]gnex.GNEX32Symbol, 8)
 	for index := range symbols {
 		symbols[index] = gnex.GNEX32Symbol{Flags: 1, Words: 1, Data: make([]byte, 4)}
@@ -26,7 +31,7 @@ func newNetworkRuntime(t *testing.T) *Runtime {
 		},
 		Symbols: symbols,
 		Media: []gnex.GNEX32Media{
-			{Flags: 0, Data: []byte("211.233.42.196\x00")},
+			{Flags: 0, Data: []byte(host + "\x00")},
 		},
 		Callbacks: gnex.GNEX32Callbacks{Result: 162},
 	}, gnex32TestDeviceProfile())
@@ -38,6 +43,40 @@ func newNetworkRuntime(t *testing.T) *Runtime {
 		t.Fatal(err)
 	}
 	return runtime
+}
+
+func TestModeledSocketKeepsProviderAfterRuntimeRestore(t *testing.T) {
+	const host = "211.234.104.44"
+	r := newNetworkRuntimeForHost(t, host)
+	calls := 0
+	r.SetSocketExchange(func(h string, port uint16, offset uint64, request []byte, maxReply uint64) ([]byte, error) {
+		calls++
+		if h != host || port != 10279 || offset != 0 || string(request) != "0100" || maxReply == 0 {
+			t.Fatalf("socket exchange %s:%d offset=%d request=%q max=%d", h, port, offset, request, maxReply)
+		}
+		return []byte("shared response"), nil
+	})
+	state, err := r.MarshalBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.UnmarshalBinary(state); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.service(0x101, []uint32{0, 10279}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.vm.memory.WriteBytes(7, 0, []byte("0100")); err != nil {
+		t.Fatal(err)
+	}
+	r.vm.refs[0] = gnex32SymbolRef{symbol: 7}
+	if _, err := r.service(0x104, []uint32{0, 4}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.services.Network.SocketRead(r.owner, r.networkSocket, 32)
+	if err != nil || calls != 1 || string(got) != "shared response" {
+		t.Fatalf("provider calls=%d guest socket=%q error=%v", calls, got, err)
+	}
 }
 
 func networkResult(t *testing.T, runtime *Runtime) uint32 {

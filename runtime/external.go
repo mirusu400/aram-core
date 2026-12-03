@@ -350,6 +350,10 @@ func validateServiceReplayState(
 				if entry.Aux == 0 || entry.Value != 0 || len(entry.Data) != 0 {
 					err = fmt.Errorf("invalid HTTP route open")
 				}
+			case replaySocketExchangeFailure:
+				if entry.Aux == 0 || entry.Value != 0 || len(entry.Data) != 0 {
+					err = fmt.Errorf("invalid virtual socket failure")
+				}
 			case replayHTTPComplete, replayHTTPRouted:
 				if entry.Value < 100 || entry.Value > 999 ||
 					(entry.Name == replayHTTPComplete) != (entry.Aux == 0) {
