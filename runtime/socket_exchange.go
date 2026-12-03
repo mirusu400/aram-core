@@ -13,8 +13,31 @@ import (
 type SocketExchange = protocol.SocketExchange
 
 const replaySocketExchangeFailure = "socket.exchange.failure"
+const replaySocketProvider = "socket.provider.available"
 
 var ErrSocketExchangeUnavailable = errors.New("virtual socket service unavailable")
+
+// SocketProviderAvailable reports whether the virtual handset has carrier data.
+// Older recordings predate carrier attachment and start offline.
+func (s *Services) SocketProviderAvailable(owner OwnerID) (bool, error) {
+	available := s.SocketExchange != nil
+	entry := ReplayEntry{Kind: ReplayDeviceResponse, Name: replaySocketProvider,
+		Owner: owner, AtNS: int64(s.Clock.Monotonic()), Value: boolValue(available)}
+	switch s.Replay.Mode() {
+	case ReplayRecord:
+		_, err := s.Replay.Record(entry)
+		return available, err
+	case ReplayPlayback:
+		next, ok := s.Replay.Peek()
+		if !ok || next.Name != replaySocketProvider {
+			return false, nil
+		}
+		entry.Value = boolValue(next.Value == 1)
+		return entry.Value == 1, s.Replay.Consume(entry)
+	default:
+		return available, nil
+	}
+}
 
 // Successful exchange bytes are serialized by InjectSocketResponse, just
 // like offline replies. A rejected online write is also observable by the

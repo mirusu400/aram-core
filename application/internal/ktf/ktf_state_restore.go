@@ -412,6 +412,8 @@ func RestoreState(r *Runtime, backend cpu.Backend, saved *SavedState, started *b
 	r.smsInbox.restore(saved.smsEntries, saved.smsReceipts)
 	r.smsReader, r.smsCursor = saved.smsReader, saved.smsCursor
 	r.socketServices = guest.CloneMap(saved.socketServices)
+	r.wipicSockets = guest.CloneMap(saved.wipicSockets)
+	r.pendingNetCallbacks = append([]ktfPendingNetCallback(nil), saved.netCallbacks...)
 	r.serviceConfig = saved.Services.Config
 	r.ServiceOwner = saved.owner
 	r.serviceName = saved.name

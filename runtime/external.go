@@ -368,6 +368,13 @@ func validateServiceReplayState(
 				err = fmt.Errorf("unknown network response %q", entry.Name)
 			}
 		case ReplayDeviceResponse:
+			if entry.Name == replaySocketProvider {
+				if entry.ServiceID != 0 || (entry.Value != 0 && entry.Value != 1) ||
+					entry.Aux != 0 || len(entry.Data) != 0 {
+					err = fmt.Errorf("invalid socket provider availability")
+				}
+				break
+			}
 			battery := uint8(entry.Value)
 			signal := uint8(entry.Value >> 8)
 			if entry.Name != replayDeviceStatus ||

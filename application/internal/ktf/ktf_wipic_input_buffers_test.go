@@ -268,6 +268,9 @@ func ktfInputSectionOffsetForTest(t *testing.T, r *Runtime, data []byte) int {
 	if schema > ktfStateSchemaV20 {
 		trailer += 1 + 32*len(saved.smsReceipts)
 	}
+	if schema > ktfStateSchemaV21 {
+		trailer += 8 + 28*len(saved.wipicSockets) + 16*len(saved.netCallbacks)
+	}
 	if schema < 13 {
 		t.Fatal("state has no C input section")
 	}

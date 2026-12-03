@@ -32,7 +32,8 @@ const (
 	ktfStateSchemaV18    = uint32(18)
 	ktfStateSchemaV19    = uint32(19)
 	ktfStateSchemaV20    = uint32(20)
-	ktfStateSchema       = uint32(21)
+	ktfStateSchemaV21    = uint32(21)
+	ktfStateSchema       = uint32(22)
 	maxKTFStateMetadata  = uint32(64 << 20)
 	maxKTFStateEntries   = 16_384
 	maxKTFStateHostCalls = int(HostSize / 4)
@@ -51,6 +52,8 @@ type SavedState struct {
 	smsReader          uint32
 	smsCursor          int
 	socketServices     map[uint32]shared.ServiceID
+	wipicSockets       map[uint32]ktfWIPICSocket
+	netCallbacks       []ktfPendingNetCallback
 	clipBuffers        map[uint32]ktfClipBufferSnapshot
 	owner              shared.OwnerID
 	name               string
@@ -590,6 +593,9 @@ func writeState(r *Runtime, backend cpu.Backend, started bool, writer *guest.Sta
 	if err := validateKTFLocalSockets(r.Services, r.ServiceOwner, r.socketServices, metadata); err != nil {
 		return fmt.Errorf("validate KTF local sockets: %w", err)
 	}
+	if err := validateWIPICSocketState(r.Services, r.ServiceOwner, r.socketServices, r.wipicSockets, r.pendingNetCallbacks); err != nil {
+		return fmt.Errorf("validate KTF WIPI-C sockets: %w", err)
+	}
 	metadataBytes, err := shared.MarshalStateComponent(metadata)
 	if err != nil {
 		return fmt.Errorf("encode KTF adapter metadata: %w", err)
@@ -617,6 +623,9 @@ func writeState(r *Runtime, backend cpu.Backend, started bool, writer *guest.Sta
 	}
 	entries, receipts := r.smsInbox.snapshot()
 	if len(receipts) != 0 {
+		schema = ktfStateSchemaV21
+	}
+	if len(r.wipicSockets) != 0 || len(r.pendingNetCallbacks) != 0 {
 		schema = ktfStateSchema
 	}
 	writer.U32(schema)
@@ -752,6 +761,9 @@ func writeState(r *Runtime, backend cpu.Backend, started bool, writer *guest.Sta
 		for _, receipt := range receipts {
 			writer.Write(receipt[:])
 		}
+	}
+	if schema > ktfStateSchemaV21 {
+		r.writeWIPICSocketState(writer)
 	}
 	return nil
 }
@@ -1204,6 +1216,14 @@ func parseState(r *Runtime,
 			receipts = append(receipts, receipt)
 		}
 	}
+	var wipicSockets map[uint32]ktfWIPICSocket
+	var netCallbacks []ktfPendingNetCallback
+	if schema > ktfStateSchemaV21 {
+		wipicSockets, netCallbacks, err = readWIPICSocketState(decoder, candidate, owner, sockets)
+		if err != nil {
+			return nil, err
+		}
+	}
 	resolvedCalls, err := resolveKTFHostCalls(r, metadata.HostCalls)
 	if err != nil {
 		return nil, decoder.Fail(fmt.Sprintf("invalid KTF host-call graph: %v", err))
@@ -1214,6 +1234,8 @@ func parseState(r *Runtime,
 	return &SavedState{
 		inferredWidths:     inferredWidths,
 		socketServices:     sockets,
+		wipicSockets:       wipicSockets,
+		netCallbacks:       netCallbacks,
 		clipBuffers:        clipBuffers,
 		owner:              owner,
 		name:               name,

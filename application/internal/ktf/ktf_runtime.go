@@ -417,6 +417,7 @@ type Runtime struct {
 	wipicMediaClips        map[uint32]*ktfWIPICMediaClip
 	pendingMediaCallbacks  []ktfPendingMediaCallback
 	pendingNetCallbacks    []ktfPendingNetCallback
+	wipicSockets           map[uint32]ktfWIPICSocket
 	wipicSystemProperties  map[string]string
 	wipicFiles             map[uint32]*ktfFile
 	nextWIPICFile          uint32

@@ -1324,11 +1324,14 @@ func (r *Runtime) activateDueWIPICTimers() error {
 			return nil
 		}
 		r.pendingNetCallbacks = r.pendingNetCallbacks[1:]
-		task, err := r.NewTask(
-			pending.procedure,
-			[]uint32{pending.result, pending.parameter},
-			taskIndex,
-		)
+		if len(r.pendingNetCallbacks) == maxKTFStateEntries-1 {
+			r.retrySocketReadiness()
+		}
+		args := []uint32{pending.result, pending.parameter}
+		if pending.socket != 0 {
+			args = []uint32{pending.socket, pending.result, pending.parameter}
+		}
+		task, err := r.NewTask(pending.procedure, args, taskIndex)
 		if err != nil {
 			return fmt.Errorf(
 				"queue KTF WIPI-C network callback 0x%08x: %w",

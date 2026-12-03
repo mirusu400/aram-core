@@ -69,6 +69,9 @@ const (
 )
 
 func ktfWIPICHandler(table, slot int) ktfHostHandler {
+	if table == 0 && slot <= 5 {
+		return ktfWIPICNetUtility(slot)
+	}
 	if table == ktfWIPICMasterPhone && slot >= 1 && slot <= 6 {
 		return ktfWIPICSMSHandler(slot)
 	}
@@ -240,6 +243,8 @@ func ktfWIPICHandler(table, slot int) ktfHostHandler {
 			return ktfWIPICNetConnect
 		case 1:
 			return ktfWIPICNetClose
+		case 2, 3, 4, 5, 6, 13, 14, 30, 31, 32:
+			return ktfWIPICSocketCall(slot)
 		}
 	}
 	if table == ktfWIPICMasterMedia {
