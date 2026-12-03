@@ -44,6 +44,7 @@ type Machine struct {
 	imageSHA256            string
 	vm                     *skengine.VM
 	services               *shared.Services
+	hasSaveData            bool
 	owner                  shared.OwnerID
 	started                bool
 	midlet                 uint32

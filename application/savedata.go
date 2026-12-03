@@ -75,7 +75,8 @@ func (m *Machine) ExportSaveData() ([]byte, error) {
 	if m.raptor != nil {
 		envelope.JavaStorage = m.raptor.ExportJavaStorage()
 	}
-	if len(envelope.Storage.Files) == 0 &&
+	// An empty snapshot must replace any save this title previously exported or imported.
+	if !m.hasSaveData && len(envelope.Storage.Files) == 0 &&
 		len(envelope.Storage.Directories) == 0 &&
 		len(envelope.Storage.RecordStores) == 0 &&
 		(envelope.JavaStorage == nil ||
@@ -88,6 +89,7 @@ func (m *Machine) ExportSaveData() ([]byte, error) {
 	if err := gob.NewEncoder(&buffer).Encode(envelope); err != nil {
 		return nil, fmt.Errorf("encode save data: %w", err)
 	}
+	m.hasSaveData = true
 	return buffer.Bytes(), nil
 }
 
@@ -134,8 +136,11 @@ func (m *Machine) ImportSaveData(data []byte) error {
 		return err
 	}
 	if m.raptor != nil && envelope.JavaStorage != nil {
-		return m.raptor.ImportJavaStorage(*envelope.JavaStorage)
+		if err := m.raptor.ImportJavaStorage(*envelope.JavaStorage); err != nil {
+			return err
+		}
 	}
+	m.hasSaveData = true
 	return nil
 }
 

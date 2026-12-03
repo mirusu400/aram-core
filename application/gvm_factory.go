@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -365,6 +367,13 @@ type GVMDiagnosticBoundary struct {
 	Selector uint16
 }
 
+const maxGVMPendingKeys = 1024
+
+type gvmScheduledKey struct {
+	At  time.Duration
+	Key profile.KeyCode
+}
+
 type gvmMachine struct {
 	mu                     sync.Mutex
 	state                  machinecore.State
@@ -391,6 +400,7 @@ type gvmMachine struct {
 	width                  int32
 	height                 int32
 	orientation            gvmhost.DisplayOrientation
+	pendingKeys            []gvmScheduledKey
 	inputDispatches        uint64
 	lastInputCode          uint16
 	lastInputResult        cpu.Result
@@ -675,6 +685,7 @@ func (m *gvmMachine) resetVMLocked() error {
 		}
 	}
 	m.lastResult = cpu.Result{}
+	m.pendingKeys = nil
 	m.inputDispatches = 0
 	m.lastInputCode = 0
 	m.lastInputResult = cpu.Result{}
@@ -824,6 +835,7 @@ func (m *gvmMachine) Stop() error {
 		m.state = machinecore.StateFaulted
 		return fmt.Errorf("stop GVM audio: %w", err)
 	}
+	m.pendingKeys = nil
 	m.state = machinecore.StateStopped
 	return nil
 }
@@ -874,7 +886,28 @@ func (m *gvmMachine) StepFrame(ctx context.Context) error {
 				return nil
 			}
 		}
-		return m.advanceGVMAudioLocked(time.Second / 60)
+		remaining := time.Second / 60
+		for len(m.pendingKeys) > 0 {
+			next := m.pendingKeys[0]
+			delay := next.At - m.clock.Monotonic()
+			if delay > remaining {
+				break
+			}
+			if delay > 0 {
+				if err := m.advanceGVMAudioLocked(delay); err != nil {
+					return err
+				}
+				remaining -= delay
+			}
+			m.pendingKeys = m.pendingKeys[1:]
+			if err := m.dispatchGVMKeyLocked(ctx, next.Key); err != nil || m.state != machinecore.StateRunning {
+				return err
+			}
+		}
+		if remaining == 0 {
+			return nil
+		}
+		return m.advanceGVMAudioLocked(remaining)
 	}
 	if m.state != machinecore.StatePaused && m.state != machinecore.StateReady {
 		return fmt.Errorf("step frame from %s: %w", m.state, ErrInvalidState)
@@ -946,22 +979,29 @@ func (m *gvmMachine) QueueInput(event machinecore.InputEvent) error {
 	if !known {
 		return ErrGVMInputUnavailable
 	}
-	if key == profile.KeyEnd {
-		if !event.Pressed {
-			return nil
-		}
-		return m.endGVMScriptLocked()
-	}
-	guestCode, supported := gvmhost.SKTGuestCode(key)
-	if !supported {
+	if _, supported := gvmhost.SKTGuestCode(key); !supported && key != profile.KeyEnd {
 		return ErrGVMInputUnavailable
 	}
-	// The selected native path has an authenticated press callback at H+0x22.
-	// Its release path only clears host-side hit state and does not dispatch a
-	// guest callback, so releases are deliberately accepted as no-ops.
+	// The native input entry only receives key presses.
 	if !event.Pressed {
 		return nil
 	}
+	if event.At <= m.clock.Monotonic() {
+		return m.dispatchGVMKeyLocked(context.Background(), key)
+	}
+	if len(m.pendingKeys) >= maxGVMPendingKeys {
+		return fmt.Errorf("GVM input queue is full")
+	}
+	index := sort.Search(len(m.pendingKeys), func(i int) bool { return m.pendingKeys[i].At > event.At })
+	m.pendingKeys = slices.Insert(m.pendingKeys, index, gvmScheduledKey{At: event.At, Key: key})
+	return nil
+}
+
+func (m *gvmMachine) dispatchGVMKeyLocked(ctx context.Context, key profile.KeyCode) error {
+	if key == profile.KeyEnd {
+		return m.endGVMScriptLocked(ctx)
+	}
+	guestCode, _ := gvmhost.SKTGuestCode(key)
 	started, err := m.vm.BeginSymbolDispatch(0, guestCode, m.inputEntry)
 	if err != nil {
 		m.state = machinecore.StateFaulted
@@ -971,7 +1011,7 @@ func (m *gvmMachine) QueueInput(event machinecore.InputEvent) error {
 		m.lastResult = cpu.Result{Reason: cpu.StopExited, PC: uint32(m.vm.PC())}
 		return nil
 	}
-	if err := m.runOperationalLocked(context.Background(), -1); err != nil {
+	if err := m.runOperationalLocked(ctx, -1); err != nil {
 		return err
 	}
 	m.inputDispatches++
@@ -984,7 +1024,7 @@ func (m *gvmMachine) QueueInput(event machinecore.InputEvent) error {
 // input entry: it runs the script's end entry (header 0x1e, symbol 0
 // untouched), stops its timers and sound, and closes the script
 // (sub_4148F0, sub_41E420).
-func (m *gvmMachine) endGVMScriptLocked() error {
+func (m *gvmMachine) endGVMScriptLocked(ctx context.Context) error {
 	m.hostRequests.close = true
 	if m.endEntry == 0 {
 		return m.finishGVMCloseRequestLocked()
@@ -997,7 +1037,7 @@ func (m *gvmMachine) endGVMScriptLocked() error {
 	if !started {
 		return m.finishGVMCloseRequestLocked()
 	}
-	return m.runOperationalLocked(context.Background(), -1)
+	return m.runOperationalLocked(ctx, -1)
 }
 
 func (m *gvmMachine) Framebuffer() image.Image {

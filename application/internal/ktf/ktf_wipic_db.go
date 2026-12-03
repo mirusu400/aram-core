@@ -175,20 +175,8 @@ func ktfWIPICDBDeleteDataBase(
 	// 컴투스포춘골프3D drops a stale save this way and immediately reopens the
 	// same name with create set, so the backing record store has to go too or
 	// that reopen fails and the title never writes its defaults.
-	if serviceID := runtime.DatabaseServices[name]; serviceID != 0 {
-		if err := runtime.Services.Storage.DeleteRecordStore(
-			runtime.ServiceOwner,
-			serviceID,
-		); err != nil {
-			return ktfWIPICError, nil
-		}
-	}
-	delete(runtime.DatabaseServices, name)
-	delete(runtime.DatabaseStores, name)
-	for handle, open := range runtime.wipicDatabases {
-		if open == name {
-			delete(runtime.wipicDatabases, handle)
-		}
+	if err := runtime.deleteDatabase(name); err != nil {
+		return ktfWIPICError, nil
 	}
 	runtime.tracef("wipic_db_delete:%s", name)
 	return 0, nil
@@ -426,13 +414,7 @@ func ktfWIPICDBCount(
 	if store == nil {
 		return ktfWIPICErrorBadHandle, nil
 	}
-	count := uint32(0)
-	for _, record := range store.Records {
-		if record != nil {
-			count++
-		}
-	}
-	return count, nil
+	return store.liveRecordCount(), nil
 }
 
 func ktfWIPICDBRecordSize(

@@ -439,6 +439,10 @@ func (m *Machine) pumpWIPICallbacks(
 					callbacks = append(callbacks, callback)
 				}
 			}
+		case shared.EventSerialComplete:
+			if event.Name == "read" {
+				m.wipi.DeliverSerialRead(event.ServiceID)
+			}
 		case shared.EventNetworkReady:
 			// Async socket data arrived: wake a guest that armed a read
 			// callback and is waiting for a server reply (the connect reply

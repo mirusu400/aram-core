@@ -248,3 +248,56 @@ func TestImportSaveDataDropsUnsavedKTFDatabases(t *testing.T) {
 		)
 	}
 }
+
+func TestWIPILastFileDeletionSurvivesRelaunch(t *testing.T) {
+	m := newSyntheticMachine(t)
+	saved, err := m.ExportSaveData()
+	check(t, err)
+	if len(saved) != 0 {
+		t.Fatal("unused storage produced save data")
+	}
+	filename := wipiTestData(t, m, []byte("slot.dat\x00"))
+	fd := dispatchPublicAPI(t, m.wipi, "MC_fsOpen", filename, 8, 0).Low
+	if int32(fd) < 0 || dispatchPublicAPI(t, m.wipi, "MC_fsClose", fd).Low != 0 {
+		t.Fatal("could not create slot")
+	}
+	saved, err = m.ExportSaveData()
+	check(t, err)
+	next := newSyntheticMachine(t)
+	check(t, next.ImportSaveData(saved))
+	filename = wipiTestData(t, next, []byte("slot.dat\x00"))
+	if dispatchPublicAPI(t, next.wipi, "MC_fsRemove", filename, 0).Low != 0 {
+		t.Fatal("could not delete slot")
+	}
+	cleared, err := next.ExportSaveData()
+	check(t, err)
+	if len(cleared) == 0 {
+		t.Fatal("empty export would leave the previous slot on disk")
+	}
+	check(t, m.ImportSaveData(cleared))
+	if dispatchPublicAPI(t, m.wipi, "MC_fsIsExist", wipiTestData(t, m, []byte("slot.dat\x00")), 0).Low != ^uint32(11) {
+		t.Fatal("deleted slot restored")
+	}
+}
+
+func TestKTFEmptyRecordRemainsLiveAcrossRelaunch(t *testing.T) {
+	m := newSyntheticKTFMachine(t)
+	store := &ktfrt.Database{Name: "scores", RecordSize: 8, Records: [][]byte{nil, {}, []byte("A")}}
+	id, err := m.ktf.Services.Storage.CreateRecordStore(m.ktf.ServiceOwner, store.Name)
+	check(t, err)
+	check(t, m.ktf.Services.Storage.ReplaceRecords(m.ktf.ServiceOwner, id, 3, map[uint32][]byte{0: nil, 1: {}, 2: []byte("A")}))
+	m.ktf.DatabaseStores[store.Name] = store
+	m.ktf.DatabaseServices[store.Name] = id
+	saved, err := m.ExportSaveData()
+	check(t, err)
+	next := newSyntheticKTFMachine(t)
+	check(t, next.ImportSaveData(saved))
+	check(t, next.Reset(context.Background()))
+	var state bytes.Buffer
+	check(t, next.SaveState(&state))
+	check(t, next.LoadState(&state))
+	records := next.ktf.DatabaseStores[store.Name].Records
+	if len(records) != 3 || records[0] != nil || records[1] == nil || len(records[1]) != 0 || string(records[2]) != "A" {
+		t.Fatalf("restored record slots = %#v", records)
+	}
+}

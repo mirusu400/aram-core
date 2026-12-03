@@ -1,5 +1,7 @@
 package guest
 
+import "bytes"
+
 func CloneMap[K comparable, V any](source map[K]V) map[K]V {
 	result := make(map[K]V, len(source))
 	for key, value := range source {
@@ -19,7 +21,7 @@ func CloneSliceMap[K comparable, E any](source map[K][]E) map[K][]E {
 func CloneByteSlices(source [][]byte) [][]byte {
 	result := make([][]byte, len(source))
 	for index, value := range source {
-		result[index] = append([]byte(nil), value...)
+		result[index] = bytes.Clone(value)
 	}
 	return result
 }

@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"fmt"
 	"path"
 	"sort"
@@ -16,6 +17,8 @@ type PersistentRecordStoreState struct {
 	Name    string
 	NextID  uint32
 	Records []RecordState
+	// Gob drops the distinction between a live empty record and a nil KTF slot.
+	EmptyRecordIDs []uint32
 }
 
 // StoragePersistenceState contains only restart-persistent namespaces and
@@ -49,8 +52,11 @@ func (s *Storage) ExportPersistence() StoragePersistenceState {
 			NextID: store.NextID,
 		}
 		for _, record := range store.Records {
+			if record.Data != nil && len(record.Data) == 0 {
+				persistent.EmptyRecordIDs = append(persistent.EmptyRecordIDs, record.ID)
+			}
 			persistent.Records = append(persistent.Records, RecordState{
-				ID: record.ID, Data: cloneBytes(record.Data),
+				ID: record.ID, Data: bytes.Clone(record.Data),
 			})
 		}
 		state.RecordStores = append(state.RecordStores, persistent)
@@ -231,8 +237,15 @@ func (s *Storage) ImportPersistence(state StoragePersistenceState) error {
 				)
 			}
 			recordBytes += uint64(len(record.Data))
-			store.records[record.ID] = cloneBytes(record.Data)
+			store.records[record.ID] = bytes.Clone(record.Data)
 			previousRecord = record.ID
+		}
+		for i, id := range saved.EmptyRecordIDs {
+			record, ok := store.records[id]
+			if !ok || len(record) != 0 || (i > 0 && id <= saved.EmptyRecordIDs[i-1]) {
+				return fmt.Errorf("%w: invalid empty record ID %d", ErrInvalidState, id)
+			}
+			store.records[id] = []byte{}
 		}
 		key := recordStoreKey(saved.Owner, name)
 		if candidate.recordNames[key] != 0 {

@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"fmt"
 	"math"
 	"sort"
@@ -102,7 +103,7 @@ func (s *Storage) AddRecord(owner OwnerID, id ServiceID, data []byte) (uint32, e
 	}
 	recordID := store.nextID
 	store.nextID++
-	store.records[recordID] = cloneBytes(data)
+	store.records[recordID] = bytes.Clone(data)
 	return recordID, nil
 }
 
@@ -115,7 +116,7 @@ func (s *Storage) Record(owner OwnerID, id ServiceID, recordID uint32) ([]byte, 
 	if !ok {
 		return nil, fmt.Errorf("%w: record %d", ErrNotFound, recordID)
 	}
-	return cloneBytes(data), nil
+	return bytes.Clone(data), nil
 }
 
 func (s *Storage) SetRecord(owner OwnerID, id ServiceID, recordID uint32, data []byte) error {
@@ -130,7 +131,7 @@ func (s *Storage) SetRecord(owner OwnerID, id ServiceID, recordID uint32, data [
 	if err := s.checkRecordResize(store, uint64(len(current)), uint64(len(data))); err != nil {
 		return err
 	}
-	store.records[recordID] = cloneBytes(data)
+	store.records[recordID] = bytes.Clone(data)
 	return nil
 }
 
@@ -191,7 +192,7 @@ func (s *Storage) ReplaceRecords(
 		if total > s.limits.MaxRecordBytes {
 			return fmt.Errorf("%w: record store byte quota", ErrLimitExceeded)
 		}
-		candidate[recordID] = cloneBytes(data)
+		candidate[recordID] = bytes.Clone(data)
 	}
 	store.nextID = nextID
 	store.records = candidate

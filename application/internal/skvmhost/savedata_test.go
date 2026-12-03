@@ -50,6 +50,41 @@ func TestSKVMSaveDataRoundTripsRecordStoresAcrossOwners(t *testing.T) {
 	}
 }
 
+func TestSKVMLastStoreDeletionSurvivesRelaunch(t *testing.T) {
+	source := newSKVMSaveDataTestMachine(t, false)
+	if data, err := source.ExportSaveData(); err != nil || len(data) != 0 {
+		t.Fatalf("first launch returned %d bytes, err %v", len(data), err)
+	}
+	if _, err := source.services.Storage.CreateRecordStore(source.owner, "progress"); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := source.ExportSaveData()
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := newSKVMSaveDataTestMachine(t, true)
+	if err := target.ImportSaveData(saved); err != nil {
+		t.Fatal(err)
+	}
+	id, err := target.services.Storage.OpenRecordStore(target.owner, "progress")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := target.services.Storage.DeleteRecordStore(target.owner, id); err != nil {
+		t.Fatal(err)
+	}
+	cleared, err := target.ExportSaveData()
+	if err != nil || len(cleared) == 0 {
+		t.Fatalf("cleared storage returned %d bytes, err %v", len(cleared), err)
+	}
+	if err := source.ImportSaveData(cleared); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := source.services.Storage.OpenRecordStore(source.owner, "progress"); err == nil {
+		t.Fatal("deleted store survived relaunch")
+	}
+}
+
 func TestSKVMSaveDataRejectsRunningMachine(t *testing.T) {
 	machine := newSKVMSaveDataTestMachine(t, false)
 	machine.state = machinecore.StateRunning

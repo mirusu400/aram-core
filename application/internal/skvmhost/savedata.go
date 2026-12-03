@@ -42,7 +42,8 @@ func (m *Machine) ExportSaveData() ([]byte, error) {
 			)
 		}
 	}
-	if len(persistence.Directories) == 0 &&
+	// Write an empty snapshot when clearing an existing save.
+	if !m.hasSaveData && len(persistence.Directories) == 0 &&
 		len(persistence.Files) == 0 &&
 		len(persistence.RecordStores) == 0 {
 		return nil, nil
@@ -54,6 +55,7 @@ func (m *Machine) ExportSaveData() ([]byte, error) {
 	}); err != nil {
 		return nil, fmt.Errorf("encode SKVM save data: %w", err)
 	}
+	m.hasSaveData = true
 	return output.Bytes(), nil
 }
 
@@ -87,5 +89,6 @@ func (m *Machine) ImportSaveData(data []byte) error {
 	if err := m.services.Storage.ImportPersistence(envelope.Storage); err != nil {
 		return fmt.Errorf("import SKVM save data: %w", err)
 	}
+	m.hasSaveData = true
 	return nil
 }

@@ -355,6 +355,7 @@ type Machine struct {
 	presentation           framePresentationCache
 	input                  []machinecore.InputEvent
 	closed                 bool
+	hasSaveData            bool
 	audioGeneration        uint64
 	audioGenerationPending bool
 	audioSampleRate        int

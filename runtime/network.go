@@ -639,6 +639,15 @@ func (n *Network) InjectSerialRead(
 	return nil
 }
 
+// SerialAvailable returns the number of unread bytes in the port's receive buffer.
+func (n *Network) SerialAvailable(owner OwnerID, id ServiceID) (uint64, error) {
+	port, err := n.serialPort(owner, id)
+	if err != nil {
+		return 0, err
+	}
+	return uint64(len(port.readData)), nil
+}
+
 func (n *Network) SerialRead(owner OwnerID, id ServiceID, size uint64) ([]byte, error) {
 	port, err := n.serialPort(owner, id)
 	if err != nil {

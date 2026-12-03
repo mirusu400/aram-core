@@ -83,6 +83,7 @@ func (m *gvmMachine) finishGVMCloseRequestLocked() error {
 		m.state = machinecore.StateFaulted
 		return fmt.Errorf("stop GVM audio: %w", err)
 	}
+	m.pendingKeys = nil
 	m.state = machinecore.StateStopped
 	return nil
 }

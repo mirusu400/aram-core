@@ -1,6 +1,7 @@
 package ktf
 
 import (
+	"bytes"
 	"fmt"
 	"github.com/mirusu400/aram-core/cpu"
 	"image"
@@ -137,7 +138,7 @@ func (r *Runtime) CapturePersistentState() (ktfPersistentState, error) {
 					record.ID,
 				)
 			}
-			clone.Records[index] = append([]byte(nil), record.Data...)
+			clone.Records[index] = bytes.Clone(record.Data)
 		}
 		state.DatabaseStores[saved.Name] = clone
 	}

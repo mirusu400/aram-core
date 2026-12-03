@@ -2,6 +2,7 @@ package wipi
 
 import (
 	"github.com/mirusu400/aram-core/application/internal/guest"
+	shared "github.com/mirusu400/aram-core/runtime"
 )
 
 func (r *Runtime) dispatchSerial(name string) (guest.WIPIReturn, bool, error) {
@@ -89,38 +90,27 @@ func (r *Runtime) dispatchSerial(name string) (guest.WIPIReturn, bool, error) {
 		if port == nil || length < 0 {
 			return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 		}
-		count := min(len(port.Data), int(length))
-		data, serviceErr := r.Services.Network.SerialRead(
-			r.ServiceOwner,
-			r.serialServices[port.descriptor],
-			uint64(count),
-		)
-		if serviceErr != nil {
+		data, err := r.Services.Network.SerialRead(r.ServiceOwner, r.serialServices[port.descriptor], uint64(length))
+		if err != nil {
 			return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 		}
-		if len(data) != count {
-			data = append([]byte(nil), port.Data[:count]...)
+		// Older states may have unread bytes only in the adapter mirror.
+		if mirrored := min(len(port.Data), int(length)); len(data) < mirrored {
+			data = port.Data[:mirrored]
 		}
 		if err := r.CPU.WriteMemory(args[1], data); err != nil {
 			return guest.WIPIReturn{}, true, err
 		}
+		count := min(len(data), len(port.Data))
 		port.Data = append(port.Data[:0], port.Data[count:]...)
-		return guest.WIPIReturn{Low: uint32(count)}, true, nil
+		return guest.WIPIReturn{Low: uint32(len(data))}, true, nil
 	case "MC_srlSetReadCB":
 		port := r.serialPorts[int32(args[0])]
 		if port == nil {
 			return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 		}
 		port.readCallback, port.readParameter = args[1], args[2]
-		if len(port.Data) != 0 && port.readCallback != 0 {
-			r.EnqueueCallback(
-				port.readCallback,
-				uint32(port.descriptor),
-				0,
-				port.readParameter,
-			)
-			port.readCallback, port.readParameter = 0, 0
-		}
+		r.notifySerialRead(port, r.serialServices[port.descriptor])
 		return guest.WIPIReturn{}, true, nil
 	case "MC_srlSetWriteCB":
 		port := r.serialPorts[int32(args[0])]
@@ -141,4 +131,26 @@ func (r *Runtime) dispatchSerial(name string) (guest.WIPIReturn, bool, error) {
 	default:
 		return guest.WIPIReturn{}, false, nil
 	}
+}
+
+// DeliverSerialRead wakes the guest waiting on this port when received bytes remain unread.
+func (r *Runtime) DeliverSerialRead(id shared.ServiceID) {
+	for descriptor, serviceID := range r.serialServices {
+		if serviceID == id {
+			r.notifySerialRead(r.serialPorts[descriptor], id)
+			return
+		}
+	}
+}
+
+func (r *Runtime) notifySerialRead(port *wipiSerialPort, id shared.ServiceID) {
+	if port == nil || port.readCallback == 0 {
+		return
+	}
+	available, err := r.Services.Network.SerialAvailable(r.ServiceOwner, id)
+	if err != nil || (available == 0 && len(port.Data) == 0) {
+		return
+	}
+	r.EnqueueCallback(port.readCallback, uint32(port.descriptor), 0, port.readParameter)
+	port.readCallback, port.readParameter = 0, 0
 }

@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"testing"
+	"time"
 
 	machinecore "github.com/mirusu400/aram-core/core"
 	shared "github.com/mirusu400/aram-core/runtime"
@@ -269,11 +270,20 @@ func TestGVMStateKeepsPalettePhase(t *testing.T) {
 	if err := machine.SaveState(&saved); err != nil {
 		t.Fatal(err)
 	}
+	if v := binary.LittleEndian.Uint32(saved.Bytes()[len(gvmMachineStateMagic):]); v != gvmMachineStateVersion2 {
+		t.Fatalf("state without pending keys has version %d", v)
+	}
+	check(t, machine.Resume())
+	check(t, machine.QueueInput(machinecore.InputEvent{Control: "end", Pressed: true, At: time.Hour}))
+	check(t, machine.Pause())
 	if err := machine.display.SetGVMPalettePhase(4); err != nil {
 		t.Fatal(err)
 	}
 	if err := machine.LoadState(bytes.NewReader(saved.Bytes())); err != nil {
 		t.Fatal(err)
+	}
+	if len(machine.pendingKeys) != 0 {
+		t.Fatal("loading a version 2 state kept a later key press")
 	}
 	if phase := machine.display.Snapshot().Phase; phase != 1 {
 		t.Fatalf("restored palette phase %d, want 1", phase)
@@ -289,7 +299,8 @@ func TestGVMStateLoadsVersion1(t *testing.T) {
 	if err := machine.SaveState(&saved); err != nil {
 		t.Fatal(err)
 	}
-	current, err := machine.parseGVMState(saved.Bytes())
+	decoded, err := machine.parseGVMState(saved.Bytes())
+	current := decoded.Machine
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -323,7 +334,48 @@ func TestGVMStateLoadsVersion1(t *testing.T) {
 	if err := machine.Pause(); err != nil {
 		t.Fatal(err)
 	}
-	if err := machine.LoadState(bytes.NewReader(encodeGVMStateForTest(t, machine, 3, current))); err == nil {
+	if err := machine.LoadState(bytes.NewReader(encodeGVMStateForTest(t, machine, gvmMachineStateVersion+1, current))); err == nil {
 		t.Fatal("unknown state version loaded")
+	}
+}
+
+func TestGVMFutureKeysSurvivePauseAndRestore(t *testing.T) {
+	ctx := context.Background()
+	data := gvmEntryArchive(t, map[int][]byte{0x1c: {0xff}, 0x22: {0xff}}, 16, "unused")
+	m := newOperationalFixture(t, data)
+	defer m.Close()
+	m.source.SHA256 = fmt.Sprintf("%x", sha256.Sum256(data))
+	check(t, m.Start(ctx))
+	queue := func(key string, at time.Duration) {
+		t.Helper()
+		check(t, m.QueueInput(machinecore.InputEvent{Control: key, Pressed: true, At: at}))
+	}
+	queue("end", 55*time.Millisecond)
+	queue("send", 30*time.Millisecond)
+	queue("num1", 30*time.Millisecond)
+	if m.State() != machinecore.StateRunning || m.inputDispatches != 0 {
+		t.Fatal("future keys were delivered immediately")
+	}
+	check(t, m.StepFrame(ctx))
+	check(t, m.Pause())
+	var saved bytes.Buffer
+	check(t, m.SaveState(&saved))
+	for pass := 0; pass < 2; pass++ {
+		if pass == 1 {
+			check(t, m.LoadState(bytes.NewReader(saved.Bytes())))
+		}
+		check(t, m.Resume())
+		check(t, m.StepFrame(ctx))
+		if m.inputDispatches != 2 || m.lastInputCode != 1 {
+			t.Fatalf("equal-time keys: count=%d last=%d", m.inputDispatches, m.lastInputCode)
+		}
+		check(t, m.StepFrame(ctx))
+		if m.State() != machinecore.StateRunning {
+			t.Fatal("early END")
+		}
+		check(t, m.StepFrame(ctx))
+		if m.State() != machinecore.StateStopped {
+			t.Fatal("scheduled END missing")
+		}
 	}
 }

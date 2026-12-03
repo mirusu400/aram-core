@@ -22,8 +22,14 @@ func (r *Runtime) handleDataBaseMethod(
 	name, descriptor string,
 ) (uint32, error) {
 	switch name + descriptor {
-	case "<init>(Ljavax/microedition/rms/RecordStore;)V",
-		"closeDataBase()V":
+	case "<init>(Ljavax/microedition/rms/RecordStore;)V":
+		return 0, nil
+	case "closeDataBase()V":
+		instance, err := r.parameter(1)
+		if err != nil {
+			return 0, err
+		}
+		delete(r.databases, instance)
 		return 0, nil
 	case "openDataBase(Ljava/lang/String;IZ)Lorg/kwis/msp/db/DataBase;",
 		"openDataBase(Ljava/lang/String;IZI)Lorg/kwis/msp/db/DataBase;":
@@ -91,7 +97,7 @@ func (r *Runtime) handleDataBaseMethod(
 		if err != nil {
 			return 0, err
 		}
-		return uint32(len(store.Records)), nil
+		return store.liveRecordCount(), nil
 	case "insertRecord([B)I":
 		store, err := r.databaseParameter(1)
 		if err != nil {
@@ -251,17 +257,7 @@ func (r *Runtime) handleDataBaseMethod(
 			return 0, err
 		}
 		databaseName := r.javaText(nameAddress)
-		if serviceID := r.DatabaseServices[databaseName]; serviceID != 0 {
-			if err := r.Services.Storage.DeleteRecordStore(
-				r.ServiceOwner,
-				serviceID,
-			); err != nil {
-				return 0, err
-			}
-			delete(r.DatabaseServices, databaseName)
-		}
-		delete(r.DatabaseStores, databaseName)
-		return 0, nil
+		return 0, r.deleteDatabase(databaseName)
 	case "deleteRecord(I)V":
 		store, err := r.databaseParameter(1)
 		if err != nil {
@@ -594,6 +590,37 @@ func (r *Runtime) handleDataComparatorMethod(
 	default:
 		return 0, nil
 	}
+}
+
+func (store *Database) liveRecordCount() uint32 {
+	var count uint32
+	for _, record := range store.Records {
+		if record != nil {
+			count++
+		}
+	}
+	return count
+}
+
+func (r *Runtime) deleteDatabase(name string) error {
+	if id := r.DatabaseServices[name]; id != 0 {
+		if err := r.Services.Storage.DeleteRecordStore(r.ServiceOwner, id); err != nil {
+			return err
+		}
+	}
+	delete(r.DatabaseServices, name)
+	delete(r.DatabaseStores, name)
+	for instance, store := range r.databases {
+		if store.Name == name {
+			delete(r.databases, instance)
+		}
+	}
+	for handle, open := range r.wipicDatabases {
+		if open == name {
+			delete(r.wipicDatabases, handle)
+		}
+	}
+	return nil
 }
 
 func (r *Runtime) syncKTFDatabase(store *Database) error {

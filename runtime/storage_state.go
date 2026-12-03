@@ -1,6 +1,7 @@
 package runtime
 
 import (
+	"bytes"
 	"fmt"
 	"path"
 	"sort"
@@ -75,7 +76,7 @@ func (s *Storage) Snapshot() StorageState {
 		for _, recordID := range recordIDs {
 			saved.Records = append(saved.Records, RecordState{
 				ID:   recordID,
-				Data: cloneBytes(store.records[recordID]),
+				Data: bytes.Clone(store.records[recordID]),
 			})
 		}
 		state.RecordStores = append(state.RecordStores, saved)
@@ -219,7 +220,7 @@ func (s *Storage) Restore(state StorageState) error {
 				return fmt.Errorf("%w: record store exceeds byte quota", ErrInvalidState)
 			}
 			recordBytes += dataSize
-			store.records[record.ID] = cloneBytes(record.Data)
+			store.records[record.ID] = bytes.Clone(record.Data)
 			previousRecordID = record.ID
 		}
 		candidate.recordStores[saved.ID] = store
