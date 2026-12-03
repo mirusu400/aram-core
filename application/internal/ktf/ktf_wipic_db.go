@@ -42,11 +42,12 @@ const ktfWIPICDBRecordLimit = 65536
 // A record id is the record's index plus one. Zero stays free so a title that
 // treats it as "no record" still behaves, and the on-disk store keeps the
 // index-based layout the Java org/kwis/msp/db/DataBase surface already writes.
-func ktfWIPICDBRecordIndex(recordID uint32) (int, bool) {
-	if recordID == 0 || recordID > ktfWIPICDBRecordLimit {
+func (store *Database) wipicRecordIndex(recordID uint32) (int, bool) {
+	if recordID == 0 || recordID > ktfWIPICDBRecordLimit || int(recordID) > len(store.Records) {
 		return 0, false
 	}
-	return int(recordID - 1), true
+	index := int(recordID - 1)
+	return index, store.Records[index] != nil
 }
 
 func (r *Runtime) wipicDatabaseName(address uint32) (string, error) {
@@ -243,8 +244,8 @@ func ktfWIPICDBSelect(
 	if err != nil {
 		return ktfWIPICErrorInvalid, err
 	}
-	index, ok := ktfWIPICDBRecordIndex(recordID)
-	if !ok || index >= len(store.Records) {
+	index, ok := store.wipicRecordIndex(recordID)
+	if !ok {
 		return ktfWIPICErrorNoEntry, nil
 	}
 	output, err := runtime.parameter(2)
@@ -286,8 +287,8 @@ func ktfWIPICDBUpdate(
 	if err != nil {
 		return ktfWIPICErrorInvalid, err
 	}
-	index, ok := ktfWIPICDBRecordIndex(recordID)
-	if !ok || index >= len(store.Records) {
+	index, ok := store.wipicRecordIndex(recordID)
+	if !ok {
 		return ktfWIPICErrorNoEntry, nil
 	}
 	data, present, err := runtime.wipicDatabaseInput(2, 3)
@@ -322,8 +323,8 @@ func ktfWIPICDBDeleteRecord(
 	if err != nil {
 		return ktfWIPICErrorInvalid, err
 	}
-	index, ok := ktfWIPICDBRecordIndex(recordID)
-	if !ok || index >= len(store.Records) {
+	index, ok := store.wipicRecordIndex(recordID)
+	if !ok {
 		return ktfWIPICErrorNoEntry, nil
 	}
 	// A deleted record keeps its slot so every other record id a title is

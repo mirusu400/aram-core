@@ -503,6 +503,7 @@ func snapshotNative(
 	case *timerTaskState:
 		return nativeState{
 			Kind: "timer-task", Service: state.timer, Flag: state.cancelled,
+			Long: state.catchUpPeriod, Offset: state.catchUpNext,
 		}, nil
 	default:
 		return nativeState{}, fmt.Errorf("unsupported native state %T", native)
@@ -1186,8 +1187,12 @@ func restoreNative(saved nativeState) (any, nativeLink, error) {
 			timers: append([]shared.ServiceID(nil), saved.Services...),
 		}, nativeLink{}, nil
 	case "timer-task":
+		if saved.Long < 0 || saved.Long > math.MaxInt64/int64(time.Millisecond) || saved.Offset < 0 ||
+			(saved.Long == 0 && saved.Offset != 0) || (saved.Long > 0 && (saved.Service == 0 || saved.Flag)) {
+			return nil, nativeLink{}, fmt.Errorf("invalid fixed-rate timer state")
+		}
 		return &timerTaskState{
-			timer: saved.Service, cancelled: saved.Flag,
+			timer: saved.Service, cancelled: saved.Flag, catchUpPeriod: saved.Long, catchUpNext: saved.Offset,
 		}, nativeLink{}, nil
 	default:
 		return nil, nativeLink{}, fmt.Errorf("unknown native kind %q", saved.Kind)

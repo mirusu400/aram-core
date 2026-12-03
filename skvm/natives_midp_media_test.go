@@ -2,6 +2,8 @@ package skvm
 
 import (
 	"context"
+	"encoding/binary"
+	"math"
 	"testing"
 	"time"
 
@@ -103,5 +105,40 @@ func TestMIDPToneSequenceRendersBlocksRepeatsAndSilence(t *testing.T) {
 		if sample != 0 {
 			t.Fatal("SILENCE event produced non-zero PCM")
 		}
+	}
+}
+
+func TestMIDPPlayerSeekClampsToDecodedDuration(t *testing.T) {
+	vm, err := New(nil)
+	check(t, err)
+	wav := synthesizeToneWAV(69, 100, 80)
+	// Use a duration ending between two whole microseconds.
+	binary.LittleEndian.PutUint32(wav[24:28], 11025)
+	binary.LittleEndian.PutUint32(wav[28:32], 11025*2)
+	value, _, err := vm.newMIDPPlayer("audio/wav", wav)
+	check(t, err)
+	player := mustReference(t, value)
+	const class = "javax/microedition/media/Player"
+	invokeTestNative(t, vm, class, "prefetch", "()V", player)
+	duration, err := invokeTestNative(t, vm, class, "getDuration", "()J", player).Long()
+	check(t, err)
+	if duration <= 0 {
+		t.Fatalf("WAV duration = %d", duration)
+	}
+	for _, requested := range []int64{-1, duration / 2, duration + 1000, math.MaxInt64} {
+		want := min(max(requested, 0), duration)
+		got, err := invokeTestNative(t, vm, class, "setMediaTime", "(J)J", player, LongValue(requested)).Long()
+		check(t, err)
+		position, err := invokeTestNative(t, vm, class, "getMediaTime", "()J", player).Long()
+		check(t, err)
+		if got != want || position != want {
+			t.Fatalf("seek(%d) = %d, cursor %d, want %d", requested, got, position, want)
+		}
+	}
+	invokeTestNative(t, vm, class, "start", "()V", player)
+	restarted, err := invokeTestNative(t, vm, class, "getMediaTime", "()J", player).Long()
+	check(t, err)
+	if restarted != 0 {
+		t.Fatalf("starting at the end resumed at %d instead of rewinding", restarted)
 	}
 }

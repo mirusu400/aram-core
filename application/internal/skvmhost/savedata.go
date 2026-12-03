@@ -9,6 +9,7 @@ import (
 	"github.com/mirusu400/aram-core/application/internal/guest"
 	machinecore "github.com/mirusu400/aram-core/core"
 	shared "github.com/mirusu400/aram-core/runtime"
+	skengine "github.com/mirusu400/aram-core/skvm"
 )
 
 const skvmSaveDataMagic = "ARAMSKVMSAVE"
@@ -16,6 +17,7 @@ const skvmSaveDataMagic = "ARAMSKVMSAVE"
 type skvmSaveDataEnvelope struct {
 	Magic   string
 	Storage shared.StoragePersistenceState
+	RMS     []skengine.RecordStoreMetadata
 }
 
 // ExportSaveData serializes the writable files and Java RMS record stores that
@@ -31,8 +33,8 @@ func (m *Machine) ExportSaveData() ([]byte, error) {
 	default:
 		return nil, fmt.Errorf("export SKVM save data from %s: %w", m.state, guest.ErrInvalidState)
 	}
-	persistence := m.services.Storage.ExportPersistence()
-	for _, store := range persistence.RecordStores {
+	persistence := m.vm.ExportPersistence()
+	for _, store := range persistence.Storage.RecordStores {
 		if store.Owner != m.owner {
 			return nil, fmt.Errorf(
 				"export SKVM save data: record store %q belongs to owner %d, want %d",
@@ -43,15 +45,16 @@ func (m *Machine) ExportSaveData() ([]byte, error) {
 		}
 	}
 	// Write an empty snapshot when clearing an existing save.
-	if !m.hasSaveData && len(persistence.Directories) == 0 &&
-		len(persistence.Files) == 0 &&
-		len(persistence.RecordStores) == 0 {
+	if !m.hasSaveData && len(persistence.Storage.Directories) == 0 &&
+		len(persistence.Storage.Files) == 0 &&
+		len(persistence.Storage.RecordStores) == 0 {
 		return nil, nil
 	}
 	var output bytes.Buffer
 	if err := gob.NewEncoder(&output).Encode(skvmSaveDataEnvelope{
 		Magic:   skvmSaveDataMagic,
-		Storage: persistence,
+		Storage: persistence.Storage,
+		RMS:     persistence.RMS,
 	}); err != nil {
 		return nil, fmt.Errorf("encode SKVM save data: %w", err)
 	}
@@ -86,7 +89,7 @@ func (m *Machine) ImportSaveData(data []byte) error {
 	for index := range envelope.Storage.RecordStores {
 		envelope.Storage.RecordStores[index].Owner = m.owner
 	}
-	if err := m.services.Storage.ImportPersistence(envelope.Storage); err != nil {
+	if err := m.vm.ImportPersistence(skengine.PersistentStorage{Storage: envelope.Storage, RMS: envelope.RMS}); err != nil {
 		return fmt.Errorf("import SKVM save data: %w", err)
 	}
 	m.hasSaveData = true

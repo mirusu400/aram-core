@@ -4,6 +4,8 @@ import (
 	"context"
 	"testing"
 	"time"
+
+	shared "github.com/mirusu400/aram-core/runtime"
 )
 
 func TestMIDPTimerDateOverloadsAndScheduledTime(t *testing.T) {
@@ -130,5 +132,49 @@ func TestMIDPLegacyCancelledTimersReapAtCapacity(t *testing.T) {
 	check(t, err)
 	if got := len(ownerState.timers); got != 1 {
 		t.Fatalf("reaped owner entries = %d, want 1", got)
+	}
+}
+
+func TestMIDPPastFixedRateDatePreservesCallbackCountAndPhase(t *testing.T) {
+	// Tick.run increments the synthetic class's first static field.
+	tick := kwisTestClass(t, "Tick", "java/util/TimerTask", kwisTestMethod{
+		"run", "()V", 1, []byte{0xb2, 0, kwisTestFirst, 0x04, 0x60, 0xb3, 0, kwisTestFirst, 0xb1},
+	})
+	limits := shared.DefaultLimits()
+	limits.MaxEvents = 2
+	services, err := shared.NewServices(shared.Config{Limits: limits})
+	check(t, err)
+	vm, err := NewWithServices(map[string][]byte{"Tick": tick}, services, 1)
+	check(t, err)
+	timer := vm.NewObject("java/util/Timer", nil)
+	task := vm.NewObject("Tick", nil)
+	invokeTestNative(t, vm, "java/util/Timer", "<init>", "()V", timer)
+	invokeTestNative(t, vm, "java/util/TimerTask", "<init>", "()V", task)
+	start := vm.services.Clock.WallMillis() - 250
+	when := vm.NewObject("java/util/Date", &dateState{millis: start})
+	invokeTestNative(t, vm, "java/util/Timer", "scheduleAtFixedRate", "(Ljava/util/TimerTask;Ljava/util/Date;J)V", timer,
+		ReferenceValue(task), ReferenceValue(when), LongValue(100))
+	saved, err := vm.MarshalBinary()
+	check(t, err)
+	check(t, vm.UnmarshalBinary(saved))
+	for _, tc := range []struct {
+		step  time.Duration
+		calls int32
+	}{
+		{0, 2}, {0, 3}, {49 * time.Millisecond, 3}, {time.Millisecond, 4},
+	} {
+		check(t, vm.Advance(t.Context(), tc.step, nil))
+		got := mustInt(t, vm.classes["Tick"].static[fieldStorageKey("Tick", "first", "I")])
+		last, err := invokeTestNative(t, vm, "java/util/TimerTask", "scheduledExecutionTime", "()J", task).Long()
+		check(t, err)
+		if got != tc.calls || last != start+int64(tc.calls-1)*100 {
+			t.Fatalf("after %s: run count %d, last deadline %+d ms from start", tc.step, got, last-start)
+		}
+		if got == 2 {
+			// Resume the remaining overdue callback in a fresh service graph.
+			saved, err := vm.MarshalBinary()
+			check(t, err)
+			check(t, vm.UnmarshalBinary(saved))
+		}
 	}
 }

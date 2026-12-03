@@ -630,6 +630,8 @@ func (vm *VM) installTimeNatives() {
 	)
 }
 
+const timerScheduledWall = "\x00aram-timer-scheduled-wall"
+
 func (vm *VM) installTimerNatives() {
 	vm.RegisterNative("java/util/Timer", "<init>", "()V", func(
 		_ context.Context,
@@ -703,7 +705,32 @@ func (vm *VM) installTimerNatives() {
 			if err != nil {
 				return Value{}, false, err
 			}
-			delay := max(int64(0), date.millis-vm.services.Clock.WallMillis())
+			wall := vm.services.Clock.WallMillis()
+			if date.millis < 0 || (wall < 0 && date.millis > math.MaxInt64+wall) {
+				return Value{}, false, vm.newThrowable("java/lang/IllegalArgumentException", "invalid timer date")
+			}
+			if method.name == "scheduleAtFixedRate" && date.millis < wall {
+				period, err := args[2].Long()
+				if err != nil {
+					return Value{}, false, err
+				}
+				if period <= 0 || period > math.MaxInt64/int64(time.Millisecond) {
+					return Value{}, false, vm.newThrowable("java/lang/IllegalArgumentException", "invalid timer period")
+				}
+				// Arm one wakeup. The first dispatch delivers elapsed periods before
+				// switching to the regular periodic service on the original phase.
+				result, hasResult, err := nativeTimerScheduleOnce(ctx, vm, receiver, []Value{args[0], LongValue(0)})
+				if err == nil {
+					ref, _ := args[0].Reference()
+					object, _ := vm.Object(ref)
+					task := object.Native.(*timerTaskState)
+					task.catchUpPeriod = period
+					task.catchUpNext = date.millis
+					object.Fields[timerScheduledWall] = LongValue(date.millis)
+				}
+				return result, hasResult, err
+			}
+			delay := max(int64(0), date.millis-wall)
 			if !method.periodic {
 				return nativeTimerScheduleOnce(ctx, vm, receiver, []Value{args[0], LongValue(delay)})
 			}
@@ -739,7 +766,7 @@ func (vm *VM) installTimerNatives() {
 				if getErr != nil {
 					return Value{}, false, getErr
 				}
-				wasActive = timer.Active
+				wasActive = timer.Active || state.catchUpPeriod != 0
 				if err := vm.retireTimerTask(receiver, state); err != nil {
 					return Value{}, false, err
 				}
@@ -756,7 +783,7 @@ func (vm *VM) installTimerNatives() {
 			return Value{}, false, err
 		}
 		object, _ := vm.Object(receiver)
-		value, ok := object.Fields["\x00aram-timer-scheduled-wall"]
+		value, ok := object.Fields[timerScheduledWall]
 		if !ok {
 			return LongValue(0), true, nil
 		}
@@ -853,10 +880,49 @@ func nativeTimerSchedule(
 	}
 	task.timer = id
 	taskObject, _ := vm.Object(taskReference)
-	taskObject.Fields["\x00aram-timer-scheduled-wall"] = LongValue(vm.services.Clock.WallMillis() + delay)
+	taskObject.Fields[timerScheduledWall] = LongValue(vm.services.Clock.WallMillis() + delay)
 	taskObject.Fields["\x00aram-timer-owner"] = ReferenceValue(receiver)
 	timer.timers = append(timer.timers, id)
 	return Value{}, false, nil
+}
+
+// Dispatch past fixed-rate deadlines in bounded batches. Only one alarm occupies
+// the shared queue, even when the first Date predates the virtual clock's epoch.
+func (vm *VM) catchUpTimer(ctx context.Context, ref uint32, task *timerTaskState) error {
+	object, _ := vm.Object(ref)
+	next, period := task.catchUpNext, task.catchUpPeriod
+	wall := vm.services.Clock.WallMillis()
+	now := vm.services.Clock.Monotonic()
+	for i := uint32(0); next <= wall && i < vm.services.Config.Limits.MaxEvents; i++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		object.Fields[timerScheduledWall] = LongValue(next)
+		if _, _, err := vm.InvokeVirtual(ctx, ref, "run", "()V"); err != nil && !errors.Is(err, ErrMethodNotFound) {
+			if err := vm.absorbUncaught("TimerTask.run", err); err != nil {
+				return err
+			}
+		}
+		if task.cancelled {
+			return nil
+		}
+		if next > math.MaxInt64-period {
+			return vm.retireTimerTask(ref, task)
+		}
+		next += period
+	}
+	if next <= wall {
+		task.catchUpNext = next
+		return vm.services.Timers.Set(task.timer, vm.serviceOwner, now, 0, int64(ref))
+	}
+	// A host wall-clock adjustment can put the next deadline outside the
+	// representable monotonic range. Never wrap it into an immediate wakeup.
+	delay := uint64(next) - uint64(wall)
+	if delay > uint64((time.Duration(math.MaxInt64)-now)/time.Millisecond) {
+		return vm.retireTimerTask(ref, task)
+	}
+	task.catchUpPeriod, task.catchUpNext = 0, 0
+	return vm.services.Timers.Set(task.timer, vm.serviceOwner, now+time.Duration(delay)*time.Millisecond, time.Duration(period)*time.Millisecond, int64(ref))
 }
 
 // A completed or cancelled task keeps its scheduledExecutionTime but no longer
@@ -870,6 +936,7 @@ func (vm *VM) retireTimerTask(taskReference uint32, task *timerTaskState) error 
 		return err
 	}
 	task.timer = 0
+	task.catchUpPeriod, task.catchUpNext = 0, 0
 	task.cancelled = true // A TimerTask cannot be scheduled a second time.
 	object, _ := vm.Object(taskReference)
 	ownerValue := object.Fields["\x00aram-timer-owner"]

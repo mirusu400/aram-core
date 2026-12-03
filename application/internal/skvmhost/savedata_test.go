@@ -1,10 +1,13 @@
 package skvmhost
 
 import (
+	"bytes"
+	"encoding/gob"
 	"testing"
 
 	machinecore "github.com/mirusu400/aram-core/core"
 	shared "github.com/mirusu400/aram-core/runtime"
+	skengine "github.com/mirusu400/aram-core/skvm"
 )
 
 func TestSKVMSaveDataRoundTripsRecordStoresAcrossOwners(t *testing.T) {
@@ -22,6 +25,12 @@ func TestSKVMSaveDataRoundTripsRecordStoresAcrossOwners(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	backup := source.vm.ExportPersistence()
+	backup.RMS = []skengine.RecordStoreMetadata{{Name: "progress", Version: 4, ModifiedMillis: 12345}}
+	if err := source.vm.ImportPersistence(backup); err != nil {
+		t.Fatal(err)
+	}
+
 	data, err := source.ExportSaveData()
 	if err != nil {
 		t.Fatal(err)
@@ -36,6 +45,17 @@ func TestSKVMSaveDataRoundTripsRecordStoresAcrossOwners(t *testing.T) {
 	}
 	if err := target.ImportSaveData(data); err != nil {
 		t.Fatal(err)
+	}
+	exported, err := target.ExportSaveData()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var envelope skvmSaveDataEnvelope
+	if err := gob.NewDecoder(bytes.NewReader(exported)).Decode(&envelope); err != nil {
+		t.Fatal(err)
+	}
+	if len(envelope.RMS) != 1 || envelope.RMS[0] != backup.RMS[0] {
+		t.Fatalf("restored metadata = %+v, want %+v", envelope.RMS, backup.RMS)
 	}
 	restored, err := target.services.Storage.OpenRecordStore(target.owner, "progress")
 	if err != nil {
@@ -111,7 +131,12 @@ func newSKVMSaveDataTestMachine(t *testing.T, reserveOwner bool) *Machine {
 	if err != nil {
 		t.Fatal(err)
 	}
+	vm, err := skengine.NewWithServices(nil, services, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
 	return &Machine{
+		vm:       vm,
 		state:    machinecore.StatePaused,
 		services: services,
 		owner:    owner,

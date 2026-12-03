@@ -10,6 +10,7 @@ import (
 )
 
 const (
+	rmsExtraOpensField    = "$rms.extraOpens"
 	rmsVersionField       = "$rms.version"
 	rmsModifiedField      = "$rms.modified"
 	rmsListenersField     = "$rms.listeners"
@@ -91,6 +92,15 @@ func (vm *VM) installRecordStoreOpenNatives() {
 		if err != nil {
 			return Value{}, false, err
 		}
+		object, _ := vm.Object(receiver)
+		extra, _ := object.Fields[rmsExtraOpensField].Long()
+		if extra > 0 {
+			object.Fields[rmsExtraOpensField] = LongValue(extra - 1)
+			return Value{}, false, nil
+		}
+		vm.hostStatic[rmsVersionKey(state.name)] = object.Fields[rmsVersionField]
+		vm.hostStatic[rmsModifiedKey(state.name)] = object.Fields[rmsModifiedField]
+		delete(object.Fields, rmsListenersField)
 		state.id = 0
 		return Value{}, false, nil
 	})
@@ -121,23 +131,29 @@ func (vm *VM) installRecordStoreOpenNatives() {
 }
 
 func (vm *VM) newRecordStoreHandle(name string, id shared.ServiceID) uint32 {
-	reference := vm.NewObject("javax/microedition/rms/RecordStore", &recordStoreState{name: name, id: id})
-	object, _ := vm.Object(reference)
-	version, modified := int32(0), vm.services.Clock.WallMillis()
-	for otherReference, other := range vm.heap {
-		if otherReference == reference {
-			continue
+	// Older snapshots can contain several distinct handles for one store.
+	// Keep those references valid and reuse the oldest live one on new opens.
+	var reference uint32
+	for ref, object := range vm.heap {
+		if state, ok := object.Native.(*recordStoreState); ok && state.id == id && (reference == 0 || ref < reference) {
+			reference = ref
 		}
-		state, ok := other.Native.(*recordStoreState)
-		if !ok || state.id != id {
-			continue
-		}
-		version, _ = other.Fields[rmsVersionField].Int()
-		modified, _ = other.Fields[rmsModifiedField].Long()
-		break
 	}
-	object.Fields[rmsVersionField] = IntValue(version)
-	object.Fields[rmsModifiedField] = LongValue(modified)
+	if reference != 0 {
+		object, _ := vm.Object(reference)
+		extra, _ := object.Fields[rmsExtraOpensField].Long()
+		object.Fields[rmsExtraOpensField] = LongValue(extra + 1)
+		return reference
+	}
+
+	reference = vm.NewObject("javax/microedition/rms/RecordStore", &recordStoreState{name: name, id: id})
+	object, _ := vm.Object(reference)
+	version, modified := IntValue(0), LongValue(vm.services.Clock.WallMillis())
+	if saved, ok := vm.hostStatic[rmsVersionKey(name)]; ok {
+		version, modified = saved, vm.hostStatic[rmsModifiedKey(name)]
+	}
+	object.Fields[rmsVersionField] = version
+	object.Fields[rmsModifiedField] = modified
 	object.Fields[rmsListenersField] = ReferenceValue(vm.newArray("[Ljavax/microedition/rms/RecordListener;", nil))
 	object.Fields[rmsModeField] = IntValue(0)
 	object.Fields[rmsWritableField] = IntValue(0)
@@ -533,8 +549,9 @@ func (vm *VM) refreshRecordEnumeration(ctx context.Context, reference uint32) er
 		storeReference, _ := storeValue.Reference()
 		storeObject, _ := vm.Object(storeReference)
 		currentVersion, _ := storeObject.Fields[rmsVersionField].Int()
-		enumeratedVersion, _ := vm.gameInt(reference, rmsEnumVersionField)
-		if currentVersion != enumeratedVersion {
+		object, _ := vm.Object(reference)
+		enumeratedVersion, err := object.Fields[rmsEnumVersionField].Int()
+		if err != nil || currentVersion != enumeratedVersion {
 			return vm.rebuildRecordEnumeration(ctx, reference)
 		}
 	}

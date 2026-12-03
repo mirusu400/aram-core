@@ -59,6 +59,8 @@ func (vm *VM) installRecordStoreNatives() {
 			); err != nil {
 				return Value{}, false, vm.rmsThrowable(err)
 			}
+			delete(vm.hostStatic, rmsVersionKey(name))
+			delete(vm.hostStatic, rmsModifiedKey(name))
 			return Value{}, false, nil
 		},
 	)

@@ -244,6 +244,14 @@ func TestKTFWIPICEmptyRecordRemainsListed(t *testing.T) {
 	if got := call(ktfWIPICDBSlotDeleteRecord, h, first); got != 0 {
 		t.Fatalf("delete returned %d", got)
 	}
+	if got := call(ktfWIPICDBSlotSelectRecord, h, empty, buf, 1); got != 0 {
+		t.Fatalf("select live empty record = %d", int32(got))
+	}
+	for _, slot := range []int{ktfWIPICDBSlotSelectRecord, ktfWIPICDBSlotUpdateRecord, ktfWIPICDBSlotDeleteRecord} {
+		if got := call(slot, h, first, buf, 1); got != ktfWIPICErrorNoEntry {
+			t.Fatalf("slot %d on deleted record = %d, want M_E_NOENT", slot, int32(got))
+		}
+	}
 	if got := call(ktfWIPICDBSlotNumberOfRecords, h); got != 1 {
 		t.Fatalf("live records after deletion = %d, want 1", got)
 	}

@@ -521,8 +521,8 @@ func (m *Machine) Reset(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	persistence := m.services.Storage.ExportPersistence()
-	for _, store := range persistence.RecordStores {
+	persistence := m.vm.ExportPersistence()
+	for _, store := range persistence.Storage.RecordStores {
 		if store.Owner != m.owner {
 			m.state = machinecore.StateFaulted
 			return fmt.Errorf(
@@ -545,10 +545,10 @@ func (m *Machine) Reset(ctx context.Context) error {
 		}
 	}
 	m.debugFramebuffer = nil
-	for index := range persistence.RecordStores {
-		persistence.RecordStores[index].Owner = m.owner
+	for index := range persistence.Storage.RecordStores {
+		persistence.Storage.RecordStores[index].Owner = m.owner
 	}
-	if err := m.services.Storage.ImportPersistence(persistence); err != nil {
+	if err := m.vm.ImportPersistence(persistence); err != nil {
 		m.state = machinecore.StateFaulted
 		return fmt.Errorf("restore Java persistence after reset: %w", err)
 	}

@@ -33,8 +33,10 @@ type timerObjectState struct {
 }
 
 type timerTaskState struct {
-	timer     shared.ServiceID
-	cancelled bool
+	catchUpPeriod int64 // milliseconds; nonzero while replaying past fixed-rate deadlines
+	catchUpNext   int64 // wall time in milliseconds of the next due callback
+	timer         shared.ServiceID
+	cancelled     bool
 }
 
 func (vm *VM) installExtendedCoreNatives() {

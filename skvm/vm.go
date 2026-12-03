@@ -1085,9 +1085,15 @@ func (vm *VM) Advance(
 				}
 				continue
 			}
+			if task.catchUpPeriod != 0 {
+				if err := vm.catchUpTimer(ctx, taskReference, task); err != nil {
+					return err
+				}
+				continue
+			}
 			if object, ok := vm.Object(taskReference); ok {
 				wallOffset := vm.services.Clock.WallMillis() - vm.services.Clock.Monotonic().Milliseconds()
-				object.Fields["\x00aram-timer-scheduled-wall"] = LongValue(wallOffset + event.At.Milliseconds())
+				object.Fields[timerScheduledWall] = LongValue(wallOffset + event.At.Milliseconds())
 			}
 			timer, err := vm.services.Timers.Get(event.ServiceID, vm.serviceOwner)
 			if err != nil {

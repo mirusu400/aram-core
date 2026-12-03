@@ -291,12 +291,24 @@ func (vm *VM) installPlayerNatives() {
 		if err != nil {
 			return Value{}, false, err
 		}
-		position = max(0, position)
-		if err := vm.services.Media.Seek(vm.serviceOwner, clip.clip, time.Duration(position)*time.Microsecond); err != nil {
+		info, err := vm.services.Media.Info(vm.serviceOwner, clip.clip)
+		if err != nil {
 			return Value{}, false, vm.newThrowable("javax/microedition/media/MediaException", err.Error())
 		}
-		info, _ := vm.services.Media.Info(vm.serviceOwner, clip.clip)
-		return LongValue(info.Position.Microseconds()), true, nil
+		position = max(0, position)
+		var target time.Duration
+		switch {
+		case info.Decoded && position >= info.Duration.Microseconds():
+			target = info.Duration
+		case position > math.MaxInt64/int64(time.Microsecond):
+			return Value{}, false, vm.newThrowable("javax/microedition/media/MediaException", "media time exceeds supported range")
+		default:
+			target = time.Duration(position) * time.Microsecond
+		}
+		if err := vm.services.Media.Seek(vm.serviceOwner, clip.clip, target); err != nil {
+			return Value{}, false, vm.newThrowable("javax/microedition/media/MediaException", err.Error())
+		}
+		return LongValue(target.Microseconds()), true, nil
 	})
 	vm.RegisterNative("javax/microedition/media/Player", "setLoopCount", "(I)V", func(_ context.Context, vm *VM, receiver uint32, args []Value) (Value, bool, error) {
 		object, _, state, err := vm.requireOpenPlayer(receiver)

@@ -91,10 +91,14 @@ func (vm *VM) collectGarbageWithRoots(extraRoots []uint32) error {
 		markReference(reference)
 	}
 
-	// The shared scheduler and timer queue retain these Java objects even when
-	// application code drops its last explicit reference.
+	// Open stores, running threads and scheduled tasks retain their Java identity
+	// even when application code drops its last explicit reference.
 	for reference, object := range vm.heap {
 		switch state := object.Native.(type) {
+		case *recordStoreState:
+			if state.id != 0 {
+				markReference(reference)
+			}
 		case *threadState:
 			if state.active {
 				markReference(reference)
