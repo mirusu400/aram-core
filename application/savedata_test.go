@@ -44,7 +44,7 @@ func TestImportSaveDataRebindsKTFDatabases(t *testing.T) {
 	source := newSyntheticKTFMachine(t)
 	store := &ktfrt.Database{
 		Name:       "dg100conf",
-		RecordSize: 4,
+		RecordSize: 128,
 		Records:    [][]byte{{1, 2, 3, 4}, {5, 6, 7, 8}},
 	}
 	serviceID, err := source.ktf.Services.Storage.CreateRecordStore(
@@ -82,8 +82,8 @@ func TestImportSaveDataRebindsKTFDatabases(t *testing.T) {
 		!bytes.Equal(adopted.Records[1], []byte{5, 6, 7, 8}) {
 		t.Fatalf("restored KTF records = %v", adopted.Records)
 	}
-	if adopted.RecordSize != 4 {
-		t.Fatalf("restored KTF record size = %d, want 4", adopted.RecordSize)
+	if adopted.RecordSize != 128 {
+		t.Fatalf("restored KTF record size = %d, want 128", adopted.RecordSize)
 	}
 	adoptedService := restored.ktf.DatabaseServices[store.Name]
 	if adoptedService == 0 {

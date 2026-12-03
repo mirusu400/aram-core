@@ -40,6 +40,9 @@ func TestMIDPRecordStoreCloseIsEnforced(t *testing.T) {
 	store, err := value.Reference()
 	check(t, err)
 	invokeTestNative(t, vm, "javax/microedition/rms/RecordStore", "closeRecordStore", "()V", store)
+	saved, err := vm.MarshalBinary()
+	check(t, err)
+	check(t, vm.UnmarshalBinary(saved))
 	native := vm.natives[nativeKey{"javax/microedition/rms/RecordStore", "getNumRecords", "()I"}]
 	_, _, err = native(context.Background(), vm, store, nil)
 	thrown, ok := err.(*thrown)
@@ -64,4 +67,7 @@ func TestMIDPRecordStoreCannotBeDeletedWhileOpen(t *testing.T) {
 	if _, _, err = remove(context.Background(), vm, 0, []Value{name}); err != nil {
 		t.Fatalf("delete closed store: %v", err)
 	}
+	saved, err := vm.MarshalBinary()
+	check(t, err)
+	check(t, vm.UnmarshalBinary(saved))
 }

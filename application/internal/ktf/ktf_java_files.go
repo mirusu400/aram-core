@@ -771,18 +771,7 @@ func (r *Runtime) handleFileSystemMethod(
 		if err := r.Services.Storage.Rename(namespace, oldName, newName); err != nil {
 			return 0, r.raiseHostJavaException("java/io/IOException")
 		}
-		for _, file := range r.files {
-			if file != nil && ktfFileNamespace(file) == namespace &&
-				file.name == oldName {
-				file.name = newName
-			}
-		}
-		if namespace == shared.NamespacePrivate {
-			if data, ok := r.FileData[oldName]; ok {
-				delete(r.FileData, oldName)
-				r.FileData[newName] = data
-			}
-		}
+		r.renameKTFFileHandles(namespace, oldName, newName)
 		r.tracef("java_file_rename:%s:%s->%s", namespace, oldName, newName)
 		return 0, nil
 	case "getFreeSpace()J":
@@ -796,6 +785,23 @@ func (r *Runtime) handleFileSystemMethod(
 	default:
 		r.recordUnimplementedJava("org/kwis/msp/io/FileSystem", name, descriptor)
 		return 0, nil
+	}
+}
+
+// renameKTFFileHandles mirrors a successful storage rename in both guest APIs.
+func (r *Runtime) renameKTFFileHandles(namespace shared.Namespace, oldName, newName string) {
+	for _, files := range []map[uint32]*ktfFile{r.files, r.wipicFiles} {
+		for _, file := range files {
+			if file != nil && ktfFileNamespace(file) == namespace && file.name == oldName {
+				file.name = newName
+			}
+		}
+	}
+	if namespace == shared.NamespacePrivate {
+		if data, ok := r.FileData[oldName]; ok {
+			delete(r.FileData, oldName)
+			r.FileData[newName] = data
+		}
 	}
 }
 

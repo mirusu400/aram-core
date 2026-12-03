@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"image"
 	"testing"
+	"time"
 
 	pxort "github.com/mirusu400/aram-core/application/internal/pxo"
 	machinecore "github.com/mirusu400/aram-core/core"
@@ -63,15 +64,26 @@ func TestPXOMachineLauncherLifecycle(t *testing.T) {
 		t.Fatalf("release event: %v", err)
 	}
 	checkDelivery(pxoKeyReleaseEvent)
-	if err := machine.StepFrame(context.Background()); err != nil {
-		t.Fatal(err)
+	frameTime := machine.FrameQuantum()
+	queue := func(pressed bool, frame int) {
+		t.Helper()
+		check(t, machine.QueueInput(machinecore.InputEvent{Control: "up", Pressed: pressed, At: time.Duration(frame) * frameTime}))
 	}
-	if err := machine.Pause(); err != nil {
-		t.Fatal(err)
+	queue(false, 3)
+	queue(false, 2)
+	queue(true, 2)
+	checkDelivery(pxoKeyReleaseEvent)
+	check(t, machine.StepFrame(context.Background()))
+	checkDelivery(pxoKeyReleaseEvent)
+	check(t, machine.Pause())
+	if err := machine.StepFrame(context.Background()); err == nil {
+		t.Fatal("paused machine advanced a frame")
 	}
-	if err := machine.Resume(); err != nil {
-		t.Fatal(err)
-	}
+	check(t, machine.Resume())
+	check(t, machine.StepFrame(context.Background()))
+	checkDelivery(pxoKeyPressEvent)
+	check(t, machine.StepFrame(context.Background()))
+	checkDelivery(pxoKeyReleaseEvent)
 	if err := machine.Stop(); err != nil {
 		t.Fatal(err)
 	}

@@ -180,7 +180,7 @@ func ktfWIPICFileWrite(
 		return ktfWIPICErrorInvalid, nil
 	}
 	const maxFileSize = uint32(8 * 1024 * 1024)
-	if count > maxFileSize || file.position > maxFileSize-count {
+	if count > maxFileSize {
 		return ktfWIPICError, nil
 	}
 	inputData := make([]byte, count)
@@ -188,12 +188,10 @@ func ktfWIPICFileWrite(
 		return 0, err
 	}
 	serviceID := runtime.wipicFileServices[handle]
-	written, serviceErr := runtime.Services.Storage.Write(
-		runtime.ServiceOwner,
-		serviceID,
-		inputData,
+	position, serviceErr := runtime.Services.Storage.WriteWithLimit(
+		runtime.ServiceOwner, serviceID, inputData, uint64(maxFileSize),
 	)
-	if serviceErr != nil || written != len(inputData) {
+	if serviceErr != nil {
 		return ktfWIPICError, nil
 	}
 	stored, serviceErr := runtime.Services.Storage.ReadFile(
@@ -204,7 +202,7 @@ func ktfWIPICFileWrite(
 		return 0, serviceErr
 	}
 	runtime.FileData[file.name] = stored
-	file.position += uint32(written)
+	file.position = uint32(position)
 	return count, nil
 }
 
@@ -342,7 +340,7 @@ func ktfWIPICFileRename(
 	if err != nil {
 		return 0, err
 	}
-	data, ok := runtime.FileData[oldName]
+	_, ok := runtime.FileData[oldName]
 	if !ok {
 		return ktfWIPICErrorNoEntry, nil
 	}
@@ -356,18 +354,7 @@ func ktfWIPICFileRename(
 	); err != nil {
 		return ktfWIPICError, nil
 	}
-	runtime.FileData[newName] = data
-	delete(runtime.FileData, oldName)
-	for _, file := range runtime.files {
-		if file != nil && file.name == oldName {
-			file.name = newName
-		}
-	}
-	for _, file := range runtime.wipicFiles {
-		if file != nil && file.name == oldName {
-			file.name = newName
-		}
-	}
+	runtime.renameKTFFileHandles(shared.NamespacePrivate, oldName, newName)
 	return 0, nil
 }
 

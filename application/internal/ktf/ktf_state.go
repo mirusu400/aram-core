@@ -30,7 +30,8 @@ const (
 	ktfStateSchemaV16    = uint32(16)
 	ktfStateSchemaV17    = uint32(17)
 	ktfStateSchemaV18    = uint32(18)
-	ktfStateSchema       = uint32(19)
+	ktfStateSchemaV19    = uint32(19)
+	ktfStateSchema       = uint32(20)
 	maxKTFStateMetadata  = uint32(64 << 20)
 	maxKTFStateEntries   = 16_384
 	maxKTFStateHostCalls = int(HostSize / 4)
@@ -43,6 +44,7 @@ const (
 type ktfClipBufferSnapshot struct{ Array, Front uint32 }
 
 type SavedState struct {
+	inferredWidths     map[string]bool
 	smsEntries         []smsEntry
 	smsReader          uint32
 	smsCursor          int
@@ -126,9 +128,10 @@ func (r *Runtime) CapturePersistentState() (ktfPersistentState, error) {
 			)
 		}
 		clone := &Database{
-			Name:       saved.Name,
-			RecordSize: database.RecordSize,
-			Records:    make([][]byte, len(saved.Records)),
+			Name:          saved.Name,
+			RecordSize:    database.RecordSize,
+			widthInferred: database.widthInferred,
+			Records:       make([][]byte, len(saved.Records)),
 		}
 		for index, record := range saved.Records {
 			if record.ID != uint32(index) {
@@ -176,9 +179,10 @@ func (r *Runtime) RestorePersistentState(state ktfPersistentState) error {
 	for _, name := range guest.SortedStringKeys(state.DatabaseStores) {
 		database := state.DatabaseStores[name]
 		r.DatabaseStores[name] = &Database{
-			Name:       database.Name,
-			RecordSize: database.RecordSize,
-			Records:    guest.CloneByteSlices(database.Records),
+			Name:          database.Name,
+			RecordSize:    database.RecordSize,
+			widthInferred: database.widthInferred,
+			Records:       guest.CloneByteSlices(database.Records),
 		}
 		serviceID, err := r.Services.Storage.OpenRecordStore(
 			r.ServiceOwner,
@@ -597,7 +601,16 @@ func writeState(r *Runtime, backend cpu.Backend, started bool, writer *guest.Sta
 
 	writer.U8(1)
 	writer.Write([]byte{0, 0, 0})
-	writer.U32(ktfStateSchema)
+	// Keep version 19 readable by older releases unless a legacy database
+	// still needs its declared width from the next guest open.
+	schema := ktfStateSchemaV19
+	for name := range metadata.DatabaseStores {
+		if r.DatabaseStores[name].widthInferred {
+			schema = ktfStateSchema
+			break
+		}
+	}
+	writer.U32(schema)
 	writer.U32(uint32(r.ServiceOwner))
 	writer.String16(r.serviceName)
 	writer.U32(uint32(len(serviceState)))
@@ -716,6 +729,15 @@ func writeState(r *Runtime, backend cpu.Backend, started bool, writer *guest.Sta
 		writer.U32(uint32(r.taskIndexOf(task.serialAfter)))
 	}
 	r.writeSMSState(writer)
+	if schema > ktfStateSchemaV19 {
+		for _, name := range guest.SortedStringKeys(metadata.DatabaseStores) {
+			if r.DatabaseStores[name].widthInferred {
+				writer.U8(1)
+			} else {
+				writer.U8(0)
+			}
+		}
+	}
 	return nil
 }
 
@@ -1141,6 +1163,19 @@ func parseState(r *Runtime,
 			return nil, err
 		}
 	}
+	var inferredWidths map[string]bool
+	if schema > ktfStateSchemaV19 {
+		inferredWidths = make(map[string]bool)
+		for _, name := range guest.SortedStringKeys(metadata.DatabaseStores) {
+			switch decoder.U8() {
+			case 0:
+			case 1:
+				inferredWidths[name] = true
+			default:
+				return nil, decoder.Fail("invalid KTF database width flag")
+			}
+		}
+	}
 	resolvedCalls, err := resolveKTFHostCalls(r, metadata.HostCalls)
 	if err != nil {
 		return nil, decoder.Fail(fmt.Sprintf("invalid KTF host-call graph: %v", err))
@@ -1149,6 +1184,7 @@ func parseState(r *Runtime,
 		return nil, decoder.Err
 	}
 	return &SavedState{
+		inferredWidths:     inferredWidths,
 		socketServices:     sockets,
 		clipBuffers:        clipBuffers,
 		owner:              owner,

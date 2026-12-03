@@ -598,7 +598,7 @@ func (m *Machine) Reset(ctx context.Context) error {
 		}
 	}
 	if m.raptor != nil {
-		javaStorage := m.raptor.ExportJavaStorage()
+		javaStorage, databaseSizes := m.raptor.ExportJavaStorage()
 		smsHost := m.raptor.SMSHost.Load()
 		if err := m.raptor.RestoreImage(); err != nil {
 			m.state = machinecore.StateFaulted
@@ -625,7 +625,7 @@ func (m *Machine) Reset(ctx context.Context) error {
 			return err
 		}
 		if javaStorage != nil {
-			if err := m.raptor.ImportJavaStorage(*javaStorage); err != nil {
+			if err := m.raptor.ImportJavaStorage(*javaStorage, databaseSizes); err != nil {
 				m.state = machinecore.StateFaulted
 				return fmt.Errorf("restore Raptor Java storage for reset: %w", err)
 			}

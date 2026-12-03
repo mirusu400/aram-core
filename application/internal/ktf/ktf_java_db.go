@@ -13,6 +13,7 @@ import (
 	"strings"
 	"unicode/utf16"
 
+	"github.com/mirusu400/aram-core/application/internal/guest"
 	"github.com/mirusu400/aram-core/cpu"
 	shared "github.com/mirusu400/aram-core/runtime"
 )
@@ -90,6 +91,7 @@ func (r *Runtime) handleDataBaseMethod(
 		if err != nil {
 			return 0, err
 		}
+		store.useDeclaredWidth(recordSize)
 		r.databases[instance] = store
 		return instance, nil
 	case "getNumberOfRecords()I":
@@ -589,6 +591,15 @@ func (r *Runtime) handleDataComparatorMethod(
 		), nil
 	default:
 		return 0, nil
+	}
+}
+
+// A legacy backup has only the payloads. The next open with a declared width
+// supplies the information that was missing from that backup.
+func (store *Database) useDeclaredWidth(size uint32) {
+	if store.widthInferred && size != 0 {
+		store.RecordSize = size
+		store.widthInferred = false
 	}
 }
 
@@ -1142,6 +1153,23 @@ func (r *Runtime) newJavaInstance(className string, fieldSize uint32) (uint32, e
 	return r.NewJavaInstanceForClass(class)
 }
 
+// SavedDatabaseSize holds the width declared when a guest created a database.
+// The shared record store contains variable-length payloads and cannot infer it.
+type SavedDatabaseSize struct {
+	Name       string
+	RecordSize uint32
+}
+
+func (r *Runtime) DatabaseRecordSizes() []SavedDatabaseSize {
+	var sizes []SavedDatabaseSize
+	for _, name := range guest.SortedStringKeys(r.DatabaseStores) {
+		if db := r.DatabaseStores[name]; db != nil && !db.widthInferred {
+			sizes = append(sizes, SavedDatabaseSize{Name: name, RecordSize: db.RecordSize})
+		}
+	}
+	return sizes
+}
+
 // AdoptPersistedDatabases rebinds the Java DataBase adapter to the record
 // stores the storage service currently holds. Restoring a title's save data
 // replaces every record store and mints fresh service IDs, so the names and
@@ -1149,10 +1177,7 @@ func (r *Runtime) newJavaInstance(className string, fieldSize uint32) (uint32, e
 // stale makes openDataBase miss a restored store, report it as absent, and then
 // fail to create it because the service still knows the name — the fault a
 // title sees on its second launch.
-//
-// Call it after storage persistence is imported and before the title starts,
-// while no Java DataBase instance is bound to a store yet.
-func (r *Runtime) AdoptPersistedDatabases() error {
+func (r *Runtime) AdoptPersistedDatabases(sizes ...SavedDatabaseSize) error {
 	if r == nil || r.Services == nil || r.Services.Storage == nil {
 		return fmt.Errorf("KTF services are missing")
 	}
@@ -1167,13 +1192,12 @@ func (r *Runtime) AdoptPersistedDatabases() error {
 		// the restored records.
 		store := r.DatabaseStores[saved.Name]
 		if store == nil {
-			store = &Database{Name: saved.Name}
+			store = &Database{Name: saved.Name, widthInferred: true}
 		}
 		store.Records = recordSlots(saved)
-		if store.RecordSize == 0 {
-			// Save data carries records, not the fixed record size the title
-			// declared. The widest restored record is the closest honest
-			// answer for getRecordSize().
+		if store.widthInferred {
+			store.RecordSize = 0
+			// Older backups omitted the declared width. Fall back to the widest record.
 			for _, record := range store.Records {
 				if uint32(len(record)) > store.RecordSize {
 					store.RecordSize = uint32(len(record))
@@ -1182,6 +1206,22 @@ func (r *Runtime) AdoptPersistedDatabases() error {
 		}
 		stores[saved.Name] = store
 		services[saved.Name] = saved.ID
+	}
+	for _, size := range sizes {
+		if store := stores[size.Name]; store != nil {
+			store.RecordSize = size.RecordSize
+			store.widthInferred = false
+		}
+	}
+	for instance, store := range r.databases {
+		if store == nil || stores[store.Name] != store {
+			delete(r.databases, instance)
+		}
+	}
+	for handle, name := range r.wipicDatabases {
+		if stores[name] == nil {
+			delete(r.wipicDatabases, handle)
+		}
 	}
 	r.DatabaseStores = stores
 	r.DatabaseServices = services

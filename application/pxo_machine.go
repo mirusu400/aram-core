@@ -9,8 +9,11 @@ import (
 	"image/color"
 	"image/draw"
 	"io"
+	"slices"
+	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/image/font"
 	"golang.org/x/image/font/basicfont"
@@ -31,21 +34,30 @@ const (
 	pxoFrameBudget     = uint64(50_000_000)
 	pxoKeyPressEvent   = uint32(3)
 	pxoKeyReleaseEvent = uint32(4)
+	maxPXOPendingKeys  = 1024
 )
 
+type pxoScheduledKey struct {
+	at      time.Duration
+	key     profile.KeyCode
+	pressed bool
+}
+
 type pxoMachine struct {
-	mu         sync.Mutex
-	state      machinecore.State
-	source     machinecore.Source
-	pkg        *pxoloader.Package
-	newCPU     CPUFactory
-	backend    cpu.Backend
-	runtime    *pxort.Runtime
-	host       *pxort.Host
-	frame      *image.RGBA
-	budget     uint64
-	gameActive bool
-	closed     bool
+	mu          sync.Mutex
+	state       machinecore.State
+	source      machinecore.Source
+	pkg         *pxoloader.Package
+	newCPU      CPUFactory
+	backend     cpu.Backend
+	runtime     *pxort.Runtime
+	host        *pxort.Host
+	frame       *image.RGBA
+	budget      uint64
+	gameActive  bool
+	now         time.Duration
+	pendingKeys []pxoScheduledKey
+	closed      bool
 }
 
 func (f Factory) createPXOMachine(ctx context.Context, source machinecore.Source) (machinecore.Machine, bool, error) {
@@ -176,6 +188,7 @@ func (m *pxoMachine) Stop() error {
 	if m.state == machinecore.StateEmpty {
 		return fmt.Errorf("stop from %s: %w", m.state, ErrInvalidState)
 	}
+	m.pendingKeys = nil
 	m.state = machinecore.StateStopped
 	return nil
 }
@@ -198,12 +211,17 @@ func (m *pxoMachine) Reset(ctx context.Context) error {
 	m.backend, m.runtime, m.host = backend, runtime, host
 	m.frame = nil
 	m.gameActive = false
+	m.now = 0
+	m.pendingKeys = nil
 	m.state = machinecore.StateReady
 	if old != nil {
 		_ = old.Close()
 	}
 	return nil
 }
+
+// FrameQuantum is the duration of one PXO handset frame in the product scheduler.
+func (*pxoMachine) FrameQuantum() time.Duration { return guest.WIPIFrameDuration }
 
 func (m *pxoMachine) StepFrame(ctx context.Context) error {
 	m.mu.Lock()
@@ -213,6 +231,14 @@ func (m *pxoMachine) StepFrame(ctx context.Context) error {
 	}
 	if err := ctx.Err(); err != nil {
 		return err
+	}
+	m.now += m.FrameQuantum()
+	for len(m.pendingKeys) > 0 && m.pendingKeys[0].at <= m.now {
+		next := m.pendingKeys[0]
+		m.pendingKeys = m.pendingKeys[1:]
+		if err := m.dispatchKey(ctx, next.key, next.pressed); err != nil {
+			return err
+		}
 	}
 	if !m.gameActive {
 		m.drawLauncher()
@@ -240,24 +266,42 @@ func (m *pxoMachine) QueueInput(event machinecore.InputEvent) error {
 	if !known {
 		return ErrGVMInputUnavailable
 	}
-	code, supported := pxoLauncherGuestCode(key)
-	if m.gameActive {
-		code, supported = pxoGameGuestCode(key)
+	if event.At <= m.now {
+		return m.dispatchKey(context.Background(), key, event.Pressed)
 	}
+	if _, ok := m.guestKeyCode(key); !ok {
+		return ErrGVMInputUnavailable
+	}
+	if len(m.pendingKeys) >= maxPXOPendingKeys {
+		return fmt.Errorf("PXO1 input queue is full")
+	}
+	index := sort.Search(len(m.pendingKeys), func(i int) bool { return m.pendingKeys[i].at > event.At })
+	m.pendingKeys = slices.Insert(m.pendingKeys, index, pxoScheduledKey{at: event.At, key: key, pressed: event.Pressed})
+	return nil
+}
+
+func (m *pxoMachine) guestKeyCode(key profile.KeyCode) (uint32, bool) {
+	if m.gameActive {
+		return pxoGameGuestCode(key)
+	}
+	return pxoLauncherGuestCode(key)
+}
+
+func (m *pxoMachine) dispatchKey(ctx context.Context, key profile.KeyCode, pressed bool) error {
+	code, supported := m.guestKeyCode(key)
 	if !supported {
 		return ErrGVMInputUnavailable
 	}
-	ctx := context.Background()
 	handler := uint32(1)
 	if m.gameActive {
 		handler = 2
 	}
 	eventID := pxoKeyReleaseEvent
-	if event.Pressed {
+	if pressed {
 		eventID = pxoKeyPressEvent
 	}
 	if err := m.callHandler(ctx, handler, []uint32{eventID, code, 0}, m.budget); err != nil {
-		return m.fault(fmt.Sprintf("deliver PXO1 key %q", event.Control), err)
+		return m.fault(fmt.Sprintf("deliver PXO1 key %v", key), err)
 	}
 	if !m.gameActive && m.host.Active() == 2 {
 		if err := m.callHandler(ctx, 2, []uint32{1, 1, 0}, pxoInitBudget); err != nil {
@@ -443,6 +487,7 @@ func (m *pxoMachine) Close() error {
 		return nil
 	}
 	m.closed = true
+	m.pendingKeys = nil
 	m.state = machinecore.StateStopped
 	m.runtime = nil
 	m.host = nil

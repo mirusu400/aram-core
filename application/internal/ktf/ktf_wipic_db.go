@@ -110,6 +110,7 @@ func ktfWIPICDBOpenDataBase(
 		runtime.DatabaseStores[name] = store
 		runtime.DatabaseServices[name] = serviceID
 	}
+	store.useDeclaredWidth(recordSize)
 	if store.RecordSize == 0 {
 		store.RecordSize = recordSize
 	}
@@ -474,7 +475,7 @@ func (r *Runtime) wipicDatabaseInput(
 		return nil, false, err
 	}
 	if length == 0 {
-		return nil, true, nil
+		return []byte{}, true, nil
 	}
 	if buffer == 0 || length > ktfWIPICDBMaxRecordBytes {
 		return nil, false, nil

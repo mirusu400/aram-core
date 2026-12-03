@@ -5,6 +5,7 @@ import (
 	"encoding/gob"
 	"fmt"
 
+	ktfrt "github.com/mirusu400/aram-core/application/internal/ktf"
 	wipirt "github.com/mirusu400/aram-core/application/internal/wipi"
 	machinecore "github.com/mirusu400/aram-core/core"
 	"github.com/mirusu400/aram-core/cpu"
@@ -26,6 +27,8 @@ type saveDataEnvelope struct {
 	JavaStorage *shared.StoragePersistenceState
 	// Populated WIPI stores carry their fixed width in every record.
 	EmptyWIPIDatabases []savedDatabaseSize
+	WIPIFileTimes      []wipirt.SavedFileTime
+	KTFDatabaseSizes   []ktfrt.SavedDatabaseSize
 }
 
 // persistentStorage returns the active backend's storage service, or nil when
@@ -64,7 +67,11 @@ func (m *Machine) ExportSaveData() ([]byte, error) {
 		Magic:   saveDataMagic,
 		Storage: storage.ExportPersistence(),
 	}
+	if m.ktf != nil {
+		envelope.KTFDatabaseSizes = m.ktf.DatabaseRecordSizes()
+	}
 	if m.wipi != nil {
+		envelope.WIPIFileTimes = m.wipi.PersistentFileTimes()
 		for _, store := range envelope.Storage.RecordStores {
 			db := m.wipi.Databases[store.Name]
 			if store.Owner == m.wipi.ServiceOwner && len(store.Records) == 0 && db != nil && db.RecordSize != 0 {
@@ -73,7 +80,7 @@ func (m *Machine) ExportSaveData() ([]byte, error) {
 		}
 	}
 	if m.raptor != nil {
-		envelope.JavaStorage = m.raptor.ExportJavaStorage()
+		envelope.JavaStorage, envelope.KTFDatabaseSizes = m.raptor.ExportJavaStorage()
 	}
 	// An empty snapshot must replace any save this title previously exported or imported.
 	if !m.hasSaveData && len(envelope.Storage.Files) == 0 &&
@@ -132,11 +139,11 @@ func (m *Machine) ImportSaveData(data []byte) error {
 	// Importing replaces every record store and mints fresh service IDs, so the
 	// backend's own database bookkeeping is stale until it reopens the restored
 	// stores by name.
-	if err := m.adoptPersistedStorage(sizes); err != nil {
+	if err := m.adoptPersistedStorage(sizes, &envelope); err != nil {
 		return err
 	}
 	if m.raptor != nil && envelope.JavaStorage != nil {
-		if err := m.raptor.ImportJavaStorage(*envelope.JavaStorage); err != nil {
+		if err := m.raptor.ImportJavaStorage(*envelope.JavaStorage, envelope.KTFDatabaseSizes); err != nil {
 			return err
 		}
 	}
@@ -146,15 +153,15 @@ func (m *Machine) ImportSaveData(data []byte) error {
 
 // adoptPersistedStorage lets the active backend rebuild compatibility mirrors
 // and rebind database adapters to the storage service's imported state.
-func (m *Machine) adoptPersistedStorage(wipiSizes map[string]uint32) error {
+func (m *Machine) adoptPersistedStorage(wipiSizes map[string]uint32, envelope *saveDataEnvelope) error {
 	switch {
 	case m.ktf != nil:
 		if err := m.ktf.AdoptPersistedFiles(); err != nil {
 			return err
 		}
-		return m.ktf.AdoptPersistedDatabases()
+		return m.ktf.AdoptPersistedDatabases(envelope.KTFDatabaseSizes...)
 	case m.wipi != nil:
-		if err := m.wipi.AdoptPersistedFilesystem(); err != nil {
+		if err := m.wipi.AdoptPersistedFilesystem(envelope.WIPIFileTimes); err != nil {
 			return err
 		}
 		return m.wipi.AdoptPersistedDatabases(wipiSizes)

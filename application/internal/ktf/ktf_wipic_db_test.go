@@ -221,3 +221,30 @@ func TestKTFWIPICDatabaseListWritesLittleEndianIDs(t *testing.T) {
 		t.Fatalf("listed ids = %v, want 1 and 3", encoded)
 	}
 }
+
+func TestKTFWIPICEmptyRecordRemainsListed(t *testing.T) {
+	r := newScratchKTFRuntime(t)
+	call := func(slot int, args ...uint32) uint32 { return callKTFWIPICDB(t, r, slot, args) }
+	h := call(ktfWIPICDBSlotOpen, writeKTFTestCString(t, r, "scores"), 8, 1, 1)
+	buf := writeKTFTestCString(t, r, "A")
+	first := call(ktfWIPICDBSlotInsertRecord, h, buf, 1)
+	empty := call(ktfWIPICDBSlotInsertRecord, h, buf, 0)
+	if first != 1 || empty != 2 {
+		t.Fatalf("record IDs = %d, %d", first, empty)
+	}
+	if got := call(ktfWIPICDBSlotUpdateRecord, h, first, buf, 0); got != 0 {
+		t.Fatalf("empty update returned %d", got)
+	}
+	if got := call(ktfWIPICDBSlotNumberOfRecords, h); got != 2 {
+		t.Fatalf("live records = %d, want 2", got)
+	}
+	if got := call(ktfWIPICDBSlotListRecords, h, 0, 0); got != 2 {
+		t.Fatalf("listed %d empty records, want 2", got)
+	}
+	if got := call(ktfWIPICDBSlotDeleteRecord, h, first); got != 0 {
+		t.Fatalf("delete returned %d", got)
+	}
+	if got := call(ktfWIPICDBSlotNumberOfRecords, h); got != 1 {
+		t.Fatalf("live records after deletion = %d, want 1", got)
+	}
+}

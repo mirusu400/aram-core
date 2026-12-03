@@ -601,9 +601,10 @@ type ktfHostJavaFieldSpec struct {
 }
 
 type Database struct {
-	Name       string
-	RecordSize uint32
-	Records    [][]byte
+	widthInferred bool
+	Name          string
+	RecordSize    uint32
+	Records       [][]byte
 }
 
 type ktfInputStream struct {

@@ -152,3 +152,39 @@ func TestWIPISavePreservesPlayback(t *testing.T) {
 		})
 	}
 }
+
+func TestWIPIFileTimeAcrossRelaunch(t *testing.T) {
+	source := newSyntheticMachine(t)
+	path := wipiTestData(t, source, []byte("slot.dat\x00"))
+	call := func(name string, args ...uint32) uint32 {
+		return dispatchPublicAPI(t, source.wipi, name, args...).Low
+	}
+	fd := call("MC_fsOpen", path, 8, 0)
+	check(t, source.wipi.Services.Clock.Advance(5*time.Second))
+	if call("MC_fsWrite", fd, wipiTestData(t, source, []byte("A")), 1) != 1 || call("MC_fsClose", fd) != 0 {
+		t.Fatal("writing slot.dat failed")
+	}
+	modified := func(m *Machine) uint32 {
+		t.Helper()
+		name := wipiTestData(t, m, []byte("slot.dat\x00"))
+		attr := wipiTestData(t, m, make([]byte, 12))
+		if dispatchPublicAPI(t, m.wipi, "MC_fsFileAttribute", name, attr, 0).Low != 0 {
+			t.Fatal("reading file attributes failed")
+		}
+		seconds, err := m.wipi.ReadU32(attr + 4)
+		check(t, err)
+		return seconds
+	}
+	want := uint32(source.wipi.Services.Clock.WallMillis() / 1000)
+	if got := modified(source); got != want {
+		t.Fatalf("modification time = %d, want %d", got, want)
+	}
+	saved, err := source.ExportSaveData()
+	check(t, err)
+	target := newSyntheticMachine(t)
+	check(t, target.wipi.Services.Clock.SetWallEpoch(shared.DefaultWallEpochMillis+86_400_000))
+	check(t, target.ImportSaveData(saved))
+	if got := modified(target); got != want {
+		t.Fatalf("restored modification time = %d, want %d", got, want)
+	}
+}

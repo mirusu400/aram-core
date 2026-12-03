@@ -1432,7 +1432,11 @@ func (vm *VM) validateNative(reference uint32, native any) error {
 		}
 		return validateRef(state.target, "thread target")
 	case *recordStoreState:
+		// Closing the Java handle clears its ID. The store may since have been deleted.
 		id, err := vm.services.Storage.OpenRecordStore(vm.serviceOwner, state.name)
+		if state.id == 0 && (err == nil || errors.Is(err, shared.ErrNotFound)) {
+			return nil
+		}
 		if err != nil || id != state.id {
 			return fmt.Errorf("load SKVM state: object %d invalid record store", reference)
 		}

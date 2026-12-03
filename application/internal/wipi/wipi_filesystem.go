@@ -263,6 +263,7 @@ func (r *Runtime) openFile(nameAddress uint32, flag, accessMode int32) (guest.WI
 		data = nil
 	}
 	if truncate {
+		r.FileTimes[name] = uint32(r.Services.Clock.WallMillis() / 1000)
 		r.Files[name] = nil
 		data = nil
 	}
@@ -334,6 +335,7 @@ func (r *Runtime) writeFile(fd int32, source uint32, length int32) (guest.WIPIRe
 	}
 	copy(file[end-len(data):end], data)
 	r.Files[handle.path] = file
+	r.FileTimes[handle.path] = uint32(r.Services.Clock.WallMillis() / 1000)
 	handle.offset = end
 	r.fileHandles[fd] = handle
 	return guest.WIPIReturn{Low: uint32(len(data))}, true, nil
@@ -575,10 +577,26 @@ func (r *Runtime) filesystemUsed() int {
 	return total
 }
 
+// SavedFileTime stores a WIPI wall-clock timestamp independently of guest uptime.
+type SavedFileTime struct {
+	Path    string
+	Seconds uint32
+}
+
+func (r *Runtime) PersistentFileTimes() []SavedFileTime {
+	var times []SavedFileTime
+	for _, name := range guest.SortedStringKeys(r.FileTimes) {
+		if strings.HasPrefix(name, "/private/") || strings.HasPrefix(name, "/shared/") {
+			times = append(times, SavedFileTime{Path: name, Seconds: r.FileTimes[name]})
+		}
+	}
+	return times
+}
+
 // AdoptPersistedFilesystem rebuilds the public WIPI path mirror after the
 // shared storage service imports restart-persistent private and shared data.
 // Open descriptors are process-local and intentionally start empty.
-func (r *Runtime) AdoptPersistedFilesystem() error {
+func (r *Runtime) AdoptPersistedFilesystem(times []SavedFileTime) error {
 	if r == nil || r.Services == nil || r.Services.Storage == nil {
 		return fmt.Errorf("public WIPI services are missing")
 	}
@@ -613,6 +631,11 @@ func (r *Runtime) AdoptPersistedFilesystem() error {
 		}
 		files[name] = append([]byte(nil), saved.Data...)
 		fileTimes[name] = persistentFileTime(saved.Modified)
+	}
+	for _, saved := range times {
+		if _, exists := fileTimes[saved.Path]; exists {
+			fileTimes[saved.Path] = saved.Seconds
+		}
 	}
 	r.Files = files
 	r.Directories = directories

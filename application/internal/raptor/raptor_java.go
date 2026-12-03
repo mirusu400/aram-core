@@ -749,17 +749,17 @@ func (r *Runtime) ensureJavaRuntime() (*JavaRuntime, error) {
 
 // ExportJavaStorage captures the Java adapter's private files and record stores.
 // They live in a separate service graph from the public WIPI storage.
-func (r *Runtime) ExportJavaStorage() *shared.StoragePersistenceState {
+func (r *Runtime) ExportJavaStorage() (*shared.StoragePersistenceState, []ktfrt.SavedDatabaseSize) {
 	if r == nil || r.Java == nil || r.Java.Host == nil {
-		return nil
+		return nil, nil
 	}
 	state := r.Java.Host.Services.Storage.ExportPersistence()
-	return &state
+	return &state, r.Java.Host.DatabaseRecordSizes()
 }
 
 // ImportJavaStorage restores the adapter's private storage before guest code
 // can open a file or database. The adapter may not exist yet on a fresh load.
-func (r *Runtime) ImportJavaStorage(state shared.StoragePersistenceState) error {
+func (r *Runtime) ImportJavaStorage(state shared.StoragePersistenceState, sizes []ktfrt.SavedDatabaseSize) error {
 	java, err := r.ensureJavaRuntime()
 	if err != nil {
 		return err
@@ -774,7 +774,7 @@ func (r *Runtime) ImportJavaStorage(state shared.StoragePersistenceState) error 
 	if err := java.Host.AdoptPersistedFiles(); err != nil {
 		return err
 	}
-	return java.Host.AdoptPersistedDatabases()
+	return java.Host.AdoptPersistedDatabases(sizes...)
 }
 
 func (r *Runtime) DestroyRaptorJava() error {

@@ -625,6 +625,7 @@ func RestoreState(r *Runtime, backend cpu.Backend, saved *SavedState, started *b
 	)
 	for name, database := range meta.DatabaseStores {
 		r.DatabaseStores[name] = restoreKTFDatabase(database)
+		r.DatabaseStores[name].widthInferred = saved.inferredWidths[name]
 	}
 	r.databases = make(map[uint32]*Database, len(meta.Databases))
 	for instance, name := range meta.Databases {
