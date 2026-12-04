@@ -610,11 +610,14 @@ func (vm *VM) installSKTNatives() {
 			}
 			data, _ := vm.resource(name)
 			mediaType := strings.TrimPrefix(strings.ToLower(path.Ext(name)), ".")
-			clip, err := vm.services.Media.CreateClip(
-				vm.serviceOwner,
-				mediaType,
-				0,
-			)
+			// A title that makes clips and drops them fills the clip table with
+			// ones only a collection can release.
+			var clip shared.ServiceID
+			err = vm.withCollectRetry(func() error {
+				var createErr error
+				clip, createErr = vm.services.Media.CreateClip(vm.serviceOwner, mediaType, 0)
+				return createErr
+			})
 			if err != nil {
 				return Value{}, false, err
 			}
@@ -703,11 +706,13 @@ func (vm *VM) installSKTNatives() {
 				}
 			}
 			if state.clip == 0 {
-				state.clip, err = vm.services.Media.CreateClip(
-					vm.serviceOwner,
-					"",
-					0,
-				)
+				// The receiver is off the operand stack by now, so name it as
+				// a root for the collection a full clip table triggers.
+				err = vm.withCollectRetryPreserving([]uint32{receiver}, func() error {
+					var createErr error
+					state.clip, createErr = vm.services.Media.CreateClip(vm.serviceOwner, "", 0)
+					return createErr
+				})
 				if err != nil {
 					return Value{}, false, err
 				}

@@ -114,7 +114,14 @@ func (vm *VM) mediaStringArray(input []string) uint32 {
 }
 
 func (vm *VM) newMIDPPlayer(mediaType string, data []byte) (Value, bool, error) {
-	clip, err := vm.services.Media.CreateClip(vm.serviceOwner, mediaType, uint64(len(data)))
+	// Players a title dropped without closing hold their clips until a
+	// collection, and without one every later createPlayer failed.
+	var clip shared.ServiceID
+	err := vm.withCollectRetry(func() error {
+		var createErr error
+		clip, createErr = vm.services.Media.CreateClip(vm.serviceOwner, mediaType, uint64(len(data)))
+		return createErr
+	})
 	if err != nil {
 		return Value{}, false, vm.newThrowable("javax/microedition/media/MediaException", err.Error())
 	}
