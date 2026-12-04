@@ -104,6 +104,11 @@ func (h *Heap) Allocate(size uint32, clearMemory bool) (uint32, error) {
 	return 0, nil
 }
 
+// Release returns one block to the free list. The list is kept sorted by
+// address with no two neighbours touching, so the block's place is found by
+// binary search and it can only merge with the entries on either side.
+// Sorting and re-merging the whole list here made every free cost in
+// proportion to how fragmented the heap had become (issue #671).
 func (h *Heap) Release(address uint32) bool {
 	h = h.Root()
 	size, ok := h.Allocations[address]
@@ -112,22 +117,26 @@ func (h *Heap) Release(address uint32) bool {
 	}
 	delete(h.CRequestSizes, address)
 	delete(h.Allocations, address)
-	h.Free = append(h.Free, Block{Address: address, Size: size})
-	sort.Slice(h.Free, func(i, j int) bool {
-		return h.Free[i].Address < h.Free[j].Address
+	index := sort.Search(len(h.Free), func(i int) bool {
+		return h.Free[i].Address >= address
 	})
-	merged := h.Free[:0]
-	for _, block := range h.Free {
-		if len(merged) != 0 {
-			last := &merged[len(merged)-1]
-			if last.Address+last.Size == block.Address {
-				last.Size += block.Size
-				continue
-			}
-		}
-		merged = append(merged, block)
+	joinsPrevious := index > 0 &&
+		h.Free[index-1].Address+h.Free[index-1].Size == address
+	joinsNext := index < len(h.Free) && address+size == h.Free[index].Address
+	switch {
+	case joinsPrevious && joinsNext:
+		h.Free[index-1].Size += size + h.Free[index].Size
+		h.Free = append(h.Free[:index], h.Free[index+1:]...)
+	case joinsPrevious:
+		h.Free[index-1].Size += size
+	case joinsNext:
+		h.Free[index].Address = address
+		h.Free[index].Size += size
+	default:
+		h.Free = append(h.Free, Block{})
+		copy(h.Free[index+1:], h.Free[index:])
+		h.Free[index] = Block{Address: address, Size: size}
 	}
-	h.Free = merged
 	return true
 }
 
