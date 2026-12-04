@@ -720,14 +720,7 @@ func (r *Runtime) callJavaHostMethod(
 			if target == 0 {
 				target = receiver
 			}
-			java.threadTargets = append(java.threadTargets, target)
-			if procedure := r.raptorJavaThreadRun(java, target); procedure != 0 {
-				java.Tasks = append(java.Tasks, &JavaTask{
-					Target:    target,
-					Procedure: procedure,
-					Stack:     RaptorJavaTaskStack(len(java.Tasks)),
-				})
-			}
+			java.startTask(target, r.raptorJavaThreadRun(java, target))
 			return guest.WIPIReturn{}, nil
 		case "org/kwis/msp/lcdui/Display.callSerially(Ljava/lang/Runnable;)V",
 			"org/kwis/msp/lcdui/Display.callSerially(Ljava/lang/Runnable;I)V":

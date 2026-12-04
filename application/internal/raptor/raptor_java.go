@@ -580,6 +580,64 @@ func (r *Runtime) NextRunnableJavaTask() *JavaTask {
 	return nil
 }
 
+// startTask schedules a started thread's run() - procedure, when the thread
+// has one - on a stack no running thread is using.
+//
+// Finished threads used to stay in the list for good and a new thread took its
+// stack from the list's length. Once a title had started raptorJavaTaskStackMax
+// threads over its whole run, every later one was given the same last stack,
+// live neighbour or not, and the list grew until a saved state could no longer
+// be loaded back (issue #666). Retiring finished threads here keeps the list
+// to what is running and frees their stacks for reuse.
+func (java *JavaRuntime) startTask(target, procedure uint32) {
+	// A fresh slice: a caller may be ranging over the old one.
+	live := make([]*JavaTask, 0, len(java.Tasks)+1)
+	next := 0
+	for index, task := range java.Tasks {
+		if task == nil || task.Done {
+			if task != nil {
+				java.dropThreadTarget(task.Target)
+			}
+			continue
+		}
+		if index < java.nextTask {
+			next++
+		}
+		live = append(live, task)
+	}
+	java.Tasks, java.nextTask = live, next
+	java.threadTargets = append(java.threadTargets, target)
+	if procedure == 0 {
+		return
+	}
+	slot := 0
+	for ; slot < raptorJavaTaskStackMax-1; slot++ {
+		stack, used := RaptorJavaTaskStack(slot), false
+		for _, task := range java.Tasks {
+			used = used || task.Stack == stack
+		}
+		if !used {
+			break
+		}
+	}
+	java.Tasks = append(java.Tasks, &JavaTask{
+		Target:    target,
+		Procedure: procedure,
+		Stack:     RaptorJavaTaskStack(slot),
+	})
+}
+
+// dropThreadTarget forgets one start of target, the root that kept its thread
+// object alive while it ran.
+func (java *JavaRuntime) dropThreadTarget(target uint32) {
+	for index, candidate := range java.threadTargets {
+		if candidate == target {
+			java.threadTargets = append(java.threadTargets[:index:index], java.threadTargets[index+1:]...)
+			return
+		}
+	}
+}
+
 func (r *Runtime) ensureJavaRuntime() (*JavaRuntime, error) {
 	if r.Java != nil {
 		return r.Java, nil

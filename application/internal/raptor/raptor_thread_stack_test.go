@@ -91,3 +91,30 @@ func TestRaptorJavaThreadRunFallsBackToTheGuestVTable(t *testing.T) {
 		t.Fatalf("declared run body = 0x%08x, want 0x%08x", got, declared)
 	}
 }
+
+// A title that starts short-lived threads for its whole run must keep giving
+// each one a stack no running thread holds, and must not accumulate the
+// finished ones (issue #666).
+func TestRaptorJavaStartTaskReusesFinishedStacks(t *testing.T) {
+	java := &JavaRuntime{}
+	java.startTask(0x1000, 0x2000)
+	resident := java.Tasks[0]
+	for round := 0; round < 4096; round++ {
+		target := uint32(0x3000 + round*8)
+		java.startTask(target, 0x2000)
+		started := java.Tasks[len(java.Tasks)-1]
+		if started.Target != target {
+			t.Fatalf("round %d: newest task has target %#x", round, started.Target)
+		}
+		if started.Stack == resident.Stack {
+			t.Fatalf("round %d: new thread shares the running thread's stack %#x", round, started.Stack)
+		}
+		started.Done = true
+	}
+	if len(java.Tasks) > 2 || len(java.threadTargets) > 2 {
+		t.Fatalf("%d tasks and %d targets remain for one running thread", len(java.Tasks), len(java.threadTargets))
+	}
+	if java.Tasks[0] != resident {
+		t.Fatal("the running thread was retired")
+	}
+}
