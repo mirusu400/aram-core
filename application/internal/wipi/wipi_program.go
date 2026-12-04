@@ -176,6 +176,9 @@ func (r *Runtime) executeProgram(execNameAddress uint32, parameterCount int32) (
 	if template == nil {
 		return guest.WIPIInvalid, nil
 	}
+	if len(r.Programs) >= wipiMaxPrograms {
+		r.forgetStoppedPrograms(template)
+	}
 	if len(r.Programs) >= wipiMaxPrograms || r.nextProgram <= 0 {
 		return wipiKernelNoMemory, nil
 	}
@@ -187,6 +190,25 @@ func (r *Runtime) executeProgram(execNameAddress uint32, parameterCount int32) (
 	r.Programs[child.Id] = &child
 	r.LastExecuted = child.Id
 	return child.Id, nil
+}
+
+// forgetStoppedPrograms drops the entries of programs that have ended, which
+// otherwise stayed for the whole session: a title that launches and stops a
+// helper program filled the table and could never launch one again. An entry
+// that is still a parent, or that the pending launch copies, is kept.
+func (r *Runtime) forgetStoppedPrograms(keep *Program) {
+	parents := make(map[int32]bool, len(r.Programs))
+	for _, program := range r.Programs {
+		if program != nil {
+			parents[program.ParentID] = true
+		}
+	}
+	for id, program := range r.Programs {
+		if program == nil || program.Running || program == keep || parents[id] {
+			continue
+		}
+		delete(r.Programs, id)
+	}
 }
 
 func (r *Runtime) stopProgram(id int32) int32 {
