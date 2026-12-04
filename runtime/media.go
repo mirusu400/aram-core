@@ -341,7 +341,10 @@ func (m *Media) Append(owner OwnerID, id ServiceID, data []byte) (int, error) {
 	clip.decoded = decoded
 	if decoded != nil {
 		clip.waitingForData = false
-	} else if clip.state == ClipPlaying {
+	} else if clip.state == ClipPlaying || clip.state == ClipPaused {
+		// A paused clip stalls the same way and is resumed straight into
+		// ClipPlaying, so it needs the flag just as much.
+		//
 		// Streaming titles reuse one handle and push the next track behind the
 		// sound still playing, so an appended buffer routinely leaves the clip
 		// undecodable part-way through. That is a stall waiting for the rest of
@@ -616,6 +619,12 @@ func (m *Media) Seek(owner OwnerID, id ServiceID, position time.Duration) error 
 	clip, err := m.get(owner, id)
 	if err != nil {
 		return err
+	}
+	if clip.decoded == nil && position != 0 && looksLikeSequencedScore(clip.source) {
+		// A score is decoded when it is first prepared or played. Decode it
+		// here too, or a position past its end is accepted now and refused by
+		// the next state save or load, which do decode it.
+		clip.decoded = m.decodeScore(clip.source)
 	}
 	if position < 0 || (clip.decoded != nil && position > clip.decoded.duration) {
 		return fmt.Errorf("%w: invalid clip position %s", ErrInvalidArgument, position)
