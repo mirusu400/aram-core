@@ -233,8 +233,10 @@ func validateKTFMetadata(
 		}
 	}
 	for name, database := range meta.DatabaseStores {
+		// The runtime lets one database hold ktfWIPICDBRecordLimit records, so a
+		// save must accept as many.
 		if name == "" || database.Name != name ||
-			len(database.Records) > maxKTFStateEntries {
+			len(database.Records) > ktfWIPICDBRecordLimit {
 			return fmt.Errorf("invalid database store %q", name)
 		}
 		for _, record := range database.Records {

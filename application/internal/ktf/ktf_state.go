@@ -557,6 +557,16 @@ func writeState(r *Runtime, backend cpu.Backend, started bool, writer *guest.Sta
 			return fmt.Errorf("materialize KTF task %d context: %w", index, err)
 		}
 	}
+	// The tables that describe Java objects are pruned only by a collection,
+	// and one runs only when the heap fills. A title that makes many short-lived
+	// objects in a large heap passes the saved-table limit long before that, so
+	// drop the dead entries here rather than refuse the save (issue #660).
+	for _, table := range r.weakTables() {
+		if table.Len() > maxKTFStateEntries {
+			r.collectJavaHeap()
+			break
+		}
+	}
 	for _, instance := range guest.SortedUint32Keys(r.Graphics) {
 		if err := r.syncKTFGraphics(instance); err != nil {
 			return fmt.Errorf(
