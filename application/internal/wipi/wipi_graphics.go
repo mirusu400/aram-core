@@ -1001,37 +1001,24 @@ func (r *Runtime) drawLine(handle uint32, x1, y1, x2, y2 int, context uint32) er
 	if err != nil {
 		return err
 	}
-	dx := guest.Abs(x2 - x1)
-	sx := -1
-	if x1 < x2 {
-		sx = 1
+	// Only the stretch of the line that can land on the framebuffer is walked.
+	walk, visible := newLineWalk(
+		int64(x1), int64(y1), int64(x2), int64(y2),
+		int64(-graphicsContext.offsetX), int64(fb.Width-1-graphicsContext.offsetX),
+		int64(-graphicsContext.offsetY), int64(fb.Height-1-graphicsContext.offsetY),
+	)
+	if !visible {
+		return nil
 	}
-	dy := -guest.Abs(y2 - y1)
-	sy := -1
-	if y1 < y2 {
-		sy = 1
-	}
-	difference := dx + dy
-	count := 0
 	for {
-		if graphicsContext.style == 0 || count&1 == 0 {
-			if err := r.putPixelDecoded(fb, x1, y1, &graphicsContext, nil, 0xff); err != nil {
+		if graphicsContext.style == 0 || walk.index&1 == 0 {
+			if err := r.putPixelDecoded(fb, int(walk.x), int(walk.y), &graphicsContext, nil, 0xff); err != nil {
 				return err
 			}
 		}
-		if x1 == x2 && y1 == y2 {
+		if !walk.next() {
 			return nil
 		}
-		twice := difference * 2
-		if twice >= dy {
-			difference += dy
-			x1 += sx
-		}
-		if twice <= dx {
-			difference += dx
-			y1 += sy
-		}
-		count++
 	}
 }
 
