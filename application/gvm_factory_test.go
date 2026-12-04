@@ -614,3 +614,41 @@ func TestGVMDiagnosticMachineReportsUnsupportedOpcode(t *testing.T) {
 		t.Fatalf("fault result %+v", result)
 	}
 }
+
+// The product adapter saves and loads between frames without pausing, and an
+// operational GVM title stays Running there.
+func TestGVMOperationalStateRoundTripWhileRunning(t *testing.T) {
+	archive := gvmOperationalArchive(t)
+	machine := newOperationalFixture(t, archive)
+	digest := sha256.Sum256(archive)
+	machine.source.SHA256 = fmt.Sprintf("%x", digest)
+	defer machine.Close()
+	if err := machine.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := machine.StepFrame(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if machine.State() != machinecore.StateRunning {
+		t.Fatalf("state between frames = %s", machine.State())
+	}
+	var saved bytes.Buffer
+	if err := machine.SaveState(&saved); err != nil {
+		t.Fatalf("save between frames: %v", err)
+	}
+	if err := machine.QueueInput(machinecore.InputEvent{Control: "num5", Pressed: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := machine.LoadState(bytes.NewReader(saved.Bytes())); err != nil {
+		t.Fatalf("load between frames: %v", err)
+	}
+	if machine.State() != machinecore.StateRunning || machine.GVMPresentCount() != 1 {
+		t.Fatalf("restored lifecycle=%s presents=%d", machine.State(), machine.GVMPresentCount())
+	}
+	if err := machine.StepFrame(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if machine.GVMPresentCount() != 2 {
+		t.Fatalf("restored execution did not resume: presents=%d", machine.GVMPresentCount())
+	}
+}

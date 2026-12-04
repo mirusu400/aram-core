@@ -116,16 +116,28 @@ func TestGNEX32MachineStateHonorsLifecycleAndClosedBoundaries(t *testing.T) {
 	if err := machine.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if err := machine.SaveState(new(bytes.Buffer)); err == nil {
-		t.Fatal("saved a running GNEX32 machine")
+	// A title stays Running between frames, and the product adapter saves and
+	// loads there without pausing.
+	var saved bytes.Buffer
+	if err := machine.SaveState(&saved); err != nil {
+		t.Fatalf("save between frames: %v", err)
 	}
 	if err := machine.LoadState(bytes.NewReader(nil)); err == nil {
-		t.Fatal("loaded a running GNEX32 machine")
+		t.Fatal("loaded an empty GNEX32 state")
+	}
+	if err := machine.LoadState(bytes.NewReader(saved.Bytes())); err != nil {
+		t.Fatalf("load between frames: %v", err)
+	}
+	if machine.State() != machinecore.StateRunning {
+		t.Fatalf("state after loading a running save = %s", machine.State())
+	}
+	if err := machine.StepFrame(context.Background()); err != nil {
+		t.Fatalf("frame after loading a running save: %v", err)
 	}
 	if err := machine.Pause(); err != nil {
 		t.Fatal(err)
 	}
-	var saved bytes.Buffer
+	saved.Reset()
 	if err := machine.SaveState(&saved); err != nil {
 		t.Fatal(err)
 	}

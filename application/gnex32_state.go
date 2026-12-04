@@ -44,8 +44,10 @@ func (m *gnex32Machine) SaveState(output io.Writer) error {
 	if m.closed {
 		return cpu.ErrClosed
 	}
+	// A GNEX32 title stays Running between frames, and the product adapter
+	// saves there without pausing. Holding m.mu means no frame is executing.
 	switch m.state {
-	case machinecore.StateReady, machinecore.StatePaused, machinecore.StateStopped:
+	case machinecore.StateReady, machinecore.StateRunning, machinecore.StatePaused, machinecore.StateStopped:
 	default:
 		return fmt.Errorf("save GNEX32 state from %s: %w", m.state, ErrInvalidState)
 	}
@@ -91,7 +93,7 @@ func (m *gnex32Machine) LoadState(input io.Reader) error {
 	if m.closed {
 		return cpu.ErrClosed
 	}
-	if m.state == machinecore.StateRunning || m.state == machinecore.StateEmpty {
+	if m.state == machinecore.StateEmpty {
 		return fmt.Errorf("load GNEX32 state from %s: %w", m.state, ErrInvalidState)
 	}
 	data, err := io.ReadAll(io.LimitReader(input, int64(maxGNEX32MachineStateBytes)+1))
@@ -175,7 +177,7 @@ func (m *gnex32Machine) parseGNEX32MachineState(data []byte) (parsedGNEX32Machin
 		return parsedGNEX32MachineState{}, decoder.fail("source SHA-256 mismatch")
 	}
 	switch parsed.state {
-	case machinecore.StateReady, machinecore.StatePaused, machinecore.StateStopped:
+	case machinecore.StateReady, machinecore.StateRunning, machinecore.StatePaused, machinecore.StateStopped:
 	default:
 		return parsedGNEX32MachineState{}, decoder.fail("invalid machine lifecycle")
 	}

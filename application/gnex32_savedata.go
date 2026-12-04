@@ -32,15 +32,16 @@ type gnex32SaveDataEnvelope struct {
 var _ machinecore.SaveDataMachine = (*gnex32Machine)(nil)
 
 // ExportSaveData serializes the 64-byte user non-volatile area that survives a
-// GNEX title restart. As with the other application backends, callers snapshot
-// only at a lifecycle boundary where guest execution is not running.
+// GNEX title restart. A title stays Running between frames and the product
+// host flushes storage there, or after a fault, without pausing; the machine
+// lock makes the capture a consistent point-in-time snapshot.
 func (m *gnex32Machine) ExportSaveData() ([]byte, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
 		return nil, cpu.ErrClosed
 	}
-	if !gnex32SaveDataStateAllowed(m.state) {
+	if !gnex32SaveDataExportStateAllowed(m.state) {
 		return nil, fmt.Errorf("export GNEX32 save data from %s: %w", m.state, ErrInvalidState)
 	}
 	var userNV [gnex32.UserNVWords]uint32
@@ -104,6 +105,11 @@ func gnex32SaveDataStateAllowed(state machinecore.State) bool {
 	default:
 		return false
 	}
+}
+
+func gnex32SaveDataExportStateAllowed(state machinecore.State) bool {
+	return state == machinecore.StateRunning || state == machinecore.StateFaulted ||
+		gnex32SaveDataStateAllowed(state)
 }
 
 type gnex32ArchiveUserNVCandidate struct {

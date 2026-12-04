@@ -103,10 +103,19 @@ func TestGNEX32SaveDataHonorsLifecycleBoundaries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	machine.state = machinecore.StateRunning
-	if _, err := machine.ExportSaveData(); !errors.Is(err, ErrInvalidState) {
-		t.Fatalf("running export error = %v", err)
+	// The product host flushes storage between frames and after a fault
+	// without pausing; only import mutates guest-visible state.
+	for _, state := range []machinecore.State{machinecore.StateRunning, machinecore.StateFaulted} {
+		machine.state = state
+		exported, err := machine.ExportSaveData()
+		if err != nil {
+			t.Fatalf("%s export: %v", state, err)
+		}
+		if !bytes.Equal(exported, saved) {
+			t.Fatalf("%s export differs from the ready-state snapshot", state)
+		}
 	}
+	machine.state = machinecore.StateRunning
 	if err := machine.ImportSaveData(saved); !errors.Is(err, ErrInvalidState) {
 		t.Fatalf("running import error = %v", err)
 	}

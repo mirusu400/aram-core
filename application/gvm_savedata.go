@@ -99,5 +99,7 @@ func gvmSaveDataStateAllowed(state machinecore.State) bool {
 }
 
 func gvmSaveDataExportStateAllowed(state machinecore.State) bool {
-	return state == machinecore.StateRunning || gvmSaveDataStateAllowed(state)
+	// A faulted title still owns whatever it stored before the fault.
+	return state == machinecore.StateRunning || state == machinecore.StateFaulted ||
+		gvmSaveDataStateAllowed(state)
 }

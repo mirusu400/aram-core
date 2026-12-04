@@ -82,6 +82,10 @@ func TestGVMSaveDataHonorsLifecycleBoundaries(t *testing.T) {
 	if err := machine.ImportSaveData(saved); !errors.Is(err, ErrInvalidState) {
 		t.Fatalf("running import error = %v", err)
 	}
+	machine.state = machinecore.StateFaulted
+	if faultedSaved, err := machine.ExportSaveData(); err != nil || !bytes.Equal(faultedSaved, saved) {
+		t.Fatalf("faulted export = %d bytes, %v", len(faultedSaved), err)
+	}
 	machine.state = machinecore.StateReady
 	machine.closed = true
 	if _, err := machine.ExportSaveData(); !errors.Is(err, cpu.ErrClosed) {

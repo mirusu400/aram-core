@@ -244,8 +244,11 @@ func (m *gvmMachine) SaveState(output io.Writer) error {
 	if !m.operational {
 		return ErrGVMStateUnavailable
 	}
+	// An operational GVM title stays Running between timer dispatches, and the
+	// product adapter saves there without pausing. Holding m.mu means no
+	// dispatch is executing.
 	switch m.state {
-	case machinecore.StateReady, machinecore.StatePaused, machinecore.StateStopped:
+	case machinecore.StateReady, machinecore.StateRunning, machinecore.StatePaused, machinecore.StateStopped:
 	default:
 		return fmt.Errorf("save GVM state from %s: %w", m.state, ErrInvalidState)
 	}
@@ -313,7 +316,7 @@ func (m *gvmMachine) LoadState(input io.Reader) error {
 	if !m.operational {
 		return ErrGVMStateUnavailable
 	}
-	if m.state == machinecore.StateRunning || m.state == machinecore.StateEmpty {
+	if m.state == machinecore.StateEmpty {
 		return fmt.Errorf("load GVM state from %s: %w", m.state, ErrInvalidState)
 	}
 	data, err := io.ReadAll(io.LimitReader(input, int64(maxGVMMachineStateBytes)+1))
@@ -443,7 +446,7 @@ func (m *gvmMachine) parseGVMState(data []byte) (gvmStateWithKeys, error) {
 		last = event.At
 	}
 	switch state.Lifecycle {
-	case machinecore.StateReady, machinecore.StatePaused, machinecore.StateStopped:
+	case machinecore.StateReady, machinecore.StateRunning, machinecore.StatePaused, machinecore.StateStopped:
 	default:
 		return gvmStateWithKeys{}, fmt.Errorf("load GVM state: invalid lifecycle %s", state.Lifecycle)
 	}
