@@ -759,6 +759,13 @@ func RestoreState(r *Runtime, backend cpu.Backend, saved *SavedState, started *b
 	r.paintInitializedCards = guest.CloneMap(meta.PaintInitializedCards)
 	r.PresentCount = meta.PresentCount
 	r.TickMS = meta.TickMS
+	// The guest clock's busy-wait credit and its never-backwards floor describe
+	// the timeline being replaced. Kept, the floor held the clock at the later
+	// time until the restored one caught up with it.
+	r.clockReadBaseTick = meta.TickMS
+	r.clockReadInstrs = r.TotalInstructions
+	r.clockReadOffset = 0
+	r.clockReadFloor = 0
 
 	r.NativeParameterBase = meta.NativeParameterBase
 	r.DeferThreads = meta.DeferThreads
