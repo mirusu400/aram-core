@@ -1168,6 +1168,18 @@ func restoreNative(saved nativeState) (any, nativeLink, error) {
 			automata.LastKey = int32(saved.References[4])
 			automata.LastIndex = int32(saved.References[5])
 		}
+		// The automaton indexes its key tables with these, so a damaged state
+		// must be refused here rather than panic on the next key.
+		if automata.Mode < 0 || automata.Mode >= int32(ime.ModeCount) ||
+			(automata.ComposingKey != 0 && (automata.ComposingKey < '0' || automata.ComposingKey > '9')) ||
+			automata.ComposingIndex < 0 || automata.ComposingIndex > 4 ||
+			automata.Choseong < -1 || automata.Choseong > 18 ||
+			automata.Jungseong < -3 || automata.Jungseong > 20 ||
+			automata.Jongseong < 0 || automata.Jongseong > 27 ||
+			(automata.LastKey != 0 && (automata.LastKey < '0' || automata.LastKey > '9')) ||
+			automata.LastIndex < 0 || automata.LastIndex > 2 {
+			return nil, nativeLink{}, fmt.Errorf("invalid input-method state")
+		}
 		handler.automata.Restore(automata)
 		return handler, nativeLink{}, nil
 	case "date":
