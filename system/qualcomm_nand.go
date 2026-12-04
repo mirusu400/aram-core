@@ -602,6 +602,12 @@ func (n *QualcommNAND) readChunk() bool {
 	for index := range n.data {
 		n.data[index] = 0xff
 	}
+	// A read past the page's last codeword, without a new address, has no
+	// codeword to return. programChunk refuses the same position.
+	if n.nextChunk > n.pageSize-qualcommNANDCodewordDataSize {
+		n.failRead()
+		return false
+	}
 	if !n.pageLoaded || n.latchedPage != page {
 		offset := page * uint64(n.pageSize)
 		if offset >= n.capacity {

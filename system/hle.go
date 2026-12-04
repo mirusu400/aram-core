@@ -153,7 +153,7 @@ func (r *HLERunner) Run(
 			return r.fault(instructions, result.PC, fmt.Errorf("HLE call %q: %w", call.ID, err))
 		}
 		if call.Return == HLEReturnPowerCycle {
-			r.invocations = append(r.invocations, HLEInvocation{
+			r.recordInvocation(HLEInvocation{
 				ID: call.ID, Contract: call.Contract, Address: call.Address,
 			})
 			return r.fault(instructions, result.PC, ErrHLEPowerCycle)
@@ -202,7 +202,7 @@ func (r *HLERunner) Run(
 		if err := r.backend.WriteRegister(cpu.RegisterCPSR, status); err != nil {
 			return r.fault(instructions, result.PC, err)
 		}
-		r.invocations = append(r.invocations, HLEInvocation{
+		r.recordInvocation(HLEInvocation{
 			ID:            call.ID,
 			Contract:      call.Contract,
 			Address:       call.Address,
@@ -218,6 +218,20 @@ func (r *HLERunner) Run(
 	}
 }
 
+// maxHLEInvocations bounds the diagnostic call record. Firmware makes HLE
+// calls for as long as it runs, so an unbounded record grew by megabytes a
+// minute and was never cleared.
+const maxHLEInvocations = 4096
+
+func (r *HLERunner) recordInvocation(invocation HLEInvocation) {
+	if len(r.invocations) >= maxHLEInvocations {
+		kept := copy(r.invocations, r.invocations[len(r.invocations)-maxHLEInvocations/2:])
+		r.invocations = r.invocations[:kept]
+	}
+	r.invocations = append(r.invocations, invocation)
+}
+
+// Invocations answers the most recent HLE calls, oldest first.
 func (r *HLERunner) Invocations() []HLEInvocation {
 	return append([]HLEInvocation(nil), r.invocations...)
 }
