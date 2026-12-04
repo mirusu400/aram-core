@@ -865,6 +865,13 @@ func (r *Runtime) ServiceAuthCompletion() error {
 	if need < 4 {
 		need = 4
 	}
+	// A longer response than the buffer was sized for must not run past it
+	// into the next allocation. The clet may still hold the old pointer, so
+	// the old block is left in place.
+	if r.authRespBuf != 0 && r.Public.Heap.Root().Allocations[r.authRespBuf] < need {
+		r.authRespBuf = 0
+		need *= 2
+	}
 	if r.authRespBuf == 0 {
 		buf, err := r.Public.Heap.Allocate(need, true)
 		if err != nil || buf == 0 {
