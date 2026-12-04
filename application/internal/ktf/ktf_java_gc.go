@@ -554,6 +554,17 @@ func (r *Runtime) weakTables() []reflect.Value {
 		r.javaAssetServices,
 		r.blitCaches,
 		r.animateImages,
+		// A stream's buffered bytes and the stream it wraps describe that
+		// stream object. None of these owns a runtime service: a socket or a
+		// file keeps its handle in its own strong table. Left as roots they
+		// kept every stream a title ever opened, and each card it ever painted
+		// with everything that card reached (issue #661).
+		r.inputStreams,
+		r.inputTargets,
+		r.outputStreams,
+		r.outputTargets,
+		r.fileStreamTargets,
+		r.paintInitializedCards,
 	}
 	candidates = append(candidates, r.gcExtraWeakTables...)
 	tables := make([]reflect.Value, 0, len(candidates))

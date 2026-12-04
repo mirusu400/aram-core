@@ -103,6 +103,11 @@ func (r *Runtime) appendOutputBytes(target uint32, data []byte) error {
 		}
 		return nil
 	}
+	if target != 0 && target == r.systemPrintStream {
+		// Nothing can read System.out back, so keeping what a title printed
+		// only grew for as long as it ran (issue #661).
+		return nil
+	}
 	r.outputStreams[target] = append(r.outputStreams[target], data...)
 	if file := r.fileStreamTargets[target]; file != 0 {
 		_, err := r.writeKTFFile(file, data)
