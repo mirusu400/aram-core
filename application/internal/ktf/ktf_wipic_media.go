@@ -375,6 +375,16 @@ func ktfWIPICMediaDestroy(
 	}
 	delete(runtime.wipicMediaClips, handle)
 	delete(runtime.wipicMediaServices, handle)
+	// The handle's memory is about to be free for reuse. A completion still
+	// queued for this clip would otherwise be delivered to whichever clip is
+	// created at the same address next.
+	kept := runtime.pendingMediaCallbacks[:0]
+	for _, pending := range runtime.pendingMediaCallbacks {
+		if pending.handle != handle {
+			kept = append(kept, pending)
+		}
+	}
+	runtime.pendingMediaCallbacks = kept
 	runtime.releaseWIPICMemory(handle)
 	return 0, nil
 }

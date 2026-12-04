@@ -669,7 +669,12 @@ func (r *Runtime) databaseParameter(index uint32) (*Database, error) {
 	}
 	store := r.databases[instance]
 	if store == nil {
-		return nil, fmt.Errorf("KTF database instance 0x%08x is unknown", instance)
+		// Using a DataBase after closeDataBase is the title's mistake, and one
+		// it can catch; a Go error here ended the session instead.
+		if instance == 0 {
+			return nil, r.raiseHostJavaException("java/lang/NullPointerException")
+		}
+		return nil, r.raiseHostJavaException("org/kwis/msp/db/DataBaseException")
 	}
 	return store, nil
 }
