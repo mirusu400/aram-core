@@ -614,6 +614,9 @@ func (r *Runtime) RestoreState(saved *SavedState) error {
 	// The pixel-operation memo is keyed by procedure address, and the
 	// restored heap may hold different code at the same address.
 	r.resetPixelOpMemo()
+	// Likewise the restored state may hold a different image at a handle
+	// whose transparency mask was cached; masks are derived, so rebuild them.
+	r.imageAlpha = make(map[uint32]*wipiImageAlpha)
 	r.ScreenHandle = saved.ScreenHandle
 	r.screenPixels = saved.screenPixels
 	r.properties = guest.CloneSliceMap(saved.properties)
