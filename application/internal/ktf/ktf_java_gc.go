@@ -88,9 +88,17 @@ func (r *Runtime) pinJavaConstruction(address uint32) func() {
 	return func() { r.javaConstructionRoots = r.javaConstructionRoots[:count] }
 }
 
+// ktfGCBytesBeforeRetry is the other way a second collection earns its cost:
+// by how many bytes have been asked for since the last one, the failed request
+// included. Block count alone misses a title that drops and rebuilds a few
+// large arrays - it refills the heap in a handful of allocations, and refusing
+// to collect then ended it with reclaimable memory still in place (issue #659).
+const ktfGCBytesBeforeRetry = 256 << 10
+
 // allocateJavaHeapBytes allocates from the guest heap, collecting once and
 // retrying if the heap is full.
 func (r *Runtime) allocateJavaHeapBytes(size uint32, clear bool) (uint32, error) {
+	r.javaHeapRequestedSinceGC += uint64(size)
 	address, err := r.Heap.Allocate(size, clear)
 	if err != nil {
 		return 0, err
@@ -101,9 +109,12 @@ func (r *Runtime) allocateJavaHeapBytes(size uint32, clear bool) (uint32, error)
 	// A collection costs a scan of every mapped region and every live block, so
 	// a title whose live set genuinely fills the heap must not pay for one on
 	// every allocation from here on. Wait until it has allocated its way
-	// meaningfully past the last collection before trying again.
+	// meaningfully past the last collection, in blocks or in bytes, before
+	// trying again.
 	live := len(r.Heap.Root().Allocations)
-	if r.javaHeapCollected != 0 && live < r.javaHeapCollected+ktfGCGrowthBeforeRetry {
+	if r.javaHeapCollected != 0 &&
+		live < r.javaHeapCollected+ktfGCGrowthBeforeRetry &&
+		r.javaHeapRequestedSinceGC < ktfGCBytesBeforeRetry {
 		return 0, nil
 	}
 	freed := r.collectJavaHeap()
@@ -148,6 +159,7 @@ func (r *Runtime) AllocateJavaHeapBytes(size uint32, clear bool) (uint32, error)
 // many it freed.
 func (r *Runtime) collectJavaHeap() int {
 	r.javaImageBytesSinceGC = 0
+	r.javaHeapRequestedSinceGC = 0
 	root := r.Heap.Root()
 	if len(root.Allocations) == 0 {
 		return 0

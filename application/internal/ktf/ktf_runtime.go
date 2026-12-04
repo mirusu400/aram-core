@@ -159,7 +159,10 @@ type Runtime struct {
 	javaHeapExplicitCollected int
 	javaHeapExplicitReady     bool
 	javaImageBytesSinceGC     uint64
-	javaConstructionRoots     []uint32
+	// javaHeapRequestedSinceGC counts the bytes asked of the Java heap since
+	// the last collection, failed requests included.
+	javaHeapRequestedSinceGC uint64
+	javaConstructionRoots    []uint32
 
 	Services      *shared.Services
 	serviceConfig shared.Config
