@@ -394,6 +394,7 @@ func (vm *VM) installExceptionNatives() {
 		"java/lang/Error",
 		"java/lang/VirtualMachineError",
 		"java/lang/OutOfMemoryError",
+		"java/lang/StackOverflowError",
 		"java/lang/RuntimeException",
 		"java/lang/NullPointerException",
 		"java/lang/ArithmeticException",

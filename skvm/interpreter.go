@@ -63,6 +63,12 @@ func javaLongFromFloat(value float64) int64 {
 	return int64(value)
 }
 
+// maxCallDepth bounds one thread's Java frames. Each Java call is a Go call,
+// so runaway guest recursion otherwise grew the Go stack until the runtime
+// killed the whole process - a failure recover cannot catch (issue #663). A
+// handset's stack was far shallower than this.
+const maxCallDepth = 8192
+
 func (vm *VM) execute(
 	ctx context.Context,
 	class *Class,
@@ -92,6 +98,9 @@ func (vm *VM) execute(
 			method.Name,
 			method.Descriptor,
 		)
+	}
+	if len(vm.frames) >= maxCallDepth {
+		return Value{}, false, vm.newThrowable("java/lang/StackOverflowError", "")
 	}
 	current := vm.borrowFrame(int(method.MaxLocals), int(method.MaxStack))
 	defer vm.releaseFrame(current)
