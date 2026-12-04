@@ -120,7 +120,11 @@ func (r *Runtime) handleMSFSharedMethod(
 		if err != nil {
 			return 0, err
 		}
-		delete(r.sharedBuffers, r.sharedBufferKey(buffer))
+		// sharedBufferKey answers "" for a buffer it does not know, and "" is
+		// also the default shared buffer's own key.
+		if key := r.sharedBufferKey(buffer); r.sharedBuffers[key] == buffer {
+			delete(r.sharedBuffers, key)
+		}
 		return 0, nil
 	default:
 		return 0, nil
