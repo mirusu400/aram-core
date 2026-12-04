@@ -69,8 +69,10 @@ func rasterHandsetGlyph(
 	bitmap []byte,
 ) Glyph {
 	height := max(int32(8), descriptor.Size)
-	sourceWidth := sourceAdvance
-	if sourceWidth == 0 {
+	// The bitmap is one 12-pixel cell however far the glyph advances; a wider
+	// advance must not sample columns the cell does not have.
+	sourceWidth := min(sourceAdvance, handsetGlyphSourceWidth)
+	if sourceWidth <= 0 {
 		sourceWidth = handsetGlyphSourceWidth
 	}
 	width := max(

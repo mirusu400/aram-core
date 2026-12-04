@@ -174,6 +174,12 @@ func decodeBDFGlyphs(data []byte) (map[rune]sourceGlyph, error) {
 			cur.h = atoiField(line, 2)
 			cur.xoff = atoiField(line, 3)
 			cur.yoff = atoiField(line, 4)
+			// A bitmap row is read as one 64-bit word, and the size is taken
+			// from the file: a negative or huge box must be refused, not
+			// allocated.
+			if cur.w < 0 || cur.w > 64 || cur.h < 0 || cur.h > 256 {
+				return nil, fmt.Errorf("%w: BDF glyph box %dx%d is out of range", ErrInvalidArgument, cur.w, cur.h)
+			}
 			cur.rows = make([]uint64, 0, cur.h)
 		case strings.HasPrefix(line, "BITMAP"):
 			reading, rowsLeft = true, cur.h
