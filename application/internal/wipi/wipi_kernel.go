@@ -48,7 +48,7 @@ func (r *Runtime) dispatchKernel(name string) (guest.WIPIReturn, bool, error) {
 		if err != nil {
 			return guest.WIPIReturn{}, true, err
 		}
-		r.Logs = append(r.Logs, string(message))
+		r.Logs = appendBounded(r.Logs, string(message), MaxSavedLogs)
 		return guest.WIPIReturn{Low: uint32(len(message))}, true, nil
 	case "MC_knlSprintk":
 		if a0 == 0 || a1 == 0 {
@@ -428,4 +428,16 @@ func (r *Runtime) allocateIndirect(size uint32, clearMemory bool) (uint32, error
 		return 0, err
 	}
 	return id, nil
+}
+
+// appendBounded appends item, dropping the oldest entries so the result never
+// exceeds limit. The guest log and the phone-request record are both written
+// for as long as a title runs but saved under a fixed entry limit: a title
+// that logs every frame outgrew it in minutes, and from then on its state
+// could not be saved (issue #665).
+func appendBounded[T any](items []T, item T, limit int) []T {
+	if excess := len(items) + 1 - limit; excess > 0 {
+		items = items[:copy(items, items[excess:])]
+	}
+	return append(items, item)
 }

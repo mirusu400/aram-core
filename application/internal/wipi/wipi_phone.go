@@ -17,7 +17,7 @@ func (r *Runtime) dispatchPhone(name string) (guest.WIPIReturn, bool, error) {
 	if err != nil {
 		return guest.WIPIReturn{}, true, err
 	}
-	r.phoneRequests = append(r.phoneRequests, append([]byte(nil), number...))
+	r.phoneRequests = appendBounded(r.phoneRequests, append([]byte(nil), number...), MaxSavedEntries)
 	if _, err := r.Services.Device.Request(
 		r.ServiceOwner,
 		shared.RequestPhone,
