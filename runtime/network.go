@@ -74,15 +74,17 @@ type SocketInfo struct {
 }
 
 type SocketState struct {
-	ID          ServiceID
-	Owner       OwnerID
-	Domain      int32
-	Type        int32
-	State       ConnectionState
-	Host        string
-	Address     uint32
-	Port        uint16
-	ReadData    []byte
+	ID       ServiceID
+	Owner    OwnerID
+	Domain   int32
+	Type     int32
+	State    ConnectionState
+	Host     string
+	Address  uint32
+	Port     uint16
+	ReadData []byte
+	// WriteData of a local endpoint is the unconsumed tail only; LocalCursor is
+	// the byte count that connection has consumed, not an index into WriteData.
 	WriteData   []byte
 	LocalCursor uint64
 	LocalFile   string
@@ -329,11 +331,6 @@ func (n *Network) ConsumeSocketWritten(owner OwnerID, id ServiceID, data []byte)
 	}
 	copy(socket.writeData, socket.writeData[len(data):])
 	socket.writeData = socket.writeData[:len(socket.writeData)-len(data)]
-	if socket.localCursor >= uint64(len(data)) {
-		socket.localCursor -= uint64(len(data))
-	} else {
-		socket.localCursor = 0
-	}
 	return nil
 }
 
@@ -739,7 +736,6 @@ func (n *Network) Restore(state NetworkState) error {
 				(len(saved.ReadData) != 0 || len(saved.WriteData) != 0)) ||
 			uint64(len(saved.ReadData)) > state.Limits.MaxBufferBytes ||
 			uint64(len(saved.WriteData)) > state.Limits.MaxBufferBytes ||
-			saved.LocalCursor > uint64(len(saved.WriteData)) ||
 			(localServerKind(saved.Host, saved.Port, saved.Type) == "" && (saved.LocalCursor != 0 || saved.LocalFile != "")) ||
 			(saved.LocalFile != "" && (localServerKind(saved.Host, saved.Port, saved.Type) != "funter" || !protocol.ValidFunterName(saved.LocalFile))) ||
 			n.registry.Validate(saved.ID, saved.Owner, KindSocket) != nil {

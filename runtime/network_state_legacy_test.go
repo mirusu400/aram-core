@@ -14,6 +14,8 @@ func TestLegacyNetworkStateInitializesLocalRankingTable(t *testing.T) {
 	_, err = s.WriteSocketRequest(1, id, []byte{2, 0, 0xf8, 0x2a})
 	check(t, err)
 	state := s.Network.Snapshot()
+	// Schema 3 kept every written byte and indexed into them with the cursor.
+	state.Sockets[0].WriteData = []byte{2, 0, 0xf8, 0x2a}
 	old := networkStateV3{Limits: state.Limits, Sockets: state.Sockets, HTTP: state.HTTP, Serial: state.Serial}
 	payload, err := encodeStateValue(old)
 	check(t, err)
@@ -83,5 +85,43 @@ func TestLegacyNetworkStateDoesNotReprocessOldWrites(t *testing.T) {
 	check(t, err)
 	if !bytes.Equal(got, []byte{3, 0, 0xf9, 0x2a, 0}) {
 		t.Fatalf("old writes replayed: %x", got)
+	}
+}
+
+// Schema 4 kept every byte a local endpoint had consumed. Loading it must keep
+// only the unfinished frame, or the next request would be parsed from old bytes.
+func TestLegacyNetworkStateDropsConsumedLocalWrites(t *testing.T) {
+	s, err := NewServices(Config{})
+	check(t, err)
+	id := localSocket(t, s, "211.110.18.253", 8501)
+	request := []byte{2, 0, 0xf8, 0x2a}
+	_, err = s.WriteSocketRequest(1, id, request)
+	check(t, err)
+	_, err = s.Network.SocketRead(1, id, 100)
+	check(t, err)
+	_, err = s.WriteSocketRequest(1, id, request[:3])
+	check(t, err)
+	old := s.Network.Snapshot()
+	old.Sockets[0].WriteData = append(bytes.Clone(request), request[:3]...)
+	payload, err := encodeStateValue(old)
+	check(t, err)
+	container, err := s.MarshalBinary()
+	check(t, err)
+	version, err := s.UnmarshalBinaryWithNetworkSchema(replaceServiceComponentForTest(t, container, "network", payload, 4))
+	check(t, err)
+	if version != 4 {
+		t.Fatalf("decoded network schema %d, want 4", version)
+	}
+	_, err = s.WriteSocketRequest(1, id, request[3:])
+	check(t, err)
+	got, err := s.Network.SocketRead(1, id, 100)
+	check(t, err)
+	if !bytes.Equal(got, []byte{3, 0, 0xf9, 0x2a, 0}) {
+		t.Fatalf("response after loading schema 4 = %x", got)
+	}
+	info, err := s.Network.SocketInfo(1, id)
+	check(t, err)
+	if info.WriteBytes != 0 {
+		t.Fatalf("schema 4 load kept %d consumed bytes", info.WriteBytes)
 	}
 }

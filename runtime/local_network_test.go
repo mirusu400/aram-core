@@ -89,12 +89,11 @@ func TestLocalServersCoalescedFramesAndReplay(t *testing.T) {
 	}
 }
 
-func TestLocalServerStateRejectsInvalidCursorAndFile(t *testing.T) {
+func TestLocalServerStateRejectsInvalidFile(t *testing.T) {
 	s, err := NewServices(Config{})
 	check(t, err)
 	localSocket(t, s, "211.115.203.17", 15102)
 	for _, mutate := range []func(*SocketState){
-		func(socket *SocketState) { socket.LocalCursor = 1 },
 		func(socket *SocketState) { socket.LocalFile = "../escape" },
 		func(socket *SocketState) { socket.LocalFile = "item.dat"; socket.Host = "127.0.0.1" },
 	} {
@@ -198,5 +197,49 @@ func TestFunterArchiveDownloadContinuationAndState(t *testing.T) {
 	}
 	if !reflect.DeepEqual(s.Snapshot(), clone.Snapshot()) {
 		t.Fatal("saved partial request resumed differently")
+	}
+}
+
+// A long-lived connection to a local endpoint must keep accepting requests
+// after it has written more than the buffer limit in total (issue #664).
+func TestLocalServerDropsServedRequestBytes(t *testing.T) {
+	config := Config{}
+	config.Limits = DefaultLimits()
+	config.Limits.Network.MaxBufferBytes = 64
+	s, err := NewServices(config)
+	check(t, err)
+	id := localSocket(t, s, "211.110.18.253", 8503)
+	request := []byte{2, 0, 0xf8, 0x2a}
+	want := []byte{3, 0, 0xf9, 0x2a, 0}
+	for round := 0; round < 100; round++ {
+		if _, err := s.WriteSocketRequest(1, id, request); err != nil {
+			t.Fatalf("request %d: %v", round, err)
+		}
+		got, err := s.Network.SocketRead(1, id, 100)
+		check(t, err)
+		if !bytes.Equal(got, want) {
+			t.Fatalf("request %d response = %x", round, got)
+		}
+	}
+	info, err := s.Network.SocketInfo(1, id)
+	check(t, err)
+	if info.WriteBytes != 0 {
+		t.Fatalf("served requests left %d written bytes", info.WriteBytes)
+	}
+
+	// A frame split across writes keeps its first half through a save.
+	_, err = s.WriteSocketRequest(1, id, request[:3])
+	check(t, err)
+	encoded, err := s.MarshalBinary()
+	check(t, err)
+	restored, err := NewServices(config)
+	check(t, err)
+	check(t, restored.UnmarshalBinary(encoded))
+	_, err = restored.WriteSocketRequest(1, id, request[3:])
+	check(t, err)
+	got, err := restored.Network.SocketRead(1, id, 100)
+	check(t, err)
+	if !bytes.Equal(got, want) {
+		t.Fatalf("split request response = %x", got)
 	}
 }

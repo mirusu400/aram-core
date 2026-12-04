@@ -227,8 +227,7 @@ func (r *Runtime) dispatchNetwork(name string) (guest.WIPIReturn, bool, error) {
 	case "MC_netSocketWrite", "MC_netSocketSendTo":
 		socket := r.sockets[int32(arg(0))]
 		length := int32(arg(2))
-		if socket == nil || length < 0 || length > int32(maxWIPIString) ||
-			len(socket.writeData)+int(length) > int(maxWIPIString) {
+		if socket == nil || length < 0 || length > int32(maxWIPIString) {
 			return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 		}
 		data := make([]byte, length)
@@ -246,7 +245,8 @@ func (r *Runtime) dispatchNetwork(name string) (guest.WIPIReturn, bool, error) {
 		); err != nil {
 			return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 		}
-		socket.writeData = append(socket.writeData, data...)
+		// The shared network service owns the written bytes. A second copy here
+		// only grew until every write on the connection failed (issue #664).
 		if r.OfflineCarrierAuth && !r.Services.Network.HasLocalSocketServer(r.ServiceOwner, r.socketServices[socket.descriptor]) {
 			if err := r.answerOfflineCarrier(socket, data); err != nil {
 				return guest.WIPIReturn{}, true, err

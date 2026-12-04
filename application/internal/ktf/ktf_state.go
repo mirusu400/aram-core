@@ -881,7 +881,9 @@ func parseState(r *Runtime,
 	// Two writers used schema 18. The mainline writer tracked image ownership
 	// with network schema 3. The SMS writer used network schema 4 and appended
 	// the inbox, but still recorded borrowed image IDs.
-	smsBranchV18 := schema == ktfStateSchemaV18 && networkSchema == 4
+	// No schema-18 writer used a later network schema, so anything past 3 is
+	// that branch.
+	smsBranchV18 := schema == ktfStateSchemaV18 && networkSchema >= 4
 	if owner != r.ServiceOwner || name != r.serviceName ||
 		!reflect.DeepEqual(candidate.Config, r.serviceConfig) {
 		return nil, decoder.Fail("KTF service identity or configuration mismatch")

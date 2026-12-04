@@ -44,8 +44,9 @@ var requiredServiceComponents = []serviceComponentSpec{
 	// media 4 preserves the stopped-loop policy and the detached voice's mute.
 	{"media", 4},
 	{"device", 2},
-	// Network 4 also stores machine-local scoreboard records.
-	{"network", 4},
+	// Network 4 also stores machine-local scoreboard records. Network 5 keeps
+	// only the unconsumed tail of a local endpoint's written bytes.
+	{"network", 5},
 	{"replay", 2},
 	{"coordinator", 2},
 	{"text", 2},
@@ -200,7 +201,7 @@ func decodeServicesState(data []byte, networkSchema *uint32) (ServicesState, err
 				fmt.Sprintf("component %d is %q, want %q", index, id, expected.id),
 			)
 		}
-		legacyNetwork := id == "network" && (version == 2 || version == 3)
+		legacyNetwork := id == "network" && version >= 2 && version <= 4
 		legacyMedia := id == "media" && version == 3
 		legacyInput := id == "input" && version == 2
 		if version != expected.schema && !legacyNetwork && !legacyMedia && !legacyInput {

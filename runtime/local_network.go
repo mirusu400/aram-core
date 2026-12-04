@@ -44,8 +44,10 @@ func (s *Services) WriteSocketRequest(owner OwnerID, id ServiceID, data []byte) 
 	if kind == "" {
 		return n, nil
 	}
+	// For a local endpoint writeData holds only the bytes no complete frame has
+	// consumed yet, and localCursor counts what the connection consumed so far.
 	prior := socket.localCursor
-	pending := socket.writeData[prior:]
+	pending := socket.writeData
 	maxReply := s.Network.limits.MaxBufferBytes - uint64(len(socket.readData))
 	var files map[string][]byte
 	if kind == "funter" {
@@ -76,6 +78,9 @@ func (s *Services) WriteSocketRequest(owner OwnerID, id ServiceID, data []byte) 
 		*s.Network.sockets[id] = before
 		return 0, err
 	}
+	// Dropping the served prefix keeps a long-lived connection from filling
+	// the write buffer with bytes nothing will read again (issue #664).
+	socket.writeData = append([]byte(nil), socket.writeData[result.Consumed:]...)
 	socket.localCursor += uint64(result.Consumed)
 	socket.localFile = result.File
 	return n, nil
