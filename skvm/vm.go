@@ -128,8 +128,13 @@ type VM struct {
 	defaultFont      shared.ServiceID
 	classDigest      [sha256.Size]byte
 	runningThread    uint32
-	threadFrameBase  int
-	threadBudget     uint64
+	// applicationReference is the MIDlet instance Start built. Its host holds
+	// that reference outside the VM, so nothing in the guest need name it.
+	applicationReference uint32
+	// collectAt is the heap size at which CollectIfGrown next collects.
+	collectAt       int
+	threadFrameBase int
+	threadBudget    uint64
 	// fontCache maps a Font.getFont request onto the instance that already
 	// answers it. It holds no state of its own: an entry whose object is gone
 	// is rebuilt on the next request.
@@ -1194,6 +1199,7 @@ func (vm *VM) Start(ctx context.Context, mainClass string) (uint32, error) {
 	if err != nil {
 		return 0, err
 	}
+	vm.applicationReference = reference
 	class, constructor, err := vm.resolveDeclaredMethod(mainClass, "<init>", "()V")
 	if err != nil {
 		return 0, err
@@ -1606,6 +1612,7 @@ func defaultHostSupers() map[string]string {
 		"java/lang/Error":                                      "java/lang/Throwable",
 		"java/lang/VirtualMachineError":                        "java/lang/Error",
 		"java/lang/OutOfMemoryError":                           "java/lang/VirtualMachineError",
+		"java/lang/StackOverflowError":                         "java/lang/VirtualMachineError",
 		"java/lang/RuntimeException":                           "java/lang/Exception",
 		"java/lang/NullPointerException":                       "java/lang/RuntimeException",
 		"java/lang/ArithmeticException":                        "java/lang/RuntimeException",

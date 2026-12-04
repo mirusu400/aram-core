@@ -13,9 +13,9 @@ import (
 )
 
 // withCollectRetry runs an allocation, and when it fails because a host table
-// is full, collects and runs it once more. SKVM only collects when the guest
-// calls System.gc, and most MIDlets never do, so a title that decodes images
-// as it plays filled the 1024-surface table with images nothing referenced any
+// is full, collects and runs it once more. Between frames SKVM collects by
+// object count alone, which says nothing of a host table, so a title that
+// decodes images as it plays filled the 1024-surface table with images nothing referenced any
 // more and died. A VM allocates, collects, retries, and only then gives up.
 func (vm *VM) withCollectRetry(allocate func() error) error {
 	return vm.withCollectRetryPreserving(nil, allocate)

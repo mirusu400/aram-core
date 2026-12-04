@@ -14,6 +14,29 @@ func (vm *VM) collectGarbage() error {
 	return vm.collectGarbageWithRoots(nil)
 }
 
+// autoCollectMinimumObjects is the smallest heap worth an unrequested
+// collection.
+const autoCollectMinimumObjects = 65536
+
+// CollectIfGrown collects once the heap has doubled since the last collection.
+// Most MIDlets never call System.gc, so without it every temporary String,
+// array and exception a title made stayed for the whole session: the heap
+// walks slowed with it, and at 4,000,000 objects the state could no longer be
+// saved (issue #662). The host calls this between frames, where every live
+// reference is in a static, a parked thread or a pending event.
+func (vm *VM) CollectIfGrown() error {
+	if len(vm.heap) < max(vm.collectAt, autoCollectMinimumObjects) {
+		return nil
+	}
+	return vm.collectGarbage()
+}
+
+// SetApplicationReference names the MIDlet instance after a state restore,
+// which rebuilds the VM without it.
+func (vm *VM) SetApplicationReference(reference uint32) {
+	vm.applicationReference = reference
+}
+
 // Native allocations can request collection while their receiver has already
 // been popped from the Java stack. Keep those arguments live for that collection.
 func (vm *VM) collectGarbageWithRoots(extraRoots []uint32) error {
@@ -87,6 +110,7 @@ func (vm *VM) collectGarbageWithRoots(extraRoots []uint32) error {
 		vm.currentDisplay,
 		vm.screenGraphics,
 		vm.runningThread,
+		vm.applicationReference,
 	} {
 		markReference(reference)
 	}
@@ -279,6 +303,7 @@ func (vm *VM) collectGarbageWithRoots(extraRoots []uint32) error {
 		delete(vm.heap, reference)
 		delete(vm.threadObjects, reference)
 	}
+	vm.collectAt = 2 * len(vm.heap)
 	return nil
 }
 

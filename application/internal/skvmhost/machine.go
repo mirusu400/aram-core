@@ -602,6 +602,9 @@ func (m *Machine) StepFrame(ctx context.Context) error {
 			return m.faultLocked(err)
 		}
 	}
+	if err := m.vm.CollectIfGrown(); err != nil {
+		return m.faultLocked(err)
+	}
 	frameFinishedAt := m.services.Clock.Monotonic()
 	if frameFinishedAt <= frameStartedAt {
 		return m.faultLocked(fmt.Errorf("Java frame did not advance virtual time"))
