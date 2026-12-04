@@ -342,6 +342,12 @@ func (m *Machine) pumpWIPICallbacks(
 			if m.minigame != nil {
 				key, known := minigame.InputKeyCode(event.Control)
 				if known && !m.minigame.QueueKeyAt(key, event.Kind != shared.EventInputRelease, event.At) {
+					if event.Kind == shared.EventInputRepeat {
+						// A held key keeps producing repeats; one the full queue
+						// cannot take is dropped, as a handset would, rather
+						// than ending the title.
+						continue
+					}
 					err := fmt.Errorf("EADS input queue is full")
 					m.state = machinecore.StateFaulted
 					m.lastResult = cpu.Result{Reason: cpu.StopFault, Err: err}

@@ -193,3 +193,23 @@ func testMinigameInputResumesAcrossSaveState(t *testing.T, control string) {
 		t.Fatal("restored future input was consumed")
 	}
 }
+
+// A key held while the input queue is full keeps generating repeats. Dropping
+// one is what a handset does; it must not fault the machine (issue #674).
+func TestMinigameHeldKeyRepeatDoesNotFaultOnFullQueue(t *testing.T) {
+	machine := newInputMinigame(t)
+	check(t, machine.QueueInput(machinecore.InputEvent{Control: "num5", Pressed: true}))
+	check(t, machine.StepFrame(context.Background()))
+	// Fill the queue with input that is not due for a long time.
+	later := machine.wipi.Services.Clock.Monotonic() + 3600*guest.WIPIFrameDuration*60
+	for machine.minigame.QueueKeyAt(1, true, later) {
+	}
+	for frame := 0; frame < 180; frame++ {
+		if err := machine.StepFrame(context.Background()); err != nil {
+			t.Fatalf("frame %d with a held key and a full queue: %v", frame, err)
+		}
+	}
+	if machine.State() == machinecore.StateFaulted {
+		t.Fatal("held key faulted the machine")
+	}
+}
