@@ -101,11 +101,12 @@ func (b *Backend) runThumbNative(limit uint64) (uint64, *cpu.StopReason, error) 
 			// page, so the next execution of this block stays native.
 			b.refundNativeTail(status)
 			bailPC, bailAddress := b.regs[cpu.RegisterPC], b.nativeBailAddress
+			residency := b.tlbResidency(bailAddress)
 			b.invalidateVirtualDataAt(bailAddress)
 			if reason, err, done := b.interpretOneNative(); done {
 				return limit - uint64(b.nativeRemain), reason, err
 			}
-			b.noteNativeBail(cpu.ModeThumb, bailPC, bailAddress)
+			b.noteNativeBail(cpu.ModeThumb, bailPC, bailAddress, residency)
 		case nativeStatusSlow:
 			b.refundNativeTail(status)
 			if reason, err, done := b.interpretOneNative(); done {

@@ -40,11 +40,12 @@ func (b *Backend) runARMNative(limit uint64) (uint64, *cpu.StopReason, error) {
 		case nativeStatusBail:
 			b.refundNativeTail(status)
 			bailPC, bailAddress := b.regs[cpu.RegisterPC], b.nativeBailAddress
+			residency := b.tlbResidency(bailAddress)
 			b.invalidateVirtualDataAt(bailAddress)
 			if reason, err, done := b.interpretARMNative(1); done {
 				return limit - uint64(b.nativeRemain), reason, err
 			}
-			b.noteNativeBail(cpu.ModeARM, bailPC, bailAddress)
+			b.noteNativeBail(cpu.ModeARM, bailPC, bailAddress, residency)
 		case nativeStatusSlow:
 			b.refundNativeTail(status)
 			if reason, err, done := b.interpretConditionalSlowARMNative(); done {

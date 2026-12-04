@@ -525,17 +525,37 @@ func (b *Backend) nativeInvalidateRange(address, size uint32) bool {
 	return changed
 }
 
-func (b *Backend) noteNativeBail(mode cpu.Mode, pc, address uint32) {
+// tlbResidency answers which halves of the TLB hold address's page: bit 0 the
+// read half, bit 1 the write half.
+func (b *Backend) tlbResidency(address uint32) uint8 {
+	residency := uint8(0)
+	if b.tlbHit(address, cpu.PermissionRead) {
+		residency |= 1
+	}
+	if b.tlbHit(address, cpu.PermissionWrite) {
+		residency |= 2
+	}
+	return residency
+}
+
+// noteNativeBail records one TLB miss at pc. before is tlbResidency(address)
+// sampled ahead of the interpreter fallback that has since run.
+func (b *Backend) noteNativeBail(mode cpu.Mode, pc, address uint32, before uint8) {
 	key := nativeLinkKey{mode: mode, pc: pc}
 	state := b.nativeSlow[key]
-	resident := b.tlbHit(address, cpu.PermissionRead) ||
-		b.tlbHit(address, cpu.PermissionWrite)
-	// The first miss on a directly backed page is just TLB warm-up. A second
-	// bail at the same now-resident address is persistent (normally a crossing
-	// check or a deliberately non-writable code page) and counts toward the
-	// interpreter-boundary threshold. MMIO never becomes resident and counts
-	// immediately.
-	if resident && (!state.resident || state.address != address) {
+	after := b.tlbResidency(address)
+	resident := after != 0
+	// A fallback that installed the page was TLB warm-up: the entry was never
+	// there, or a flush or an eviction took it, and the next pass runs
+	// natively. Translating any new code page empties the whole write half, so
+	// counting those misses retired every fixed-address store a little at a
+	// time, and nothing short of a full invalidation brought one back (issue
+	// #668). The first miss on a resident page is given the same benefit. A
+	// bail that installs nothing is persistent - a page-crossing check, a
+	// deliberately non-writable code page, or MMIO, which never becomes
+	// resident - and counts toward the interpreter-boundary threshold.
+	installed := after&^before != 0
+	if installed || (resident && (!state.resident || state.address != address)) {
 		state.count = 0
 	} else if state.count < nativeSlowThreshold {
 		state.count++
