@@ -825,6 +825,28 @@ func (m *Machine) DrainAudio() machinecore.AudioChunk {
 	return m.DrainPublishedAudio()
 }
 
+// closeRunWait bounds how long Close waits for a run in another goroutine to
+// leave the backend. A run stops within one slice of being asked; the bound
+// only keeps a Close made from inside that run from waiting on itself.
+const closeRunWait = 2 * time.Second
+
+// waitForRunToEnd asks the run in progress to stop and waits until it has
+// put the machine's state back. Closing the backend under it released the
+// translated code and guest memory the run was still executing in.
+func (m *Machine) waitForRunToEnd() {
+	deadline := time.Now().Add(closeRunWait)
+	for {
+		_ = m.cpu.Stop()
+		m.mu.Lock()
+		running := m.state == machinecore.StateRunning
+		m.mu.Unlock()
+		if !running || time.Now().After(deadline) {
+			return
+		}
+		time.Sleep(200 * time.Microsecond)
+	}
+}
+
 func (m *Machine) Close() error {
 	m.mu.Lock()
 	if m.closed {
@@ -837,7 +859,7 @@ func (m *Machine) Close() error {
 	m.mu.Unlock()
 
 	if running {
-		_ = m.cpu.Stop()
+		m.waitForRunToEnd()
 	}
 	var javaErr error
 	if m.raptor != nil {
