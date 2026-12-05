@@ -1145,8 +1145,20 @@ func TestKTFJavaCheckTypeFollowsClassHierarchyAndArrayRule(t *testing.T) {
 	if got := check(objectClass, 0, 0); got != 0 {
 		t.Fatalf("null instanceof Object = %d", got)
 	}
-	if got := check(stringClass, array, 0); got != 1 {
-		t.Fatalf("int[] KTF compatibility check = %d", got)
+	// An array is an Object and an array, and nothing else: a title that
+	// asks `x instanceof Graphics` of an int[] must be told no.
+	if got := check(stringClass, array, 0); got != 0 {
+		t.Fatalf("int[] instanceof String = %d", got)
+	}
+	if got := check(cardClass, array, 0); got != 0 {
+		t.Fatalf("int[] instanceof Card = %d", got)
+	}
+	if got := check(objectClass, array, 0); got != 1 {
+		t.Fatalf("int[] instanceof Object = %d", got)
+	}
+	arrayClass := readWords(t, runtime, array, 2)[1]
+	if got := check(arrayClass, array, 0); got != 1 {
+		t.Fatalf("int[] instanceof int[] = %d", got)
 	}
 	if got := check(stringClass, card, 1); got != 1 {
 		t.Fatalf("unknown-form KTF compatibility check = %d", got)

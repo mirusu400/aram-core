@@ -839,9 +839,26 @@ func ktfJavaCheckType(_ context.Context, runtime *Runtime) (uint32, error) {
 			err,
 		)
 	}
-	// KTF's reference runtime treats every array check and the unknown
-	// nonzero form as successful before consulting the Java type system.
-	if strings.HasPrefix(actual.Name, "[") || unknown != 0 {
+	// The unknown nonzero form is accepted before the Java type system is
+	// consulted.
+	if unknown != 0 {
+		return 1, nil
+	}
+	if strings.HasPrefix(actual.Name, "[") {
+		// On the handset an array is an instance of java/lang/Object and of
+		// compatible array classes, and of nothing else (SPH-W8300, Java
+		// interface slot +0x10; the array path answers `target == Object`
+		// for a target that is not an array class). Answering yes for every
+		// target made `x instanceof Graphics` true for an int[], and a
+		// title that tells its table entries apart that way then drew
+		// through the array as if it were a Graphics.
+		//
+		// The handset also compares element types between two array
+		// classes; that part is still answered yes here.
+		if target, targetErr := runtime.InspectJavaClass(targetClass); targetErr == nil &&
+			!strings.HasPrefix(target.Name, "[") && target.Name != "java/lang/Object" {
+			return 0, nil
+		}
 		return 1, nil
 	}
 	if targetClass == 0 {
