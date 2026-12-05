@@ -58,7 +58,13 @@ func (r *Runtime) NetworkActive() bool {
 
 func (r *Runtime) enqueueNetworkRequest(request NetworkRequest) error {
 	if len(r.networkRequests) >= maxGNEX32NetworkRequests {
-		return fmt.Errorf("gnex32: network request queue reached %d", maxGNEX32NetworkRequests)
+		// Nothing is taking requests: a host with a transport answers each
+		// within a frame or two. A title that retries its connection leaves
+		// one more behind per attempt, and treating the full queue as fatal
+		// ended an offline session after enough retries. The oldest request
+		// goes instead; a host that answers it late is told it is gone.
+		copy(r.networkRequests, r.networkRequests[1:])
+		r.networkRequests = r.networkRequests[:len(r.networkRequests)-1]
 	}
 	if r.nextNetworkRequest == 0 {
 		return fmt.Errorf("gnex32: network request sequence exhausted")
