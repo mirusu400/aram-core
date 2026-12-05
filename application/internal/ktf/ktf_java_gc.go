@@ -405,6 +405,15 @@ func (r *Runtime) markHostRoots(mark func(uint32), skip map[uintptr]bool) {
 	}
 	seen := make(map[uintptr]bool)
 	markValue(reflect.ValueOf(r), mark, seen, 0, skip)
+	// The annunciator is the handset's status bar, not a component the title
+	// owns: whether it is shown decides the card's height for as long as the
+	// title runs, whether or not the title kept the object it set that on.
+	// lwcComponents is otherwise a weak table.
+	for instance, state := range r.lwcComponents {
+		if state != nil && state.annunciator {
+			mark(instance)
+		}
+	}
 	for _, walker := range r.gcExtraRootWalkers {
 		walker(mark)
 	}

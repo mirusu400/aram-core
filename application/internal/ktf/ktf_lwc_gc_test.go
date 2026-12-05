@@ -52,3 +52,24 @@ func TestKTFAbandonedLWCComponentsAreCollected(t *testing.T) {
 		t.Fatal("the abandoned component's listener was kept")
 	}
 }
+
+// The annunciator is the handset's status bar. A title sets it shown or
+// hidden through an object it need not keep, and the card's height follows
+// that setting for the rest of the run.
+func TestKTFAnnunciatorStateOutlivesTheObjectTheTitleDropped(t *testing.T) {
+	r := newTestRuntime(t)
+	annunciator, err := r.NewHostJavaObject("java/lang/Object")
+	check(t, err)
+	state := &ktfLWCComponent{shown: true}
+	r.initializeLWCAnnunciator(state)
+	r.lwcComponents[annunciator] = state
+	before := r.DefaultCardHeight()
+
+	r.collectJavaHeap()
+	if r.lwcComponents[annunciator] != state {
+		t.Fatal("the annunciator's state was collected with the object the title dropped")
+	}
+	if after := r.DefaultCardHeight(); after != before {
+		t.Fatalf("card height changed from %d to %d across a collection", before, after)
+	}
+}
