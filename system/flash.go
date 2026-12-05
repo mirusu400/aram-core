@@ -323,9 +323,36 @@ func (f *COWFlash) EraseBlock(index uint32) error {
 	if uint64(index) >= f.blockCount() {
 		return ErrFlashBounds
 	}
+	// A block the factory image already holds erased needs no overlay: it
+	// reads back as 0xff either way. Keeping one for every erase let a
+	// filesystem that recycles blocks grow the overlay toward the size of the
+	// whole flash, in memory and in every saved state.
+	if erased, err := f.factoryBlockErased(index); err != nil {
+		return err
+	} else if erased {
+		delete(f.blocks, index)
+		return nil
+	}
 	block := bytes.Repeat([]byte{0xff}, int(f.blockSize))
 	f.blocks[index] = block
 	return nil
+}
+
+func (f *COWFlash) factoryBlockErased(index uint32) (bool, error) {
+	if _, seeded := f.seeds[index]; !seeded &&
+		uint64(index)*uint64(f.blockSize) >= uint64(f.base.Size()) {
+		return true, nil
+	}
+	block, err := f.cloneFactoryBlock(index)
+	if err != nil {
+		return false, err
+	}
+	for _, value := range block {
+		if value != 0xff {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func (f *COWFlash) FactoryReset() {

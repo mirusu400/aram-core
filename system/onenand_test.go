@@ -391,15 +391,21 @@ func TestFlexOneNANDErasesEveryUnderlyingCOWBlock(t *testing.T) {
 	check(t, err)
 	check(t, device.Write(oneNANDStartAddress1Offset, Width16, 0x10))
 	check(t, device.Write(oneNANDCommandOffset, Width16, oneNANDCommandErase))
-	for _, offset := range []uint64{mlcOffset, mlcOffset + uint64(geometry.MLCBlockSize) - 1} {
-		value := []byte{0}
-		if _, err := flash.ReadAt(value, int64(offset)); err != nil || value[0] != 0xff {
-			t.Fatalf("erased byte at %#x = %#x error %v", offset, value[0], err)
+	// Every byte of all four underlying blocks reads erased.
+	erased := make([]byte, geometry.MLCBlockSize)
+	if _, err := flash.ReadAt(erased, int64(mlcOffset)); err != nil {
+		t.Fatal(err)
+	}
+	for index, value := range erased {
+		if value != 0xff {
+			t.Fatalf("erased byte at %#x = %#x", mlcOffset+uint64(index), value)
 		}
 	}
+	// Only the two blocks whose factory content was not already erased keep
+	// an overlay; the two between them read 0xff from the factory image.
 	if dirty := flash.DirtyBlocks(); !bytes.Equal(
 		uint32SliceBytes(dirty),
-		uint32SliceBytes([]uint32{0x20, 0x21, 0x22, 0x23}),
+		uint32SliceBytes([]uint32{0x20, 0x23}),
 	) {
 		t.Fatalf("Flex-OneNAND erased COW blocks = %#v", dirty)
 	}
