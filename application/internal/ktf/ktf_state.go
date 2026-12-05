@@ -13,27 +13,30 @@ import (
 )
 
 const (
-	ktfStateSchemaV2     = uint32(2)
-	ktfStateSchemaV3     = uint32(3)
-	ktfStateSchemaV4     = uint32(4)
-	ktfStateSchemaV5     = uint32(5)
-	ktfStateSchemaV6     = uint32(6)
-	ktfStateSchemaV7     = uint32(7)
-	ktfStateSchemaV8     = uint32(8)
-	ktfStateSchemaV9     = uint32(9)
-	ktfStateSchemaV10    = uint32(10)
-	ktfStateSchemaV11    = uint32(11)
-	ktfStateSchemaV12    = uint32(12)
-	ktfStateSchemaV13    = uint32(13)
-	ktfStateSchemaV14    = uint32(14)
-	ktfStateSchemaV15    = uint32(15)
-	ktfStateSchemaV16    = uint32(16)
-	ktfStateSchemaV17    = uint32(17)
-	ktfStateSchemaV18    = uint32(18)
-	ktfStateSchemaV19    = uint32(19)
-	ktfStateSchemaV20    = uint32(20)
-	ktfStateSchemaV21    = uint32(21)
-	ktfStateSchema       = uint32(22)
+	ktfStateSchemaV2  = uint32(2)
+	ktfStateSchemaV3  = uint32(3)
+	ktfStateSchemaV4  = uint32(4)
+	ktfStateSchemaV5  = uint32(5)
+	ktfStateSchemaV6  = uint32(6)
+	ktfStateSchemaV7  = uint32(7)
+	ktfStateSchemaV8  = uint32(8)
+	ktfStateSchemaV9  = uint32(9)
+	ktfStateSchemaV10 = uint32(10)
+	ktfStateSchemaV11 = uint32(11)
+	ktfStateSchemaV12 = uint32(12)
+	ktfStateSchemaV13 = uint32(13)
+	ktfStateSchemaV14 = uint32(14)
+	ktfStateSchemaV15 = uint32(15)
+	ktfStateSchemaV16 = uint32(16)
+	ktfStateSchemaV17 = uint32(17)
+	ktfStateSchemaV18 = uint32(18)
+	ktfStateSchemaV19 = uint32(19)
+	ktfStateSchemaV20 = uint32(20)
+	ktfStateSchemaV21 = uint32(21)
+	ktfStateSchemaV22 = uint32(22)
+	// Schema 23 appends the native media clip tables, their undelivered
+	// callbacks and the termination flag. Earlier states load without them.
+	ktfStateSchema       = uint32(23)
 	maxKTFStateMetadata  = uint32(64 << 20)
 	maxKTFStateEntries   = 16_384
 	maxKTFStateHostCalls = int(HostSize / 4)
@@ -54,6 +57,7 @@ type SavedState struct {
 	socketServices     map[uint32]shared.ServiceID
 	wipicSockets       map[uint32]ktfWIPICSocket
 	netCallbacks       []ktfPendingNetCallback
+	media              ktfWIPICMediaState
 	clipBuffers        map[uint32]ktfClipBufferSnapshot
 	owner              shared.OwnerID
 	name               string
@@ -636,6 +640,9 @@ func writeState(r *Runtime, backend cpu.Backend, started bool, writer *guest.Sta
 		schema = ktfStateSchemaV21
 	}
 	if len(r.wipicSockets) != 0 || len(r.pendingNetCallbacks) != 0 {
+		schema = ktfStateSchemaV22
+	}
+	if r.hasWIPICMediaState() {
 		schema = ktfStateSchema
 	}
 	writer.U32(schema)
@@ -774,6 +781,9 @@ func writeState(r *Runtime, backend cpu.Backend, started bool, writer *guest.Sta
 	}
 	if schema > ktfStateSchemaV21 {
 		r.writeWIPICSocketState(writer)
+	}
+	if schema > ktfStateSchemaV22 {
+		r.writeWIPICMediaState(writer)
 	}
 	return nil
 }
@@ -1236,6 +1246,13 @@ func parseState(r *Runtime,
 			return nil, err
 		}
 	}
+	var media ktfWIPICMediaState
+	if schema > ktfStateSchemaV22 {
+		media, err = readWIPICMediaState(decoder, candidate, owner)
+		if err != nil {
+			return nil, err
+		}
+	}
 	resolvedCalls, err := resolveKTFHostCalls(r, metadata.HostCalls)
 	if err != nil {
 		return nil, decoder.Fail(fmt.Sprintf("invalid KTF host-call graph: %v", err))
@@ -1248,6 +1265,7 @@ func parseState(r *Runtime,
 		socketServices:     sockets,
 		wipicSockets:       wipicSockets,
 		netCallbacks:       netCallbacks,
+		media:              media,
 		clipBuffers:        clipBuffers,
 		owner:              owner,
 		name:               name,

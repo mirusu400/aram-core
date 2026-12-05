@@ -10,8 +10,8 @@ import (
 	"github.com/mirusu400/aram-core/application/internal/guest"
 )
 
-// This checks memory persistence only. Full media clip/service registry
-// persistence has a pre-existing gap and is not established by this test.
+// This checks memory persistence. The clip tables themselves are covered by
+// TestKTFWIPICMediaClipsSurviveSaveRestore.
 func TestKTFWIPICMediaIndirectMemoryAllocationRoundtrip(t *testing.T) {
 	r := newTestRuntime(t)
 	handle := newKTFTestMediaClip(t, r, 4096)

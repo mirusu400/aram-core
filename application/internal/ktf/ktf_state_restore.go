@@ -416,6 +416,7 @@ func RestoreState(r *Runtime, backend cpu.Backend, saved *SavedState, started *b
 	r.socketServices = guest.CloneMap(saved.socketServices)
 	r.wipicSockets = guest.CloneMap(saved.wipicSockets)
 	r.pendingNetCallbacks = append([]ktfPendingNetCallback(nil), saved.netCallbacks...)
+	r.restoreWIPICMediaState(saved.media)
 	r.serviceConfig = saved.Services.Config
 	r.ServiceOwner = saved.owner
 	r.serviceName = saved.name

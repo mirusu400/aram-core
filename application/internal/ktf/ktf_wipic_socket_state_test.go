@@ -57,7 +57,7 @@ func TestKTFWIPICSocketStateRoundTrip(t *testing.T) {
 	}
 	r.wipicSockets, r.pendingNetCallbacks = maps.Clone(sockets), slices.Clone(callbacks)
 	data := write()
-	if schema := binary.LittleEndian.Uint32(data[4:8]); schema != ktfStateSchema {
+	if schema := binary.LittleEndian.Uint32(data[4:8]); schema != ktfStateSchemaV22 {
 		t.Fatalf("schema %d", schema)
 	}
 	if !bytes.Equal(data, write()) {
