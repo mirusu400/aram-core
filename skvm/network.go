@@ -296,6 +296,19 @@ func nativeOpenConnection(
 	return ReferenceValue(reference), true, err
 }
 
+// openSocketService opens an IPv4 socket of the given type, collecting once
+// when the socket limit is reached: dropped connections hold their sockets
+// until they are collected.
+func (vm *VM) openSocketService(socketType int32) (shared.ServiceID, error) {
+	var socket shared.ServiceID
+	err := vm.withCollectRetry(func() error {
+		var err error
+		socket, err = vm.services.Network.OpenSocket(vm.serviceOwner, 2, socketType)
+		return err
+	})
+	return socket, err
+}
+
 func (vm *VM) openConnection(rawURL, objectClass string) (uint32, error) {
 	parsed, err := url.Parse(rawURL)
 	if err != nil {
@@ -337,7 +350,14 @@ func (vm *VM) openConnection(rawURL, objectClass string) (uint32, error) {
 	}
 	if strings.EqualFold(parsed.Scheme, "http") ||
 		strings.EqualFold(parsed.Scheme, "https") {
-		request, openErr := vm.services.Network.OpenHTTP(vm.serviceOwner, rawURL)
+		// A title that drops connections without closing them leaves their
+		// requests open until collection. Collect before failing at the limit.
+		var request shared.ServiceID
+		openErr := vm.withCollectRetry(func() error {
+			var err error
+			request, err = vm.services.Network.OpenHTTP(vm.serviceOwner, rawURL)
+			return err
+		})
 		if openErr != nil {
 			return 0, vm.newThrowable("java/io/IOException", openErr.Error())
 		}
@@ -365,7 +385,7 @@ func (vm *VM) openConnection(rawURL, objectClass string) (uint32, error) {
 		if host == "" {
 			host = "127.0.0.1"
 		}
-		socket, openErr := vm.services.Network.OpenSocket(vm.serviceOwner, 2, 2)
+		socket, openErr := vm.openSocketService(2)
 		if openErr == nil {
 			openErr = vm.services.Network.ConnectSocket(vm.serviceOwner, socket, host, uint16(portValue))
 		}
@@ -407,7 +427,7 @@ func (vm *VM) openConnection(rawURL, objectClass string) (uint32, error) {
 			"invalid socket port",
 		)
 	}
-	socket, err := vm.services.Network.OpenSocket(vm.serviceOwner, 2, 1)
+	socket, err := vm.openSocketService(1)
 	if err == nil {
 		err = vm.services.Network.ConnectSocket(
 			vm.serviceOwner,

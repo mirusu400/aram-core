@@ -100,7 +100,7 @@ func (vm *VM) installCLDCServerSocketNatives() {
 		if err != nil || port <= 0 || port > 65535 {
 			return Value{}, false, fmt.Errorf("invalid server socket port")
 		}
-		socket, err := vm.services.Network.OpenSocket(vm.serviceOwner, 2, 1)
+		socket, err := vm.openSocketService(1)
 		if err == nil {
 			err = vm.services.Network.ConnectSocket(vm.serviceOwner, socket, "127.0.0.1", uint16(port))
 		}
