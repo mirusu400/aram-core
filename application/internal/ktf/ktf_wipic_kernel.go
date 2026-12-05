@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	shared "github.com/mirusu400/aram-core/runtime"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
@@ -665,6 +666,40 @@ func ktfFreeMemory(_ context.Context, runtime *Runtime) (uint32, error) {
 	return uint32(available), nil
 }
 
+// wipicTimerService answers the host timer behind an MCTimer, making one if
+// it has none. On the handset a timer is nothing but the caller's struct: the
+// kernel links it into its lists while it is armed and holds nothing for it
+// otherwise, so a program may define any number (SPH-W8300, MC_knlDefTimer
+// at kernel table +0x64). When the host's timer table is full, the timers
+// that are not armed give theirs back; each gets a new one the next time it
+// is set. Refusing the definition instead ended a title that defined its
+// 1,025th.
+func (r *Runtime) wipicTimerService(address uint32) (shared.ServiceID, error) {
+	if serviceID := r.wipicTimerServices[address]; serviceID != 0 {
+		return serviceID, nil
+	}
+	name := fmt.Sprintf("ktf.wipic.timer.%08x", address)
+	serviceID, err := r.Services.Timers.Define(r.ServiceOwner, name)
+	if errors.Is(err, shared.ErrLimitExceeded) {
+		for other, otherID := range r.wipicTimerServices {
+			if timer := r.wipicTimers[other]; timer != nil && timer.active {
+				continue
+			}
+			if destroyErr := r.Services.Timers.Destroy(otherID, r.ServiceOwner, r.Services.Events); destroyErr != nil &&
+				!errors.Is(destroyErr, shared.ErrNotFound) {
+				return 0, destroyErr
+			}
+			delete(r.wipicTimerServices, other)
+		}
+		serviceID, err = r.Services.Timers.Define(r.ServiceOwner, name)
+	}
+	if err != nil {
+		return 0, err
+	}
+	r.wipicTimerServices[address] = serviceID
+	return serviceID, nil
+}
+
 func ktfKernelDefineTimer(
 	_ context.Context,
 	runtime *Runtime,
@@ -687,14 +722,9 @@ func ktfKernelDefineTimer(
 	}
 	serviceID := runtime.wipicTimerServices[address]
 	if serviceID == 0 {
-		serviceID, err = runtime.Services.Timers.Define(
-			runtime.ServiceOwner,
-			fmt.Sprintf("ktf.wipic.timer.%08x", address),
-		)
-		if err != nil {
+		if _, err = runtime.wipicTimerService(address); err != nil {
 			return 0, err
 		}
-		runtime.wipicTimerServices[address] = serviceID
 	} else if err := runtime.Services.Timers.Cancel(
 		serviceID,
 		runtime.ServiceOwner,
@@ -743,9 +773,10 @@ func ktfKernelSetTimer(
 	timer.parameter = parameter
 	timer.deadline = runtime.TickMS + timeout
 	timer.active = true
-	serviceID := runtime.wipicTimerServices[address]
-	if serviceID == 0 {
-		return ^uint32(7), nil
+	serviceID, err := runtime.wipicTimerService(address)
+	if err != nil {
+		timer.active = false
+		return 0, err
 	}
 	if err := runtime.Services.Timers.Set(
 		serviceID,
