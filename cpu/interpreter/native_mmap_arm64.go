@@ -105,10 +105,10 @@ func newCodeArena(size uintptr) *codeArena {
 // block made the syscall cost scale with the arena rather than with the block,
 // which a 128 MiB arena would make ruinous. mem[0] is page-aligned because mmap
 // returned it, so rounding the offset down keeps the sub-slice page-aligned.
-func (a *codeArena) protect(off, n uintptr, prot int) {
+func (a *codeArena) protect(off, n uintptr, prot int) error {
 	start := off &^ (arenaPageSize - 1)
 	end := min((off+n+arenaPageSize-1)&^(arenaPageSize-1), a.size)
-	syscall.Mprotect(a.mem[start:end], prot)
+	return syscall.Mprotect(a.mem[start:end], prot)
 }
 
 // arenaAppend copies a finished block into the arena (flipping W^X around the
@@ -121,9 +121,18 @@ func (b *Backend) arenaAppend(code []byte) uintptr {
 	if !a.reserve(off, n) {
 		return 0
 	}
-	a.protect(off, n, syscall.PROT_READ|syscall.PROT_WRITE)
+	// The kernel can refuse either flip (a policy that forbids executable
+	// anonymous memory, or no memory for the split mapping). Writing into
+	// pages that did not become writable, or running ones that did not become
+	// executable, is a fault the Go runtime cannot recover from; report no
+	// room instead, and the block is interpreted.
+	if err := a.protect(off, n, syscall.PROT_READ|syscall.PROT_WRITE); err != nil {
+		return 0
+	}
 	copy(a.mem[off:off+n], code) // a.mem is the mmap'd slice; no uintptr->pointer cast
-	a.protect(off, n, syscall.PROT_READ|syscall.PROT_EXEC)
+	if err := a.protect(off, n, syscall.PROT_READ|syscall.PROT_EXEC); err != nil {
+		return 0
+	}
 	flushICache(a.base+off, a.base+off+n)
 	a.off = off + n
 	b.executionStatistics.TranslatedHostBytes += uint64(n)
