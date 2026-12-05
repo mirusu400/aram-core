@@ -235,6 +235,18 @@ func (t *Text) Metrics(owner OwnerID, id ServiceID) (FontMetrics, error) {
 	}, nil
 }
 
+// evictGlyphs empties every font's glyph cache. Each cached glyph is the
+// fallback rasterization of its character for its font, so dropping one costs
+// a rasterization the next time it is drawn and nothing else. Without this a
+// session that kept meeting new characters or sizes reached the cache limit,
+// and every draw with a new glyph failed from then on.
+func (t *Text) evictGlyphs() {
+	for _, font := range t.fonts {
+		clear(font.glyphs)
+	}
+	t.glyphs, t.pixels = 0, 0
+}
+
 func (t *Text) Glyph(owner OwnerID, id ServiceID, character rune) (Glyph, error) {
 	font, err := t.font(owner, id)
 	if err != nil {
@@ -247,6 +259,10 @@ func (t *Text) Glyph(owner OwnerID, id ServiceID, character rune) (Glyph, error)
 		return cloneGlyph(glyph), nil
 	}
 	glyph := rasterFallbackGlyph(t.fallback, font.descriptor, character)
+	if t.glyphs >= t.limits.MaxGlyphs ||
+		uint64(len(glyph.Alpha)) > t.limits.MaxGlyphPixels-t.pixels {
+		t.evictGlyphs()
+	}
 	if t.glyphs >= t.limits.MaxGlyphs ||
 		uint64(len(glyph.Alpha)) > t.limits.MaxGlyphPixels-t.pixels {
 		return Glyph{}, fmt.Errorf("%w: glyph cache limit", ErrLimitExceeded)
@@ -451,9 +467,17 @@ func (t *Text) prepareGlyphs(
 		}
 		glyphs = append(glyphs, glyph)
 	}
-	if t.glyphs > t.limits.MaxGlyphs || t.pixels > t.limits.MaxGlyphPixels ||
-		uint64(len(pending)) > uint64(t.limits.MaxGlyphs-t.glyphs) ||
-		pendingPixels > t.limits.MaxGlyphPixels-t.pixels {
+	full := func() bool {
+		return t.glyphs > t.limits.MaxGlyphs || t.pixels > t.limits.MaxGlyphPixels ||
+			uint64(len(pending)) > uint64(t.limits.MaxGlyphs-t.glyphs) ||
+			pendingPixels > t.limits.MaxGlyphPixels-t.pixels
+	}
+	if full() {
+		// The glyphs this string needs are already in hand, so the cache can
+		// go without disturbing the draw.
+		t.evictGlyphs()
+	}
+	if full() {
 		return nil, 0, fmt.Errorf("%w: glyph cache limit", ErrLimitExceeded)
 	}
 	for character, glyph := range pending {

@@ -264,3 +264,35 @@ func TestTextDecodeRejectsMalformedAndOversizedUTF16(t *testing.T) {
 		t.Fatalf("expanded UTF-16 error = %v", err)
 	}
 }
+
+// A session that keeps meeting new characters must keep drawing: at the cache
+// limit the cache is emptied, and a glyph drawn before comes back the same
+// (issue #673).
+func TestTextGlyphCacheEvictsAtItsLimit(t *testing.T) {
+	config := Config{}
+	config.Limits = DefaultLimits()
+	config.Limits.Text.MaxGlyphs = 32
+	services, err := NewServices(config)
+	check(t, err)
+	font, err := services.Text.CreateFont(1, FontDescriptor{Size: 12})
+	check(t, err)
+	first, err := services.Text.Glyph(1, font, '가')
+	check(t, err)
+	for character := rune('가'); character < '가'+500; character++ {
+		if _, err := services.Text.Glyph(1, font, character); err != nil {
+			t.Fatalf("glyph %d: %v", character-'가', err)
+		}
+		if _, err := services.Text.Measure(1, font, string([]rune{character, character + 1000, 'A'})); err != nil {
+			t.Fatalf("measure %d: %v", character-'가', err)
+		}
+	}
+	again, err := services.Text.Glyph(1, font, '가')
+	check(t, err)
+	if !reflect.DeepEqual(first, again) {
+		t.Fatal("a glyph changed after the cache was emptied")
+	}
+	state := services.Snapshot()
+	clone, err := NewServices(state.Config)
+	check(t, err)
+	check(t, clone.Restore(state))
+}
