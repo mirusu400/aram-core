@@ -56,6 +56,11 @@ func (r *Runtime) cStdlib(name string) (guest.WIPIReturn, bool, error) {
 		if name == "strcpy" {
 			_, err = r.writeCString(a0, value, -1)
 		} else {
+			// The count is the title's; a garbage one must not become a
+			// host allocation of the same size.
+			if a2 > maxWIPICopy {
+				return guest.WIPIReturn{}, true, fmt.Errorf("strncpy count %d exceeds limit", a2)
+			}
 			count := int(a2)
 			output := make([]byte, count)
 			copy(output, value)

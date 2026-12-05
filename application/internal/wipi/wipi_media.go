@@ -403,7 +403,7 @@ func (r *Runtime) RaptorCreateClip(mediaType string, capacity int32, callback ui
 // RaptorPutClipData appends encoded audio bytes to a clip's source buffer.
 func (r *Runtime) RaptorPutClipData(handle, source uint32, length int32) bool {
 	clip := r.MediaClips[handle]
-	if clip == nil || length < 0 {
+	if clip == nil || length < 0 || uint32(length) > maxWIPICopy {
 		return false
 	}
 	data := make([]byte, length)

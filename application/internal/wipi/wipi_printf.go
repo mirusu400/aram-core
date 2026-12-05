@@ -59,6 +59,9 @@ func (r *Runtime) formatPrintf(format []byte, firstWord int) ([]byte, error) {
 				flags['-'] = true
 				width = -width
 			}
+			// A literal width is clamped by parseWIPIFormatNumber; one read
+			// from the arguments gets the same bound.
+			width = min(width, int(maxWIPIString))
 			index++
 		} else {
 			width, index = parseWIPIFormatNumber(format, index, -1)
@@ -75,6 +78,7 @@ func (r *Runtime) formatPrintf(format []byte, firstWord int) ([]byte, error) {
 				if precision < 0 {
 					precision = -1
 				}
+				precision = min(precision, int(maxWIPIString))
 				index++
 			} else {
 				precision, index = parseWIPIFormatNumber(format, index, 0)
