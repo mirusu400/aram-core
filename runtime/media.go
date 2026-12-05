@@ -724,6 +724,20 @@ func (m *Media) Advance(start, end time.Duration, bus *EventBus) error {
 	if start < 0 || end < start || bus == nil {
 		return fmt.Errorf("%w: invalid media advance", ErrInvalidArgument)
 	}
+	playing := false
+	for _, clip := range m.playbackVoices() {
+		if clip.state == ClipPlaying {
+			playing = true
+			break
+		}
+	}
+	if !playing {
+		// With nothing playing an advance mixes no frames, moves no clip and
+		// raises no event, so there is nothing to undo and no reason to copy
+		// every clip's source first. Adapters that call this every tick paid
+		// for that copy through all the silence of a session.
+		return m.advanceLocked(start, end, bus)
+	}
 	mediaBefore := m.Snapshot()
 	busBefore := bus.Snapshot()
 	droppedBefore := m.dropped
