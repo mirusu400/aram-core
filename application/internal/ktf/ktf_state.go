@@ -36,7 +36,9 @@ const (
 	ktfStateSchemaV22 = uint32(22)
 	// Schema 23 appends the native media clip tables, their undelivered
 	// callbacks and the termination flag. Earlier states load without them.
-	ktfStateSchema       = uint32(23)
+	ktfStateSchemaV23 = uint32(23)
+	// Schema 24 appends the relocatable MN client's link tables.
+	ktfStateSchema       = uint32(24)
 	maxKTFStateMetadata  = uint32(64 << 20)
 	maxKTFStateEntries   = 16_384
 	maxKTFStateHostCalls = int(HostSize / 4)
@@ -58,6 +60,7 @@ type SavedState struct {
 	wipicSockets       map[uint32]ktfWIPICSocket
 	netCallbacks       []ktfPendingNetCallback
 	media              ktfWIPICMediaState
+	mn                 ktfMNState
 	clipBuffers        map[uint32]ktfClipBufferSnapshot
 	owner              shared.OwnerID
 	name               string
@@ -643,6 +646,9 @@ func writeState(r *Runtime, backend cpu.Backend, started bool, writer *guest.Sta
 		schema = ktfStateSchemaV22
 	}
 	if r.hasWIPICMediaState() {
+		schema = ktfStateSchemaV23
+	}
+	if r.hasMNState() {
 		schema = ktfStateSchema
 	}
 	writer.U32(schema)
@@ -784,6 +790,9 @@ func writeState(r *Runtime, backend cpu.Backend, started bool, writer *guest.Sta
 	}
 	if schema > ktfStateSchemaV22 {
 		r.writeWIPICMediaState(writer)
+	}
+	if schema > ktfStateSchemaV23 {
+		r.writeMNState(writer)
 	}
 	return nil
 }
@@ -1253,6 +1262,13 @@ func parseState(r *Runtime,
 			return nil, err
 		}
 	}
+	var mn ktfMNState
+	if schema > ktfStateSchemaV23 {
+		mn, err = readMNState(decoder)
+		if err != nil {
+			return nil, err
+		}
+	}
 	resolvedCalls, err := resolveKTFHostCalls(r, metadata.HostCalls)
 	if err != nil {
 		return nil, decoder.Fail(fmt.Sprintf("invalid KTF host-call graph: %v", err))
@@ -1266,6 +1282,7 @@ func parseState(r *Runtime,
 		wipicSockets:       wipicSockets,
 		netCallbacks:       netCallbacks,
 		media:              media,
+		mn:                 mn,
 		clipBuffers:        clipBuffers,
 		owner:              owner,
 		name:               name,

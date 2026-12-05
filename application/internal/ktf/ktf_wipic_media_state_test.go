@@ -44,7 +44,7 @@ func TestKTFWIPICMediaClipsSurviveSaveRestore(t *testing.T) {
 	r.terminationRequested = true
 
 	state, schema := saveKTFTestState(t, r)
-	if schema != ktfStateSchema {
+	if schema != ktfStateSchemaV23 {
 		t.Fatalf("a state with a native clip was written as schema %d", schema)
 	}
 
@@ -81,7 +81,7 @@ func TestKTFWIPICMediaClipsSurviveSaveRestore(t *testing.T) {
 func TestKTFStateWithoutMediaClipsStaysOnTheOlderSchema(t *testing.T) {
 	r := newTestRuntime(t)
 	state, schema := saveKTFTestState(t, r)
-	if schema >= ktfStateSchema {
+	if schema >= ktfStateSchemaV23 {
 		t.Fatalf("a state without native clips was written as schema %d", schema)
 	}
 
