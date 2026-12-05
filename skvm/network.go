@@ -637,10 +637,8 @@ func (vm *VM) ensureOpenConnection(reference uint32) error {
 }
 
 func (vm *VM) httpRequestSnapshot(id shared.ServiceID) (shared.HTTPState, error) {
-	for _, request := range vm.services.Network.Snapshot().HTTP {
-		if request.ID == id && request.Owner == vm.serviceOwner {
-			return request, nil
-		}
+	if request, err := vm.services.Network.HTTPRequestState(vm.serviceOwner, id); err == nil {
+		return request, nil
 	}
 	return shared.HTTPState{}, vm.newThrowable(
 		"java/io/IOException",

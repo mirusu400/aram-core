@@ -696,6 +696,30 @@ func (n *Network) CloseSerial(owner OwnerID, id ServiceID, bus *EventBus) error 
 	return nil
 }
 
+// HTTPRequestState answers the full state of one request. A caller that
+// wants one request should not pay for Snapshot, which copies every buffer
+// of every socket, request and serial port.
+func (n *Network) HTTPRequestState(owner OwnerID, id ServiceID) (HTTPState, error) {
+	request, err := n.request(owner, id)
+	if err != nil {
+		return HTTPState{}, err
+	}
+	return httpStateOf(id, request), nil
+}
+
+func httpStateOf(id ServiceID, request *modeledHTTP) HTTPState {
+	return HTTPState{
+		ID: id, Owner: request.owner, URL: request.url, Method: request.method,
+		State:           request.state,
+		RequestHeaders:  sortedProperties(request.requestHeaders),
+		RequestBody:     cloneBytes(request.requestBody),
+		ResponseCode:    request.responseCode,
+		ResponseHeaders: sortedProperties(request.responseHeaders),
+		ResponseBody:    cloneBytes(request.responseBody),
+		ResponseOffset:  request.responseOffset,
+	}
+}
+
 func (n *Network) Snapshot() NetworkState {
 	state := NetworkState{Limits: n.limits, Rankings: append([]RankingEntry(nil), n.rankings...)}
 	for _, id := range sortedIDs(n.sockets) {
@@ -709,17 +733,7 @@ func (n *Network) Snapshot() NetworkState {
 		})
 	}
 	for _, id := range sortedIDs(n.http) {
-		request := n.http[id]
-		state.HTTP = append(state.HTTP, HTTPState{
-			ID: id, Owner: request.owner, URL: request.url, Method: request.method,
-			State:           request.state,
-			RequestHeaders:  sortedProperties(request.requestHeaders),
-			RequestBody:     cloneBytes(request.requestBody),
-			ResponseCode:    request.responseCode,
-			ResponseHeaders: sortedProperties(request.responseHeaders),
-			ResponseBody:    cloneBytes(request.responseBody),
-			ResponseOffset:  request.responseOffset,
-		})
+		state.HTTP = append(state.HTTP, httpStateOf(id, n.http[id]))
 	}
 	for _, id := range sortedIDs(n.serial) {
 		port := n.serial[id]
