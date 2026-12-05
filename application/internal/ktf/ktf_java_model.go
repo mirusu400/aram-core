@@ -132,7 +132,7 @@ func (r *Runtime) NewJavaInstanceForClass(class JavaClass) (uint32, error) {
 		return 0, err
 	}
 	if fields == 0 {
-		return 0, errors.New("KTF guest heap exhausted allocating Java object fields")
+		return 0, r.javaHeapExhausted("Java object fields")
 	}
 	defer r.pinJavaConstruction(fields)()
 	header, err := r.javaObjectClassHeader(class, vtableIndex)
@@ -341,7 +341,7 @@ func (r *Runtime) NewJavaArray(
 		return 0, err
 	}
 	if fields == 0 {
-		return 0, errors.New("KTF guest heap exhausted allocating Java array")
+		return 0, r.javaHeapExhausted("Java array")
 	}
 	defer r.pinJavaConstruction(fields)()
 	header, err := r.javaObjectClassHeader(class, vtableIndex)
@@ -483,6 +483,26 @@ func ktfJavaThrowObject(_ context.Context, runtime *Runtime) (uint32, error) {
 	}
 	runtime.rememberJavaThrowName(class.Name)
 	return runtime.raiseJavaException(class.Name, detail)
+}
+
+// javaHeapExhausted reports a Java allocation the heap cannot serve even after
+// collecting. The title is thrown OutOfMemoryError, which it can catch around
+// a large allocation; before, the Go error ended the session outright. When
+// the exception object itself cannot be built the Go error stands.
+func (r *Runtime) javaHeapExhausted(what string) error {
+	exhausted := fmt.Errorf("KTF guest heap exhausted allocating %s", what)
+	if r.raisingOutOfMemory {
+		return exhausted
+	}
+	r.raisingOutOfMemory = true
+	defer func() { r.raisingOutOfMemory = false }()
+	err := r.raiseHostJavaException("java/lang/OutOfMemoryError")
+	var unwind *ktfJavaExceptionUnwind
+	var unhandled *ktfUnhandledJavaException
+	if errors.As(err, &unwind) || errors.As(err, &unhandled) {
+		return err
+	}
+	return exhausted
 }
 
 func (r *Runtime) snapshotJavaThrow() {

@@ -1,6 +1,9 @@
 package ktf
 
-import "testing"
+import (
+	"errors"
+	"testing"
+)
 
 // A title that drops and rebuilds large arrays fills the heap again long
 // before it has made ktfGCGrowthBeforeRetry new blocks. Every such refill must
@@ -64,5 +67,34 @@ func TestKTFJavaHeapThrottlesFutileCollections(t *testing.T) {
 	}
 	if collections != settled+1 {
 		t.Fatalf("large failed request ran %d collections, want 1", collections-settled)
+	}
+}
+
+// When the live set really fills the heap, a Java array the title asks for is
+// refused with OutOfMemoryError, not with a Go error that ends the session
+// (issue #659).
+func TestKTFJavaArrayOnFullHeapThrowsOutOfMemoryError(t *testing.T) {
+	r := newTestRuntime(t)
+	r.JvmContext = allocWords(t, r, 3+128)
+	r.AddGCRootWalker(func(mark func(uint32)) {
+		for address := range r.Heap.Root().Allocations {
+			mark(address)
+		}
+	})
+	// Leave room for the exception object, but not for a megabyte array.
+	for {
+		address, err := r.allocateJavaHeapBytes(1<<20, false)
+		check(t, err)
+		if address == 0 {
+			break
+		}
+	}
+	_, err := r.newJavaByteArray(make([]byte, 2<<20))
+	var exception *ktfUnhandledJavaException
+	if !errors.As(err, &exception) || exception.name != "java/lang/OutOfMemoryError" {
+		t.Fatalf("array on a full heap: %v", err)
+	}
+	if r.raisingOutOfMemory {
+		t.Fatal("out-of-memory guard was left set")
 	}
 }

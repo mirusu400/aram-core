@@ -419,6 +419,7 @@ type Runtime struct {
 	wipicTimers            map[uint32]*ktfWIPICTimer
 	wipicMediaClips        map[uint32]*ktfWIPICMediaClip
 	pendingMediaCallbacks  []ktfPendingMediaCallback
+	raisingOutOfMemory     bool
 	pendingNetCallbacks    []ktfPendingNetCallback
 	wipicSockets           map[uint32]ktfWIPICSocket
 	wipicSystemProperties  map[string]string
