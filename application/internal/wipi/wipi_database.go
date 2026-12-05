@@ -90,10 +90,20 @@ func (r *Runtime) dispatchDatabase(name string) (guest.WIPIReturn, bool, error) 
 			serviceID,
 			record,
 		)
-		if serviceErr != nil || sharedID != uint32(recordID) {
+		if serviceErr != nil {
 			return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 		}
-		database.NextRecord++
+		if sharedID != uint32(recordID) {
+			// The service has stored the record under its own number. Take
+			// that number rather than fail: refusing here left the record
+			// in the service and not in this mirror, and every insert after
+			// it disagreed the same way.
+			recordID = int32(sharedID)
+			if recordID <= 0 {
+				return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
+			}
+		}
+		database.NextRecord = recordID + 1
 		database.Records[recordID] = record
 		return guest.WIPIReturn{Low: uint32(recordID)}, true, nil
 	case "MC_dbSelectRecord":
@@ -104,8 +114,10 @@ func (r *Runtime) dispatchDatabase(name string) (guest.WIPIReturn, bool, error) 
 		if !ok || !exists || int32(arg(3)) < 0 || arg(3) > database.RecordSize {
 			return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 		}
-		clear(record)
-		if err := r.CPU.ReadMemory(arg(2), record[:arg(3)]); err != nil {
+		// The mirror changes only once the service has taken the record, so
+		// a refused or faulting update leaves the two holding the same bytes.
+		updated := make([]byte, len(record))
+		if err := r.CPU.ReadMemory(arg(2), updated[:arg(3)]); err != nil {
 			return guest.WIPIReturn{}, true, err
 		}
 		key := r.DatabaseHandles[int32(arg(0))]
@@ -113,10 +125,11 @@ func (r *Runtime) dispatchDatabase(name string) (guest.WIPIReturn, bool, error) 
 			r.ServiceOwner,
 			r.DatabaseServices[key],
 			uint32(int32(arg(1))),
-			record,
+			updated,
 		); err != nil {
 			return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 		}
+		copy(record, updated)
 		return guest.WIPIReturn{}, true, nil
 	case "MC_dbDeleteRecord":
 		database, ok := r.openDatabaseByHandle(int32(arg(0)))
