@@ -33,18 +33,12 @@ type StoragePersistenceState struct {
 
 func (s *Storage) ExportPersistence() StoragePersistenceState {
 	state := StoragePersistenceState{Schema: StoragePersistenceSchemaVersion}
-	snapshot := s.Snapshot()
-	for _, directory := range snapshot.Directories {
-		if persistentNamespace(directory.Namespace) {
-			state.Directories = append(state.Directories, directory)
-		}
-	}
-	for _, file := range snapshot.Files {
-		if persistentNamespace(file.Namespace) {
-			file.Data = cloneBytes(file.Data)
-			state.Files = append(state.Files, file)
-		}
-	}
+	// Only the persistent namespaces are copied. Snapshotting everything
+	// first copied the whole read-only package on every save-data export, to
+	// throw it away again here.
+	snapshot := s.snapshotOf(persistentNamespace)
+	state.Directories = append(state.Directories, snapshot.Directories...)
+	state.Files = append(state.Files, snapshot.Files...)
 	for _, store := range snapshot.RecordStores {
 		persistent := PersistentRecordStoreState{
 			Owner:  store.Owner,

@@ -9,6 +9,13 @@ import (
 )
 
 func (s *Storage) Snapshot() StorageState {
+	return s.snapshotOf(nil)
+}
+
+// snapshotOf snapshots the directories and files of the namespaces keep
+// accepts, or of every namespace when keep is nil. Record stores and handles
+// are always included.
+func (s *Storage) snapshotOf(keep func(Namespace) bool) StorageState {
 	state := StorageState{Limits: s.limits}
 	directoryKeys := make([]string, 0, len(s.directories))
 	for key := range s.directories {
@@ -17,6 +24,9 @@ func (s *Storage) Snapshot() StorageState {
 	sort.Strings(directoryKeys)
 	for _, key := range directoryKeys {
 		current := s.directories[key]
+		if keep != nil && !keep(current.namespace) {
+			continue
+		}
 		state.Directories = append(state.Directories, DirectoryState{
 			Namespace: current.namespace,
 			Path:      current.path,
@@ -31,6 +41,9 @@ func (s *Storage) Snapshot() StorageState {
 	sort.Strings(keys)
 	for _, key := range keys {
 		current := s.files[key]
+		if keep != nil && !keep(current.namespace) {
+			continue
+		}
 		state.Files = append(state.Files, FileState{
 			Namespace: current.namespace,
 			Path:      current.path,
