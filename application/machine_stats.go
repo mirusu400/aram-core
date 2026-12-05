@@ -92,9 +92,16 @@ func (m *Machine) WIPIAPICoverage() (WIPIAPICoverage, bool) {
 
 // WIPIUnimplementedAPIs returns the sorted selectors actually reached without
 // a semantic implementation. Catalog presence alone never counts as support.
+//
+// It answers nothing while a run is in progress, as the frame statistics do:
+// the run holds no lock, and ranging over a map the guest is adding to ends
+// the process with "concurrent map iteration and map write".
 func (m *Machine) WIPIUnimplementedAPIs() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.state == machinecore.StateRunning {
+		return nil
+	}
 	if m.ktf != nil {
 		names := make([]string, 0, len(m.ktf.UnimplementedJava))
 		for name := range m.ktf.UnimplementedJava {
@@ -115,6 +122,9 @@ func (m *Machine) WIPIUnimplementedAPIs() []string {
 func (m *Machine) WIPIObservedAPIs() []string {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.state == machinecore.StateRunning {
+		return nil
+	}
 	if m.raptor != nil {
 		return m.raptor.ObservedPublicAPIs()
 	}
