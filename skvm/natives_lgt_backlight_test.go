@@ -56,8 +56,10 @@ func TestLGTBacklightUsesSerializableVirtualDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := vm.InvokeStatic(context.Background(), "mmpp/media/BackLight", "on", "(I)V", IntValue(-1)); err == nil {
-		t.Fatal("negative timeout accepted")
+	// A negative timeout is ignored: it neither ends the title nor changes
+	// the backlight.
+	if _, _, err := vm.InvokeStatic(context.Background(), "mmpp/media/BackLight", "on", "(I)V", IntValue(-1)); err != nil {
+		t.Fatalf("negative timeout ended the call with a host error: %v", err)
 	}
 	after, err := vm.MarshalBinary()
 	if err != nil || !bytes.Equal(before, after) {

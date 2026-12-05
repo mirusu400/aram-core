@@ -14,6 +14,12 @@ func (vm *VM) installLGTBacklightNatives() {
 			if err != nil {
 				return Value{}, false, err
 			}
+			if milliseconds < 0 {
+				// Not a duration the contract defines. The request is
+				// ignored: the device service refuses it, and passing that
+				// up ended the title over a backlight call.
+				return Value{}, false, nil
+			}
 			return Value{}, false, vm.services.Device.SetBacklight(true,
 				time.Duration(milliseconds)*time.Millisecond, vm.services.Clock.Monotonic())
 		})
