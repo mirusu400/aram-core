@@ -839,53 +839,25 @@ func ktfJavaCheckType(_ context.Context, runtime *Runtime) (uint32, error) {
 			err,
 		)
 	}
-	// The unknown nonzero form is accepted before the Java type system is
-	// consulted.
+	// A call with a non-zero third argument is accepted as it stands. The
+	// handset's check takes two arguments, but in every such call seen
+	// across the corpus but one the first argument was not a class that
+	// can be read, so there is nothing to apply the rule to.
 	if unknown != 0 {
 		return 1, nil
 	}
-	if strings.HasPrefix(actual.Name, "[") {
-		// On the handset an array is an instance of java/lang/Object and of
-		// compatible array classes, and of nothing else (SPH-W8300, Java
-		// interface slot +0x10; the array path answers `target == Object`
-		// for a target that is not an array class). Answering yes for every
-		// target made `x instanceof Graphics` true for an int[], and a
-		// title that tells its table entries apart that way then drew
-		// through the array as if it were a Graphics.
-		//
-		// The handset also compares element types between two array
-		// classes; that part is still answered yes here.
-		if target, targetErr := runtime.InspectJavaClass(targetClass); targetErr == nil &&
-			!strings.HasPrefix(target.Name, "[") && target.Name != "java/lang/Object" {
-			return 0, nil
-		}
+	// The rest is the handset's rule (SPH-W8300, Java interface slot +0x10).
+	// Answering yes for every array made `x instanceof Graphics` true for an
+	// int[], and a title that tells its table entries apart that way then
+	// drew through the array as if it were a Graphics.
+	assignable, err := runtime.javaClassAssignable(targetClass, actual.Address)
+	if err != nil {
+		return 0, err
+	}
+	if assignable {
 		return 1, nil
 	}
-	if targetClass == 0 {
-		return 0, nil
-	}
-	for depth := 0; ; depth++ {
-		if depth >= 256 {
-			return 0, fmt.Errorf(
-				"KTF Java class hierarchy for %q exceeds limit",
-				actual.Name,
-			)
-		}
-		if actual.Address == targetClass {
-			return 1, nil
-		}
-		if actual.Parent == 0 {
-			return 0, nil
-		}
-		actual, err = runtime.InspectJavaClass(actual.Parent)
-		if err != nil {
-			return 0, fmt.Errorf(
-				"inspect KTF Java parent class at 0x%08x: %w",
-				actual.Parent,
-				err,
-			)
-		}
-	}
+	return 0, nil
 }
 
 func ktfJavaClassLoad(_ context.Context, runtime *Runtime) (uint32, error) {
