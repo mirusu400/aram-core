@@ -19,12 +19,16 @@ import (
 )
 
 const (
-	vmStateMagic       = "ARAMSKV\x00"
-	vmStateVersion     = uint32(4)
-	maxVMStateBytes    = uint64(1024 << 20)
-	maxVMMetadataBytes = uint64(512 << 20)
-	maxVMHeapObjects   = uint32(4_000_000)
-	maxVMFrames        = uint32(65_536)
+	vmStateMagic   = "ARAMSKV\x00"
+	vmStateVersion = uint32(4)
+	// vmStateVersionHalted is version 4 followed by one byte, written only
+	// for a VM its title has ended. Any other VM still writes version 4, so
+	// older releases keep reading those and every existing state still loads.
+	vmStateVersionHalted = uint32(5)
+	maxVMStateBytes      = uint64(1024 << 20)
+	maxVMMetadataBytes   = uint64(512 << 20)
+	maxVMHeapObjects     = uint32(4_000_000)
+	maxVMFrames          = uint32(65_536)
 )
 
 type valueState struct {
@@ -163,7 +167,11 @@ func (vm *VM) MarshalBinary() ([]byte, error) {
 
 	var output bytes.Buffer
 	output.WriteString(vmStateMagic)
-	writeVMU32(&output, vmStateVersion)
+	if vm.halted {
+		writeVMU32(&output, vmStateVersionHalted)
+	} else {
+		writeVMU32(&output, vmStateVersion)
+	}
 	writeVMU64(&output, uint64(len(metadataPayload)))
 	output.Write(metadataPayload)
 	metadataDigest := sha256.Sum256(metadataPayload)
@@ -172,6 +180,9 @@ func (vm *VM) MarshalBinary() ([]byte, error) {
 	output.Write(servicePayload)
 	serviceDigest := sha256.Sum256(servicePayload)
 	output.Write(serviceDigest[:])
+	if vm.halted {
+		output.WriteByte(1)
+	}
 	digest := sha256.Sum256(output.Bytes())
 	output.Write(digest[:])
 	return output.Bytes(), nil
@@ -183,7 +194,7 @@ func (vm *VM) UnmarshalBinary(data []byte) error {
 	if vm == nil || vm.services == nil {
 		return fmt.Errorf("load SKVM state: VM is not initialized")
 	}
-	metadata, serviceState, err := decodeVMState(data)
+	metadata, serviceState, halted, err := decodeVMState(data)
 	if err != nil {
 		return err
 	}
@@ -208,6 +219,10 @@ func (vm *VM) UnmarshalBinary(data []byte) error {
 		return fmt.Errorf("load SKVM state: commit services: %w", err)
 	}
 	candidate.services = vm.services
+	// The state decides whether the title has ended. Keeping this VM's own
+	// flag left a title that exited unable to run after an earlier state
+	// was loaded, and one saved after its exit running on in a new process.
+	candidate.halted = halted
 	*vm = *candidate
 	return nil
 }
@@ -510,78 +525,88 @@ func snapshotNative(
 	}
 }
 
-func decodeVMState(data []byte) (vmMetadataState, shared.ServicesState, error) {
+func decodeVMState(data []byte) (vmMetadataState, shared.ServicesState, bool, error) {
 	if uint64(len(data)) > maxVMStateBytes {
-		return vmMetadataState{}, shared.ServicesState{},
+		return vmMetadataState{}, shared.ServicesState{}, false,
 			fmt.Errorf("load SKVM state: size exceeds limit")
 	}
 	minimum := len(vmStateMagic) + 4 + 8 + sha256.Size + 8 +
 		sha256.Size + sha256.Size
 	if len(data) < minimum {
-		return vmMetadataState{}, shared.ServicesState{},
+		return vmMetadataState{}, shared.ServicesState{}, false,
 			fmt.Errorf("load SKVM state: truncated header")
 	}
 	payload := data[:len(data)-sha256.Size]
 	expected := data[len(payload):]
 	actual := sha256.Sum256(payload)
 	if subtle.ConstantTimeCompare(expected, actual[:]) != 1 {
-		return vmMetadataState{}, shared.ServicesState{},
+		return vmMetadataState{}, shared.ServicesState{}, false,
 			fmt.Errorf("load SKVM state: checksum mismatch")
 	}
 	decoder := vmStateDecoder{reader: bytes.NewReader(payload)}
 	if magic := decoder.bytes(len(vmStateMagic)); string(magic) != vmStateMagic {
-		return vmMetadataState{}, shared.ServicesState{}, decoder.fail("magic mismatch")
+		return vmMetadataState{}, shared.ServicesState{}, false, decoder.fail("magic mismatch")
 	}
-	if version := decoder.u32(); version != vmStateVersion {
-		return vmMetadataState{}, shared.ServicesState{},
+	version := decoder.u32()
+	if version != vmStateVersion && version != vmStateVersionHalted {
+		return vmMetadataState{}, shared.ServicesState{}, false,
 			decoder.fail(fmt.Sprintf("unsupported version %d", version))
 	}
 	metadataSize := decoder.u64()
 	if metadataSize > maxVMMetadataBytes ||
 		metadataSize > uint64(decoder.reader.Len()) ||
 		metadataSize > uint64(MaxHostInt()) {
-		return vmMetadataState{}, shared.ServicesState{},
+		return vmMetadataState{}, shared.ServicesState{}, false,
 			decoder.fail("invalid metadata size")
 	}
 	metadataPayload := decoder.bytes(int(metadataSize))
 	metadataChecksum := decoder.bytes(sha256.Size)
 	digest := sha256.Sum256(metadataPayload)
 	if subtle.ConstantTimeCompare(metadataChecksum, digest[:]) != 1 {
-		return vmMetadataState{}, shared.ServicesState{},
+		return vmMetadataState{}, shared.ServicesState{}, false,
 			decoder.fail("metadata checksum mismatch")
 	}
 	serviceSize := decoder.u64()
 	if serviceSize > shared.MaxServicesStateBytes ||
 		serviceSize > uint64(decoder.reader.Len()) ||
 		serviceSize > uint64(MaxHostInt()) {
-		return vmMetadataState{}, shared.ServicesState{},
+		return vmMetadataState{}, shared.ServicesState{}, false,
 			decoder.fail("invalid service state size")
 	}
 	servicePayload := decoder.bytes(int(serviceSize))
 	serviceChecksum := decoder.bytes(sha256.Size)
 	digest = sha256.Sum256(servicePayload)
 	if subtle.ConstantTimeCompare(serviceChecksum, digest[:]) != 1 {
-		return vmMetadataState{}, shared.ServicesState{},
+		return vmMetadataState{}, shared.ServicesState{}, false,
 			decoder.fail("service checksum mismatch")
 	}
+	halted := false
+	if version == vmStateVersionHalted {
+		flag := decoder.bytes(1)
+		if decoder.err == nil && flag[0] != 1 {
+			return vmMetadataState{}, shared.ServicesState{}, false,
+				decoder.fail("invalid halted flag")
+		}
+		halted = true
+	}
 	if decoder.err != nil {
-		return vmMetadataState{}, shared.ServicesState{}, decoder.err
+		return vmMetadataState{}, shared.ServicesState{}, false, decoder.err
 	}
 	if decoder.reader.Len() != 0 {
-		return vmMetadataState{}, shared.ServicesState{},
+		return vmMetadataState{}, shared.ServicesState{}, false,
 			decoder.fail(fmt.Sprintf("%d trailing bytes", decoder.reader.Len()))
 	}
 	var metadata vmMetadataState
 	if err := shared.UnmarshalStateComponent(metadataPayload, &metadata); err != nil {
-		return vmMetadataState{}, shared.ServicesState{},
+		return vmMetadataState{}, shared.ServicesState{}, false,
 			fmt.Errorf("load SKVM state: decode metadata: %w", err)
 	}
 	serviceState, err := shared.DecodeServicesState(servicePayload)
 	if err != nil {
-		return vmMetadataState{}, shared.ServicesState{},
+		return vmMetadataState{}, shared.ServicesState{}, false,
 			fmt.Errorf("load SKVM state: decode services: %w", err)
 	}
-	return metadata, serviceState, nil
+	return metadata, serviceState, halted, nil
 }
 
 func (vm *VM) buildCandidate(
