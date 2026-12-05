@@ -4274,6 +4274,7 @@ func (m *Machine) Run(ctx context.Context, budget uint64) cpu.Result {
 	if m.closed.Load() {
 		return cpu.Result{Reason: cpu.StopFault, PC: m.pc, Err: ErrClosed}
 	}
+	m.runner.ResetStop()
 	var retired uint64
 	for budget == 0 || retired < budget {
 		slice := uint64(0)
@@ -4344,6 +4345,9 @@ func (m *Machine) Run(ctx context.Context, budget uint64) cpu.Result {
 func (m *Machine) Stop() error {
 	if m.closed.Load() {
 		return ErrClosed
+	}
+	if runner := m.runner; runner != nil {
+		runner.RequestStop()
 	}
 	return m.backend.Stop()
 }

@@ -32,7 +32,17 @@ type ClockedRunner struct {
 	devices []ClockedDevice
 	halt    *CPUHaltLine
 	halted  bool
+	// stop is the caller's stop request. The CPU backend holds its own, but
+	// while the processor clock is gated nothing runs to read that one, and
+	// the gate's own use of it cannot be told apart from the caller's.
+	stop atomic.Bool
 }
+
+// RequestStop asks a Run in progress to return. It is safe from any goroutine.
+func (r *ClockedRunner) RequestStop() { r.stop.Store(true) }
+
+// ResetStop forgets a stop request, as a new run begins.
+func (r *ClockedRunner) ResetStop() { r.stop.Store(false) }
 
 // CPUHaltLine models a processor-clock gate: firmware stops its own clock
 // through a control register and the clock restarts when an interrupt line
@@ -150,6 +160,11 @@ func (r *ClockedRunner) Run(
 			}
 			waiting = waiting || r.halted
 		}
+		if waiting && r.stop.Load() {
+			// The clock is gated, so no instruction will run to notice the
+			// request; with no budget this loop only ended at an interrupt.
+			return cpu.Result{Reason: cpu.StopRequested, Instructions: total, PC: address, Err: cpu.ErrStopped}
+		}
 		if waiting && ctx.Err() == nil {
 			total += slice
 			for index, device := range r.devices {
@@ -167,7 +182,7 @@ func (r *ClockedRunner) Run(
 			}
 			// The gate ended the slice early; that is not a stop the caller
 			// asked for.
-			if result.Reason == cpu.StopRequested && ctx.Err() == nil {
+			if result.Reason == cpu.StopRequested && ctx.Err() == nil && !r.stop.Load() {
 				gated = true
 				result.Reason, result.Err = cpu.StopBudget, nil
 			}
