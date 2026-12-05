@@ -732,6 +732,7 @@ func (r *Runtime) ensureJavaRuntime() (*JavaRuntime, error) {
 		hostMethods:      make(map[uint32]raptorJavaMethod),
 		nextMethod:       1,
 		lgtToKTF:         make(map[uint32]uint32),
+		primitiveArrays:  make(map[uint32]uint32),
 		ktfToLGT:         make(map[uint32]uint32),
 		initializing:     make(map[uint32]bool),
 		vtableBuilding:   make(map[uint32]bool),
@@ -802,6 +803,10 @@ func (r *Runtime) ensureJavaRuntime() (*JavaRuntime, error) {
 	// is ever collected for the life of the title.
 	host.AddGCWeakTable(java.lgtToKTF)
 	host.AddGCWeakTable(java.ktfToLGT)
+	// primitiveArrays is keyed by a mirror too. Left out, an entry outlived
+	// its collected mirror, and whatever object was later allocated at that
+	// address was taken for an array and had bytes copied over it.
+	host.AddGCWeakTable(java.primitiveArrays)
 	r.SMSHost.Store(host)
 	return java, nil
 }

@@ -250,7 +250,14 @@ func restoreJavaState(java *JavaRuntime, state javaState) error {
 		java.hostMethods[ordinal] = method.runtimeMethod()
 	}
 	java.nextMethod = state.NextMethod
-	java.primitiveArrays = guest.CloneMap(state.PrimitiveArrays)
+	// Filled in place: the collector holds this map as a weak table.
+	if java.primitiveArrays == nil {
+		java.primitiveArrays = make(map[uint32]uint32)
+	}
+	clear(java.primitiveArrays)
+	for mirror, element := range state.PrimitiveArrays {
+		java.primitiveArrays[mirror] = element
+	}
 	java.noopStub, java.arrayVTable = state.NoopStub, state.ArrayVTable
 	java.interfaceVTables = make(map[[2]uint32]uint32, len(state.InterfaceVTables))
 	for _, entry := range state.InterfaceVTables {
