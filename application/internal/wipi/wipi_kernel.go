@@ -26,6 +26,9 @@ func (r *Runtime) dispatchKernel(name string) (guest.WIPIReturn, bool, error) {
 		address, err := r.Heap.AllocateC(a0, name == "MC_knlCalloc")
 		return guest.WIPIReturn{Low: address}, true, err
 	case "MC_knlFree":
+		if err := r.cancelTimersIn(a0); err != nil {
+			return guest.WIPIReturn{}, true, err
+		}
 		r.Heap.Release(a0)
 		return guest.WIPIReturn{}, true, nil
 	case "MC_knlGetTotalMemory":
@@ -313,6 +316,32 @@ func (r *Runtime) SetTimer(
 		Deadline:  r.TickMS + timeout,
 	}
 	return guest.WIPIReturn{}, nil
+}
+
+// cancelTimersIn cancels the armed timers whose descriptors lie in the heap
+// block about to be freed. Such a timer would fire through memory the next
+// allocation reuses, and a state saved meanwhile names a timer at a free
+// address, which a load refuses: the session could be saved but not resumed.
+func (r *Runtime) cancelTimersIn(block uint32) error {
+	if len(r.Timers) == 0 {
+		return nil
+	}
+	size := r.Heap.Root().Allocations[block]
+	if size == 0 {
+		return nil
+	}
+	var inside []uint32
+	for address := range r.Timers {
+		if address >= block && address-block < size {
+			inside = append(inside, address)
+		}
+	}
+	for _, address := range inside {
+		if err := r.UnsetTimer(address, false); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (r *Runtime) UnsetTimer(address uint32, writeGuestState bool) error {

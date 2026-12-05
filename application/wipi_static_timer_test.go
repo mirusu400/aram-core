@@ -57,10 +57,11 @@ func TestLoadStateRejectsTimerInFreeHeap(t *testing.T) {
 	); result.Low != 0 {
 		t.Fatalf("MC_knlSetTimer = %d", int32(result.Low))
 	}
-	// Free the block underneath the registered timer, then save: the state
-	// now records a timer service at an unallocated heap address.
-	if result := dispatchPublicAPI(t, machine.wipi, "MC_knlFree", timer); result.Low != 0 {
-		t.Fatalf("MC_knlFree = %d", int32(result.Low))
+	// Free the block underneath the registered timer behind the kernel's
+	// back, then save: the state now records a timer service at an
+	// unallocated heap address. MC_knlFree itself cancels such a timer.
+	if !machine.wipi.Heap.Release(timer) {
+		t.Fatal("the timer block was not allocated")
 	}
 	var saved bytes.Buffer
 	check(t, machine.SaveState(&saved))
@@ -95,5 +96,33 @@ func TestSaveStateRoundTripWithHeapTimer(t *testing.T) {
 				t.Fatalf("restored timer active=%t service=%v", active, m.wipi.TimerServices[timer])
 			}
 		})
+	}
+}
+
+// Freeing the block an armed timer lives in cancels the timer, so the session
+// stays resumable: the state used to save and then refuse to load.
+func TestFreeingAnArmedTimerBlockKeepsTheStateLoadable(t *testing.T) {
+	machine := newSyntheticMachine(t)
+	block := dispatchPublicAPI(t, machine.wipi, "MC_knlCalloc", 64).Low
+	timer := block + 8
+	other, err := machine.wipi.Heap.Allocate(28, true)
+	check(t, err)
+	for _, address := range []uint32{timer, other} {
+		dispatchPublicAPI(t, machine.wipi, "MC_knlDefTimer", address, 0x02000001)
+		if result := dispatchPublicAPI(t, machine.wipi, "MC_knlSetTimer", address, 0, 500, 0, 0); result.Low != 0 {
+			t.Fatalf("MC_knlSetTimer = %d", int32(result.Low))
+		}
+	}
+	dispatchPublicAPI(t, machine.wipi, "MC_knlFree", block)
+	if _, armed := machine.wipi.Timers[timer]; armed || machine.wipi.TimerServices[timer] != 0 {
+		t.Fatal("the timer in the freed block is still armed")
+	}
+	if _, armed := machine.wipi.Timers[other]; !armed {
+		t.Fatal("a timer outside the freed block was cancelled")
+	}
+	var saved bytes.Buffer
+	check(t, machine.SaveState(&saved))
+	if err := machine.LoadState(bytes.NewReader(saved.Bytes())); err != nil {
+		t.Fatalf("the state no longer loads: %v", err)
 	}
 }
