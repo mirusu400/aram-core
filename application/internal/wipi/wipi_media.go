@@ -310,7 +310,8 @@ func (r *Runtime) putMediaData(clip *wipiMediaClip, source uint32, length int32)
 }
 
 func (r *Runtime) appendMediaData(clip *wipiMediaClip, data []byte) (guest.WIPIReturn, bool, error) {
-	if clip.capacity > 0 && len(clip.Data)+len(data) > int(clip.capacity) {
+	if clip.capacity > 0 && len(clip.Data)+len(data) > int(clip.capacity) ||
+		uint64(len(clip.Data))+uint64(len(data)) > uint64(maxWIPICopy) {
 		return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 	}
 	if serviceID := r.MediaServices[clip.Handle]; serviceID != 0 {
@@ -403,7 +404,8 @@ func (r *Runtime) RaptorCreateClip(mediaType string, capacity int32, callback ui
 // RaptorPutClipData appends encoded audio bytes to a clip's source buffer.
 func (r *Runtime) RaptorPutClipData(handle, source uint32, length int32) bool {
 	clip := r.MediaClips[handle]
-	if clip == nil || length < 0 || uint32(length) > maxWIPICopy {
+	if clip == nil || length < 0 ||
+		uint64(len(clip.Data))+uint64(length) > uint64(maxWIPICopy) {
 		return false
 	}
 	data := make([]byte, length)

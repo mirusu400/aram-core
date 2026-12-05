@@ -489,7 +489,7 @@ func ParseState(r *Runtime, decoder *guest.StateDecoder) (*SavedState, error) {
 			mediaType: append([]byte(nil), readWIPIBytes(decoder)...),
 			capacity:  int32(decoder.U32()),
 			Callback:  decoder.U32(),
-			Data:      append([]byte(nil), readWIPIBytes(decoder)...),
+			Data:      append([]byte(nil), readWIPIBytesWithin(decoder, maxWIPICopy)...),
 			position:  int32(decoder.U32()),
 			volume:    int32(decoder.U32()),
 			State:     decoder.U8(),

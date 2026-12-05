@@ -440,7 +440,7 @@ func WriteState(r *Runtime, backend cpu.Backend, writer *guest.StateWriter) erro
 		writeWIPIBytes(writer, clip.mediaType)
 		writer.U32(uint32(clip.capacity))
 		writer.U32(clip.Callback)
-		writeWIPIBytes(writer, clip.Data)
+		writeWIPIBytesWithin(writer, clip.Data, maxWIPICopy)
 		writer.U32(uint32(clip.position))
 		writer.U32(uint32(clip.volume))
 		writer.U8(clip.State)
@@ -697,11 +697,18 @@ func (r *Runtime) RestoreState(saved *SavedState) error {
 }
 
 func writeWIPIBytes(writer *guest.StateWriter, value []byte) {
+	writeWIPIBytesWithin(writer, value, maxWIPIString)
+}
+
+// writeWIPIBytesWithin writes a length-prefixed field under its own limit. A
+// clip with no declared capacity takes data up to the media service's limit,
+// far past the general field limit; saving refused such a clip outright.
+func writeWIPIBytesWithin(writer *guest.StateWriter, value []byte, limit uint32) {
 	if writer.Err != nil {
 		return
 	}
-	if uint64(len(value)) > uint64(maxWIPIString) {
-		writer.Err = fmt.Errorf("public WIPI state byte field exceeds %d bytes", maxWIPIString)
+	if uint64(len(value)) > uint64(limit) {
+		writer.Err = fmt.Errorf("public WIPI state byte field exceeds %d bytes", limit)
 		return
 	}
 	writer.U32(uint32(len(value)))
@@ -709,8 +716,12 @@ func writeWIPIBytes(writer *guest.StateWriter, value []byte) {
 }
 
 func readWIPIBytes(decoder *guest.StateDecoder) []byte {
+	return readWIPIBytesWithin(decoder, maxWIPIString)
+}
+
+func readWIPIBytesWithin(decoder *guest.StateDecoder, limit uint32) []byte {
 	size := decoder.U32()
-	if size > maxWIPIString {
+	if size > limit {
 		decoder.Err = decoder.Fail(fmt.Sprintf(
 			"public WIPI byte field size %d exceeds limit",
 			size,
