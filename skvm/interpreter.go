@@ -1728,7 +1728,7 @@ func (vm *VM) invoke(
 			reference.Descriptor,
 		)
 	}
-	value, hasValue, err := native(ctx, vm, receiver, args)
+	value, hasValue, err := vm.callNative(ctx, native, receiver, args)
 	if err != nil {
 		return Value{}, false, err
 	}

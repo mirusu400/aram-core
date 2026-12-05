@@ -1,6 +1,7 @@
 package skvm
 
 import (
+	"context"
 	"fmt"
 	"reflect"
 
@@ -87,6 +88,11 @@ func (vm *VM) collectGarbageWithRoots(extraRoots []uint32) error {
 	}
 	for _, reference := range extraRoots {
 		markReference(reference)
+	}
+	for _, values := range vm.nativeRoots {
+		for _, value := range values {
+			markValue(value)
+		}
 	}
 
 	for _, current := range vm.classes {
@@ -333,4 +339,23 @@ func (vm *VM) releaseImage(state *imageState) error {
 	}
 	state.surface = 0
 	return nil
+}
+
+// callNative runs a native method with its receiver and arguments held as
+// collection roots. The interpreter has already popped them, so a native that
+// allocates - and collects to make room - would otherwise free the very
+// objects it was called with and go on to use them.
+func (vm *VM) callNative(
+	ctx context.Context,
+	native NativeFunc,
+	receiver uint32,
+	args []Value,
+) (Value, bool, error) {
+	held := args
+	if receiver != 0 {
+		held = append([]Value{ReferenceValue(receiver)}, args...)
+	}
+	vm.nativeRoots = append(vm.nativeRoots, held)
+	defer func() { vm.nativeRoots = vm.nativeRoots[:len(vm.nativeRoots)-1] }()
+	return native(ctx, vm, receiver, args)
 }

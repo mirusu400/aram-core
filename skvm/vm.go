@@ -132,7 +132,11 @@ type VM struct {
 	// that reference outside the VM, so nothing in the guest need name it.
 	applicationReference uint32
 	// collectAt is the heap size at which CollectIfGrown next collects.
-	collectAt       int
+	collectAt int
+	// nativeRoots holds the receiver and arguments of every native method
+	// now running. They have left the Java stack, so nothing else names
+	// them should a collection run inside the native.
+	nativeRoots     [][]Value
 	threadFrameBase int
 	threadBudget    uint64
 	// fontCache maps a Font.getFont request onto the instance that already
