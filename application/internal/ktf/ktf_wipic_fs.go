@@ -194,14 +194,9 @@ func ktfWIPICFileWrite(
 	if serviceErr != nil {
 		return ktfWIPICError, nil
 	}
-	stored, serviceErr := runtime.Services.Storage.ReadFile(
-		shared.NamespacePrivate,
-		file.name,
-	)
-	if serviceErr != nil {
-		return 0, serviceErr
+	if err := runtime.mirrorFileWrite(file.name, position, inputData); err != nil {
+		return 0, err
 	}
-	runtime.FileData[file.name] = stored
 	file.position = uint32(position)
 	return count, nil
 }

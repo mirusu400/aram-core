@@ -455,34 +455,54 @@ func (r *Runtime) writeKTFFile(
 	if err != nil {
 		return 0, err
 	}
-	written, err := r.Services.Storage.Write(
+	cursor, err := r.Services.Storage.WriteWithLimit(
 		r.ServiceOwner,
 		serviceID,
 		data,
-	)
-	if err != nil {
-		return 0, err
-	}
-	if written != len(data) {
-		return 0, fmt.Errorf(
-			"shared KTF file wrote %d bytes, want %d",
-			written,
-			len(data),
-		)
-	}
-	stored, err := r.Services.Storage.ReadFile(
-		ktfFileNamespace(file),
-		file.name,
+		math.MaxUint64,
 	)
 	if err != nil {
 		return 0, err
 	}
 	if ktfFileNamespace(file) == shared.NamespacePrivate {
-		r.FileData[file.name] = stored
+		if err := r.mirrorFileWrite(file.name, cursor, data); err != nil {
+			return 0, err
+		}
 	}
 	file.position = uint32(end)
 	r.tracef("java_file_write:%s:%d", file.name, len(data))
 	return uint32(len(data)), nil
+}
+
+// mirrorFileWrite brings FileData, this runtime's copy of a private file, up
+// to date with a write the storage service has just taken. cursor is where
+// the service's write ended.
+//
+// The copy used to be replaced by reading the whole file back after every
+// write, so a save written a few bytes at a time copied the file once per
+// call. The written bytes are now laid over the copy the way the service lays
+// them over the file, zero-filling any gap; if the two then differ in length,
+// the copy was stale and is read back whole as before.
+func (r *Runtime) mirrorFileWrite(name string, cursor uint64, data []byte) error {
+	mirror, mirrored := r.FileData[name]
+	if mirrored && cursor >= uint64(len(data)) {
+		start := cursor - uint64(len(data))
+		if cursor > uint64(len(mirror)) {
+			mirror = append(mirror, make([]byte, cursor-uint64(len(mirror)))...)
+		}
+		copy(mirror[start:cursor], data)
+		if info, err := r.Services.Storage.Stat(shared.NamespacePrivate, name); err == nil &&
+			info.Size == uint64(len(mirror)) {
+			r.FileData[name] = mirror
+			return nil
+		}
+	}
+	stored, err := r.Services.Storage.ReadFile(shared.NamespacePrivate, name)
+	if err != nil {
+		return err
+	}
+	r.FileData[name] = stored
+	return nil
 }
 
 func (r *Runtime) ensureKTFFileService(
