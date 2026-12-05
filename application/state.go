@@ -187,38 +187,49 @@ func (m *Machine) LoadState(input io.Reader) error {
 	// any PCM published from the previous timeline unreachable immediately.
 	m.beginAudioGeneration(0)
 
-	if err := m.cpu.RestoreContext(parsed.context); err != nil {
-		return fmt.Errorf("restore CPU context: %w", err)
-	}
-	if err := m.cpu.WriteMemory(m.info.TextAddress, parsed.text); err != nil {
-		return fmt.Errorf("restore text memory: %w", err)
-	}
-	if err := m.cpu.WriteMemory(m.info.BSSAddress, parsed.bss); err != nil {
-		return fmt.Errorf("restore BSS memory: %w", err)
-	}
-	if err := m.cpu.WriteMemory(DefaultStackBase, parsed.stack); err != nil {
-		return fmt.Errorf("restore stack memory: %w", err)
-	}
-	if m.wipi != nil {
-		if err := m.wipi.RestoreState(parsed.wipi); err != nil {
+	// Everything was validated by parseState, so a failure from here on is a
+	// host fault part-way through replacing the machine. What is left is
+	// neither the old session nor the saved one; it must not keep running.
+	restore := func() error {
+		if err := m.cpu.RestoreContext(parsed.context); err != nil {
+			return fmt.Errorf("restore CPU context: %w", err)
+		}
+		if err := m.cpu.WriteMemory(m.info.TextAddress, parsed.text); err != nil {
+			return fmt.Errorf("restore text memory: %w", err)
+		}
+		if err := m.cpu.WriteMemory(m.info.BSSAddress, parsed.bss); err != nil {
+			return fmt.Errorf("restore BSS memory: %w", err)
+		}
+		if err := m.cpu.WriteMemory(DefaultStackBase, parsed.stack); err != nil {
+			return fmt.Errorf("restore stack memory: %w", err)
+		}
+		if m.wipi != nil {
+			if err := m.wipi.RestoreState(parsed.wipi); err != nil {
+				return err
+			}
+		}
+		if m.minigame != nil {
+			if err := m.minigame.RestoreState(parsed.minigame); err != nil {
+				return err
+			}
+		}
+		if err := m.restoreRaptorState(parsed.raptor); err != nil {
 			return err
 		}
-	}
-	if m.minigame != nil {
-		if err := m.minigame.RestoreState(parsed.minigame); err != nil {
+		if err := m.restoreKTFState(parsed.ktf); err != nil {
 			return err
 		}
-	}
-	if err := m.restoreRaptorState(parsed.raptor); err != nil {
-		return err
-	}
-	if err := m.restoreKTFState(parsed.ktf); err != nil {
-		return err
-	}
-	if m.ktf != nil {
-		if err := m.ktf.RestoreKnownClientPatches(); err != nil {
-			return fmt.Errorf("restore KTF client compatibility: %w", err)
+		if m.ktf != nil {
+			if err := m.ktf.RestoreKnownClientPatches(); err != nil {
+				return fmt.Errorf("restore KTF client compatibility: %w", err)
+			}
 		}
+		return nil
+	}
+	if err := restore(); err != nil {
+		m.state = machinecore.StateFaulted
+		m.lastResult = cpu.Result{Reason: cpu.StopFault, Err: err}
+		return err
 	}
 	if m.clet != nil {
 		// A Clet leaves the ready state only by running startClet.
