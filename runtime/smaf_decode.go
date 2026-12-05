@@ -1599,6 +1599,12 @@ func inflateSMAFHuffman(data []byte) []byte {
 	if failed {
 		return nil
 	}
+	// A tree that is a single leaf spends no bits per symbol, so the declared
+	// length is all that bounds the output: a dozen bytes could ask for eight
+	// megabytes, per track. Every other tree spends at least one bit a symbol.
+	if root < 256 && uint64(decoded) > uint64(len(bits))*8 {
+		return nil
+	}
 	output := make([]byte, 0, decoded)
 	for range decoded {
 		node := root
