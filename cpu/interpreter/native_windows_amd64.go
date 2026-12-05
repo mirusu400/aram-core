@@ -9,6 +9,7 @@ package interpreter
 // (native_jit.go); the x86-64 machine-code emitter is native_emit_windows_amd64.go.
 
 import (
+	"runtime"
 	"sync/atomic"
 	"syscall"
 	"unsafe"
@@ -164,6 +165,9 @@ func (b *Backend) arenaAppend(code []byte) uintptr {
 	} else {
 		procWriteProcessMemory.Call(b.currentProcess, a.base+off, source, n, 0)
 	}
+	// source is an integer by the time the copy runs; nothing else keeps the
+	// slice alive across the call.
+	runtime.KeepAlive(code)
 	a.off = off + n
 	b.executionStatistics.TranslatedHostBytes += uint64(n)
 	return a.base + off
