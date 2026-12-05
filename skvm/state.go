@@ -684,7 +684,7 @@ func (vm *VM) buildCandidate(
 		// reviving the former continuous paint callback behavior.
 		hostStatic[midpRepaintPending] = boolValue(state.CurrentDisplay != 0)
 	}
-	if !sameValueMapShape(hostStatic, vm.hostStatic) {
+	if !sameHostStaticShape(hostStatic, vm.hostStatic) {
 		return nil, fmt.Errorf("load SKVM state: host static field mismatch")
 	}
 	candidate.hostStatic = hostStatic
@@ -998,6 +998,37 @@ func sameValueMapShape(saved, current map[string]Value) bool {
 		}
 	}
 	return true
+}
+
+// lazyHostStatic reports a host static the VM creates while it runs, not at
+// installation: record-store metadata written when a store closes, and the
+// KWIS screen graphics and card stack made when a Card is first shown.
+func lazyHostStatic(name string) bool {
+	return strings.HasPrefix(name, rmsMetadataPrefix) ||
+		name == kwisScreenGraphicsField || name == kwisCardStackField
+}
+
+// sameHostStaticShape compares the host statics every VM of this title has.
+// The lazily created ones depend on what the session did before it was saved,
+// so a state holding them, or lacking the ones this VM already made, is still
+// this title's state. Requiring them to match refused every state saved after
+// a RecordStore had been closed when it was loaded into a new VM.
+func sameHostStaticShape(saved, current map[string]Value) bool {
+	installed := func(values map[string]Value) map[string]Value {
+		kept := make(map[string]Value, len(values))
+		for name, value := range values {
+			if !lazyHostStatic(name) {
+				kept[name] = value
+			}
+		}
+		return kept
+	}
+	for name, value := range saved {
+		if expected, ok := current[name]; ok && value.Kind != expected.Kind {
+			return false
+		}
+	}
+	return sameValueMapShape(installed(saved), installed(current))
 }
 
 func restoreNative(saved nativeState) (any, nativeLink, error) {
