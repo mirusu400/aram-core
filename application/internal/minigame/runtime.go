@@ -1130,11 +1130,11 @@ func (r *Runtime) drawRectangle(args []uint32) error {
 	if width <= 0 {
 		return nil
 	}
-	for row := 0; row < height; row++ {
+	// Rows outside the clip are not visited at all: a title-supplied height
+	// in the thousands of millions otherwise spun here skipping them.
+	firstRow, lastRow := max(0, r.clipTop-y), min(height-1, r.clipBottom-y)
+	for row := firstRow; row <= lastRow; row++ {
 		targetY := y + row
-		if targetY < r.clipTop || targetY > r.clipBottom {
-			continue
-		}
 		if outline && row != 0 && row != height-1 {
 			for _, column := range []int{0, width - 1} {
 				targetX := x + column
@@ -1146,12 +1146,10 @@ func (r *Runtime) drawRectangle(args []uint32) error {
 			}
 			continue
 		}
-		for column := 0; column < width; column++ {
-			targetX := x + column
-			if targetX >= r.clipLeft && targetX <= r.clipRight {
-				if err := r.putPixel(targetX, targetY, r.drawColor); err != nil {
-					return err
-				}
+		firstColumn, lastColumn := max(0, r.clipLeft-x), min(width-1, r.clipRight-x)
+		for column := firstColumn; column <= lastColumn; column++ {
+			if err := r.putPixel(x+column, targetY, r.drawColor); err != nil {
+				return err
 			}
 		}
 	}

@@ -385,9 +385,19 @@ func (r *Runtime) drawGraphicsLine(x0, y0, x1, y1 int32, color uint16) error {
 }
 
 func (r *Runtime) fillGraphicsRect(x, y, width, height int32, color uint16) error {
-	for row := int32(0); row < height; row++ {
-		for column := int32(0); column < width; column++ {
-			if err := r.writeGraphicsPixel(x+column, y+row, color); err != nil {
+	// Only the part on the surface is visited. Every pixel off it was
+	// rejected one at a time, so one rectangle with a wild size cost up to
+	// four thousand million rejected writes.
+	base, surfaceWidth, surfaceHeight, _, err := r.graphicsSurface()
+	if err != nil || base == 0 || width <= 0 || height <= 0 {
+		return err
+	}
+	left, top := max(int64(x), 0), max(int64(y), 0)
+	right := min(int64(x)+int64(width), int64(surfaceWidth))
+	bottom := min(int64(y)+int64(height), int64(surfaceHeight))
+	for row := top; row < bottom; row++ {
+		for column := left; column < right; column++ {
+			if err := r.writeGraphicsPixel(int32(column), int32(row), color); err != nil {
 				return err
 			}
 		}
