@@ -537,10 +537,15 @@ func ktfIncrementalMemoryReallocate(
 	}
 	oldSize, ok := heap.Allocations[address]
 	if !ok {
-		return 0, fmt.Errorf(
-			"KTF user-memory address 0x%08x is not allocated",
+		// Resizing a block the title already freed is the same mistake as
+		// freeing it twice, and gets the allocator's failure answer rather
+		// than the end of the session.
+		runtime.tracef(
+			"mx_user_mem_realloc_unallocated:base=0x%08x:address=0x%08x",
+			base,
 			address,
 		)
+		return 0, nil
 	}
 	replacement, err := heap.Allocate(size, false)
 	if err != nil || replacement == 0 {

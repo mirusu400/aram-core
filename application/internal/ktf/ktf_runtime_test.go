@@ -5341,6 +5341,17 @@ func TestKTFWIPICKernelGetDLLInterfaceRegistersUserMemory(t *testing.T) {
 	if value, err := free.handler(context.Background(), runtime); err != nil || value != 0 {
 		t.Fatalf("second MXUserMem free = 0x%08x, %v", value, err)
 	}
+	// So is resizing it: the allocator answers NULL.
+	reallocate := runtime.hostCalls[callbacks[2]&^1]
+	if reallocate.handler == nil {
+		t.Fatalf("MXUserMem reallocate callback 0x%08x is not registered", callbacks[2])
+	}
+	check(t, runtime.CPU.WriteRegister(cpu.RegisterR0, regionBase))
+	check(t, runtime.CPU.WriteRegister(cpu.RegisterR1, allocation))
+	check(t, runtime.CPU.WriteRegister(cpu.RegisterR2, 16))
+	if value, err := reallocate.handler(context.Background(), runtime); err != nil || value != 0 {
+		t.Fatalf("MXUserMem resize of a freed block = 0x%08x, %v", value, err)
+	}
 }
 
 // Issue #71, 액션히어로3D: the title never calls MXUserMem free. It allocates a
