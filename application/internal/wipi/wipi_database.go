@@ -229,6 +229,12 @@ func (r *Runtime) openDatabase(nameAddress uint32, recordSize int32, create bool
 	if err != nil {
 		return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 	}
+	if len(r.DatabaseHandles) >= MaxSavedEntries {
+		// A state holds at most this many. A title that leaks handles is
+		// refused the next one, which it can see, rather than left running in
+		// a state that can no longer be saved.
+		return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
+	}
 	database, exists := r.Databases[key]
 	if !exists {
 		if !create || !ValidDatabaseRecordSize(uint32(recordSize)) {

@@ -213,6 +213,10 @@ func (r *Runtime) newFramebuffer(width, height int, owns bool) (uint32, error) {
 	if width <= 0 || height <= 0 || width > 4096 || height > 4096 {
 		return 0, nil
 	}
+	if len(r.Framebuffers) >= MaxSavedFramebuffers {
+		// The most a state holds; see openDatabase.
+		return 0, nil
+	}
 	bytesPerPixel := r.framebufferBits / 8
 	if bytesPerPixel != 2 && bytesPerPixel != 4 {
 		bytesPerPixel = 4
