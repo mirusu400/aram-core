@@ -1077,7 +1077,28 @@ func (vm *VM) objectKey(reference uint32) string {
 	if value, err := vm.String(reference); err == nil {
 		return "string:" + value
 	}
+	if key, boxed := vm.boxedKey(reference); boxed {
+		return key
+	}
 	return fmt.Sprintf("ref:%d", reference)
+}
+
+// boxedKey names a boxed primitive by its class and value. Integer, Long and
+// the other wrappers compare by value in equals() and hashCode(); keyed by
+// reference, `get(new Integer(id))` never found what `put(new Integer(id), …)`
+// stored, and every put added an entry nothing could reach.
+func (vm *VM) boxedKey(reference uint32) (string, bool) {
+	object, ok := vm.Object(reference)
+	if !ok {
+		return "", false
+	}
+	if state, ok := object.Native.(*integerState); ok {
+		return fmt.Sprintf("boxed:%s:%d", object.Class, state.value), true
+	}
+	if value, ok := object.Fields[wrapperValueField]; ok {
+		return fmt.Sprintf("boxed:%s:%v", object.Class, value), true
+	}
+	return "", false
 }
 
 func (vm *VM) referencesEqual(left, right uint32) bool {
@@ -1089,7 +1110,12 @@ func (vm *VM) referencesEqual(left, right uint32) bool {
 	}
 	leftString, leftErr := vm.String(left)
 	rightString, rightErr := vm.String(right)
-	return leftErr == nil && rightErr == nil && leftString == rightString
+	if leftErr == nil && rightErr == nil {
+		return leftString == rightString
+	}
+	leftKey, leftBoxed := vm.boxedKey(left)
+	rightKey, rightBoxed := vm.boxedKey(right)
+	return leftBoxed && rightBoxed && leftKey == rightKey
 }
 
 func (vm *VM) charArrayArgument(
