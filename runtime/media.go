@@ -1265,6 +1265,19 @@ func (m *Media) clipSampleAt(clip *mediaClip, offset time.Duration) (int16, int1
 	// together move the index by well under half a frame.
 	if clip.decoded.sampleRate == m.limits.OutputSampleRate {
 		frame = (cursor + uint64(time.Second)/2) / uint64(time.Second)
+		// A position within half a frame of the end rounds to the frame one
+		// past the last. On a clip that plays again that frame is the first
+		// of the next pass, not silence: the nanosecond loop test above lets
+		// such a position through about every other pass, and each time the
+		// loop's first sample came out as zero.
+		total := (uint64(duration)*uint64(clip.decoded.sampleRate) + uint64(time.Second)/2) / uint64(time.Second)
+		if total != 0 && frame >= total {
+			completed := int64((clip.position + offset) / duration)
+			if clip.remainingPlays != -1 && completed+1 >= int64(clip.remainingPlays) {
+				return 0, 0, false
+			}
+			frame -= total
+		}
 		clip.decoded.ensureFrame(frame)
 		frames := uint64(len(clip.decoded.samples)) / uint64(clip.decoded.channels)
 		if frame >= frames {
