@@ -2,6 +2,7 @@ package skvm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 
@@ -250,26 +251,32 @@ func (vm *VM) collectGarbageWithRoots(extraRoots []uint32) error {
 		}
 	}
 
+	// A service that is already gone has nothing left to release. Treating
+	// that as a failure stopped the sweep part-way and faulted the VM over an
+	// object it was about to drop anyway.
+	releaseFailed := func(err error) bool {
+		return err != nil && !errors.Is(err, shared.ErrNotFound) && !errors.Is(err, shared.ErrStaleID)
+	}
 	for reference, object := range vm.heap {
 		if _, marked := reachable[reference]; marked {
 			continue
 		}
 		if state, ok := object.Native.(*imageState); ok {
-			if err := vm.releaseImage(state); err != nil {
+			if err := vm.releaseImage(state); releaseFailed(err) {
 				return fmt.Errorf("collect SKVM image %d: %w", reference, err)
 			}
 		}
 		if state, ok := object.Native.(*audioClipState); ok && state.clip != 0 {
 			info, err := vm.services.Media.Info(vm.serviceOwner, state.clip)
-			if err != nil {
+			if releaseFailed(err) {
 				return fmt.Errorf("collect SKVM media %d: %w", reference, err)
 			}
-			if info.State != shared.ClipStopped {
-				if err := vm.services.Media.Stop(vm.serviceOwner, state.clip); err != nil {
+			if err == nil && info.State != shared.ClipStopped {
+				if err := vm.services.Media.Stop(vm.serviceOwner, state.clip); releaseFailed(err) {
 					return fmt.Errorf("collect SKVM media %d: %w", reference, err)
 				}
 			}
-			if err := vm.services.Media.DestroyClip(vm.serviceOwner, state.clip, vm.services.Events); err != nil {
+			if err := vm.services.Media.DestroyClip(vm.serviceOwner, state.clip, vm.services.Events); releaseFailed(err) {
 				return fmt.Errorf("collect SKVM media %d: %w", reference, err)
 			}
 			state.clip = 0
@@ -280,7 +287,7 @@ func (vm *VM) collectGarbageWithRoots(extraRoots []uint32) error {
 				vm.serviceOwner,
 				state.socket,
 				vm.services.Events,
-			); err != nil {
+			); releaseFailed(err) {
 				return fmt.Errorf("collect SKVM socket %d: %w", reference, err)
 			}
 			state.closed = true
@@ -292,7 +299,7 @@ func (vm *VM) collectGarbageWithRoots(extraRoots []uint32) error {
 				vm.serviceOwner,
 				state.request,
 				vm.services.Events,
-			); err != nil {
+			); releaseFailed(err) {
 				return fmt.Errorf("collect SKVM HTTP connection %d: %w", reference, err)
 			}
 			state.closed = true
@@ -300,7 +307,7 @@ func (vm *VM) collectGarbageWithRoots(extraRoots []uint32) error {
 		}
 		if state, ok := object.Native.(*serialConnectionState); ok &&
 			!state.closed && state.serial != 0 {
-			if err := vm.services.Network.CloseSerial(vm.serviceOwner, state.serial, vm.services.Events); err != nil {
+			if err := vm.services.Network.CloseSerial(vm.serviceOwner, state.serial, vm.services.Events); releaseFailed(err) {
 				return fmt.Errorf("collect SKVM serial connection %d: %w", reference, err)
 			}
 			state.closed = true
