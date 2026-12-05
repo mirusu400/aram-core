@@ -604,9 +604,19 @@ func (d *QualcommAudioDSP) refill(dsp qualcommGraphicsDSPMemory, channel int) bo
 }
 
 func (d *QualcommAudioDSP) publish(mix []int32, start uint64) {
-	if len(d.queued) != 0 && d.queuedStart+uint64(len(d.queued)/2) != start {
-		// A silent gap: the host is told through the next chunk's cursor.
-		d.queued = d.queued[:0]
+	if end := d.queuedStart + uint64(len(d.queued)/2); len(d.queued) != 0 && end != start {
+		limit := uint64(d.profile.OutputSampleRate) * qualcommAudioRetainedSeconds
+		if start > end && start-end <= limit {
+			// A short silent gap. What is queued has not reached the host
+			// yet, so it is kept and the gap is filled with the silence it
+			// was. Dropping the queue here cut the tail off every sound that
+			// ended a mix early, since the next mix always starts after one.
+			d.queued = append(d.queued, make([]int16, (start-end)*2)...)
+		} else {
+			// Out of order, or a gap longer than is retained: the host is
+			// told through the next chunk's cursor.
+			d.queued = d.queued[:0]
+		}
 	}
 	if len(d.queued) == 0 {
 		d.queuedStart = start
