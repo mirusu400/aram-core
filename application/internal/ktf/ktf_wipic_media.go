@@ -2,6 +2,7 @@ package ktf
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	_ "image/gif"
 	_ "image/jpeg"
@@ -424,19 +425,27 @@ func ktfWIPICMediaPutData(
 	// buffer eventually filled up and rejected every effect (issue #85).
 	// Playback having ended is the boundary between the two patterns.
 	if clip.rewindPending {
-		if err := runtime.Services.Media.Clear(
+		err := runtime.Services.Media.Clear(
 			runtime.ServiceOwner,
 			serviceID,
-		); err != nil {
-			return 0, err
-		}
-		runtime.tracef(
-			"wipic_media_rewind:handle=0x%08x:dropped=%d",
-			handle,
-			len(clip.data),
 		)
-		clip.data = nil
-		clip.rewindPending = false
+		switch {
+		case errors.Is(err, shared.ErrInvalidState):
+			// The clip is sounding after all: the title started it again and
+			// the end of the earlier playback was reported afterwards. This
+			// write then streams into the playing sound like any other.
+			clip.rewindPending = false
+		case err != nil:
+			return 0, err
+		default:
+			runtime.tracef(
+				"wipic_media_rewind:handle=0x%08x:dropped=%d",
+				handle,
+				len(clip.data),
+			)
+			clip.data = nil
+			clip.rewindPending = false
+		}
 	}
 	if input == 0 || count > clip.capacity ||
 		uint64(len(clip.data))+uint64(count) > uint64(clip.capacity) {
@@ -650,6 +659,11 @@ func ktfWIPICMediaStop(
 	// per playback, so a title that stops again gets the plain rejection.
 	if clip.endedUnstopped {
 		clip.endedUnstopped = false
+		// The end being acknowledged can belong to a playback the title has
+		// since started over, in which case the clip is sounding and this
+		// stop has to silence it. A clip that did run out refuses the stop,
+		// which is the usual case and not an error.
+		_ = runtime.Services.Media.Stop(runtime.ServiceOwner, serviceID)
 		runtime.tracef("wipic_media_stop_ended:handle=0x%08x", handle)
 	} else {
 		if err := runtime.Services.Media.Stop(

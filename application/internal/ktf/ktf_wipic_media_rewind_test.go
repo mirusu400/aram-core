@@ -4,6 +4,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	shared "github.com/mirusu400/aram-core/runtime"
 )
 
 // newKTFTestMediaClip creates one MA-3 clip and returns its handle.
@@ -174,4 +176,65 @@ func TestKTFWIPICMediaCreateAcceptsAdvertisedWaveType(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A title starts a clip again while it plays, and the end of the first
+// playback is reported after that. The clip is then marked as run out while
+// it is in fact sounding: the stop that answers the END has to silence it,
+// and a write must not try to empty a playing clip, which faulted the title.
+func TestKTFWIPICMediaLateEndOfARestartedClip(t *testing.T) {
+	late := func(t *testing.T) (*Runtime, uint32, *ktfWIPICMediaClip) {
+		runtime := newScratchKTFRuntime(t)
+		handle := newKTFTestMediaClip(t, runtime, 4096)
+		clip := runtime.wipicMediaClips[handle]
+		putKTFTestMediaData(t, runtime, handle, []byte("MMMD-sound"))
+		setKTFWIPICCallArguments(t, runtime, []uint32{handle, 1})
+		if _, err := ktfWIPICMediaPlay(context.Background(), runtime); err != nil {
+			t.Fatal(err)
+		}
+		// What the completion of the earlier playback leaves behind.
+		clip.state = 0
+		clip.rewindPending = true
+		clip.endedUnstopped = true
+		return runtime, handle, clip
+	}
+	state := func(t *testing.T, runtime *Runtime, handle uint32) shared.ClipPlaybackState {
+		info, err := runtime.Services.Media.Info(
+			runtime.ServiceOwner,
+			runtime.wipicMediaServices[handle],
+		)
+		check(t, err)
+		return info.State
+	}
+
+	t.Run("stop silences it", func(t *testing.T) {
+		runtime, handle, clip := late(t)
+		setKTFWIPICCallArguments(t, runtime, []uint32{handle})
+		if got, err := ktfWIPICMediaStop(context.Background(), runtime); err != nil || got != 0 {
+			t.Fatalf("stop = %d, %v", int32(got), err)
+		}
+		if got := state(t, runtime, handle); got != shared.ClipStopped {
+			t.Fatalf("the clip is still in state %v after the stop", got)
+		}
+		next := []byte("MMMD-next")
+		if got := putKTFTestMediaData(t, runtime, handle, next); got != uint32(len(next)) {
+			t.Fatalf("put after the stop accepted %d bytes", int32(got))
+		}
+		if string(clip.data) != string(next) {
+			t.Fatalf("clip holds %q, want only the new sound", clip.data)
+		}
+	})
+	t.Run("write streams into it", func(t *testing.T) {
+		runtime, handle, clip := late(t)
+		more := []byte("-more")
+		if got := putKTFTestMediaData(t, runtime, handle, more); got != uint32(len(more)) {
+			t.Fatalf("put into the playing clip accepted %d bytes", int32(got))
+		}
+		if string(clip.data) != "MMMD-sound-more" || clip.rewindPending {
+			t.Fatalf("clip holds %q, rewind pending %t", clip.data, clip.rewindPending)
+		}
+		if got := state(t, runtime, handle); got != shared.ClipPlaying {
+			t.Fatalf("the write left the clip in state %v", got)
+		}
+	})
 }
