@@ -791,6 +791,16 @@ func (r *Runtime) releaseTerminatedTask(task *Task) {
 		return
 	}
 	r.releaseStartedThreads(task, "terminate")
+	// A TimerTask whose run() was ended by an exception is finished, as a
+	// Timer's thread is on a handset. Its table entry would otherwise go on
+	// naming this task after the slot has been given to another.
+	if instance := task.timerTask; instance != 0 && r.javaTimerTasks[instance] == task {
+		delete(r.javaTimerTasks, instance)
+		r.javaTimerTaskStates[instance] = ktfJavaTimerExecuted
+		if task.timerPeriodMS != 0 {
+			r.javaTimerTaskStates[instance] = ktfJavaTimerCancelled
+		}
+	}
 	delete(r.deferredPaintCards, task)
 	delete(r.deferredShownCards, task)
 	for card, owner := range r.PaintTasks {
