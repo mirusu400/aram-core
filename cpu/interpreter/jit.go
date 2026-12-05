@@ -504,6 +504,13 @@ outer:
 			if b.mode != cpu.ModeThumb {
 				return executed, nil, nil
 			}
+			// No progress and nothing to report means the interpreter declined
+			// to run: a stop request, or an interrupt it has just entered.
+			// Retrying here spun on the same PC for ever with the stop pending;
+			// the run loop is where a stop is answered.
+			if n == 0 {
+				return executed, nil, nil
+			}
 			continue
 		}
 		// The nil check keeps the un-accelerated JIT free of a non-inlinable

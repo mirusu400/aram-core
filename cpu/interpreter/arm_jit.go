@@ -49,6 +49,13 @@ outer:
 			if reason != nil {
 				return executed, reason, nil
 			}
+			// No progress and nothing to report means the interpreter declined
+			// to run: a stop request, or an interrupt it has just entered.
+			// Retrying here spun on the same PC for ever with the stop pending;
+			// the run loop is where a stop is answered.
+			if n == 0 {
+				return executed, nil, nil
+			}
 			continue
 		}
 		// The nil check keeps the un-accelerated JIT free of a non-inlinable
@@ -135,7 +142,7 @@ func (b *Backend) runARMApplicationJIT(limit uint64) (uint64, *cpu.StopReason, e
 			if block == nil {
 				n, reason, err := b.runARM(1)
 				executed += n
-				if reason != nil || err != nil || b.mode != cpu.ModeARM {
+				if reason != nil || err != nil || b.mode != cpu.ModeARM || n == 0 {
 					return executed, reason, err
 				}
 				continue

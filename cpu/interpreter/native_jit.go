@@ -185,6 +185,11 @@ func (b *Backend) interpretNative(count uint32) (*cpu.StopReason, error, bool) {
 	if b.mode != cpu.ModeThumb {
 		return nil, nil, true
 	}
+	// No progress: a stop request or an interrupt just entered. Hand back to
+	// the run loop instead of retrying the same PC.
+	if n == 0 && count != 0 {
+		return nil, nil, true
+	}
 	return nil, nil, false
 }
 

@@ -120,7 +120,9 @@ func (b *Backend) interpretARMNative(count uint32) (*cpu.StopReason, error, bool
 	if reason != nil {
 		return reason, nil, true
 	}
-	return nil, nil, b.mode != cpu.ModeARM
+	// No progress means a stop request or an interrupt just entered; the run
+	// loop answers both.
+	return nil, nil, b.mode != cpu.ModeARM || (n == 0 && count != 0)
 }
 
 func (b *Backend) nativeARMBlockAt(pc uint32) *nativeBlock {
