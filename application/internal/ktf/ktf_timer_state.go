@@ -73,10 +73,20 @@ func readJavaTimerState(decoder *guest.StateDecoder, tasks []ktfTaskSnapshot) (*
 			return nil, decoder.Fail("invalid KTF Java timer ownership")
 		}
 		if !tasks[i].Done {
-			if live[task.Instance] || state.States[task.Instance] != ktfJavaTimerScheduled {
+			// A task still running run() is live without being scheduled: a
+			// one-shot is marked executed as it starts, and a task that
+			// cancelled itself finishes its run. Requiring "scheduled" here
+			// refused every state saved in the middle of such a run.
+			switch state.States[task.Instance] {
+			case ktfJavaTimerScheduled:
+				if live[task.Instance] {
+					return nil, decoder.Fail("invalid live KTF Java TimerTask")
+				}
+				live[task.Instance] = true
+			case ktfJavaTimerExecuted, ktfJavaTimerCancelled:
+			default:
 				return nil, decoder.Fail("invalid live KTF Java TimerTask")
 			}
-			live[task.Instance] = true
 		}
 	}
 	return &state, decoder.Err
@@ -97,7 +107,10 @@ func (r *Runtime) restoreJavaTimerState(state *ktfJavaTimersSnapshot) {
 		task.timerTask, task.timerOwner = saved.Instance, saved.Owner
 		task.timerPeriodMS, task.timerDeadlineMS = saved.PeriodMS, saved.DeadlineMS
 		task.timerFixedRate, task.timerStarted = saved.FixedRate, saved.Started
-		if saved.Instance != 0 && !task.Done {
+		// Only a scheduled task is in the table; one finishing its last run
+		// has already left it.
+		if saved.Instance != 0 && !task.Done &&
+			r.javaTimerTaskStates[saved.Instance] == ktfJavaTimerScheduled {
 			r.javaTimerTasks[saved.Instance] = task
 		}
 	}

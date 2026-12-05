@@ -67,7 +67,8 @@ func TestKTFTimerStateRejectsInvalidOwnership(t *testing.T) {
 	for _, state := range []ktfJavaTimersSnapshot{
 		{Tasks: []ktfJavaTimerTaskSnapshot{{Owner: 1}}},
 		{Tasks: []ktfJavaTimerTaskSnapshot{{Instance: 11}}, States: map[uint32]uint8{11: ktfJavaTimerScheduled}},
-		{Tasks: []ktfJavaTimerTaskSnapshot{{Instance: 11, Owner: 1}}, States: map[uint32]uint8{11: ktfJavaTimerCancelled}},
+		// A live task whose TimerTask has no status at all.
+		{Tasks: []ktfJavaTimerTaskSnapshot{{Instance: 11, Owner: 1}}, States: map[uint32]uint8{12: ktfJavaTimerCancelled}},
 		{Tasks: []ktfJavaTimerTaskSnapshot{{}}, States: map[uint32]uint8{11: 4}},
 	} {
 		encoded, err := shared.MarshalStateComponent(state)
@@ -101,5 +102,55 @@ func TestKTFTimerStatusDoesNotRetainFinishedCallbacks(t *testing.T) {
 	}
 	if r.javaTimerTaskStates[live] != ktfJavaTimerScheduled {
 		t.Fatal("collection lost the running callback's timer status")
+	}
+}
+
+// A state saved while a TimerTask is inside run() loads again. A one-shot is
+// marked executed as it starts and a task that cancels itself finishes its
+// run, so both are live without being scheduled; the loader used to refuse
+// them, and with them the whole state (issue #670).
+func TestKTFTimerStateKeepsATaskThatIsStillRunning(t *testing.T) {
+	r := newTestRuntime(t)
+	oneShot, err := r.NewTask(ImageBase|1, nil, 0)
+	check(t, err)
+	selfCancelled, err := r.NewTask(ImageBase|1, nil, 1)
+	check(t, err)
+	scheduled, err := r.NewTask(ImageBase|1, nil, 2)
+	check(t, err)
+	r.Tasks = []*Task{oneShot, selfCancelled, scheduled}
+	oneShot.timerTask, oneShot.timerOwner, oneShot.timerStarted = 11, 1, true
+	selfCancelled.timerTask, selfCancelled.timerOwner, selfCancelled.timerStarted = 12, 1, true
+	selfCancelled.timerPeriodMS = 50
+	scheduled.timerTask, scheduled.timerOwner = 13, 1
+	r.javaTimerTasks = map[uint32]*Task{11: oneShot, 13: scheduled}
+	r.javaTimerTaskStates = map[uint32]uint8{
+		11: ktfJavaTimerScheduled,
+		12: ktfJavaTimerCancelled,
+		13: ktfJavaTimerScheduled,
+	}
+	r.beginJavaTimerTask(oneShot)
+	if r.javaTimerTaskStates[11] != ktfJavaTimerExecuted || r.javaTimerTasks[11] != nil {
+		t.Fatal("the one-shot was not marked executed as it started")
+	}
+
+	var output bytes.Buffer
+	check(t, WriteState(r, r.CPU, true, guest.NewStateWriter(&output)))
+	decoder := guest.StateDecoder{Reader: bytes.NewReader(output.Bytes())}
+	saved, err := ParseState(r, &decoder)
+	if err != nil {
+		t.Fatalf("a state saved during run() was refused: %v", err)
+	}
+	started := false
+	check(t, RestoreState(r, r.CPU, saved, &started))
+	if len(r.javaTimerTasks) != 1 || r.javaTimerTasks[13] != r.Tasks[2] {
+		t.Fatalf("restore put a running task back in the schedule: %d entries", len(r.javaTimerTasks))
+	}
+	if r.Tasks[0].Done || r.Tasks[1].Done || r.Tasks[0].timerTask != 11 || r.Tasks[1].timerTask != 12 {
+		t.Fatal("restore lost the running tasks")
+	}
+	// The run in progress still completes without being scheduled again.
+	check(t, r.completeJavaTimerTask(r.Tasks[1]))
+	if r.javaTimerTaskStates[12] != ktfJavaTimerCancelled || r.javaTimerTasks[12] != nil {
+		t.Fatal("the self-cancelled task was scheduled again after the load")
 	}
 }
