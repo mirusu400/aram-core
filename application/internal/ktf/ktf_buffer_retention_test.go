@@ -250,3 +250,32 @@ func TestKTF262RetainedOverlap(t *testing.T) {
 		t.Fatalf("snapshot source put=%v", got)
 	}
 }
+
+// A title refills one clip's buffer with a shorter sound while the cursor
+// still sits where the longer one stopped. Keeping that cursor was refused
+// as out of range, and the refusal faulted the title out of Player.play.
+func TestKTFPlayAfterAShorterSoundReplacesTheBuffer(t *testing.T) {
+	r := newTestRuntime(t)
+	long := ktfTestWave(make([]int16, 8000))
+	c, a := clip262(t, r, long)
+	if got := call262(t, r, "play", "(Lorg/kwis/msp/media/Clip;Z)Z", c, 0); got != 1 {
+		t.Fatalf("first play=%d", got)
+	}
+	service := r.clipServices[c]
+	check(t, r.Services.Media.Stop(r.ServiceOwner, service))
+	info, e := r.Services.Media.Info(r.ServiceOwner, service)
+	check(t, e)
+	check(t, r.Services.Media.Seek(r.ServiceOwner, service, info.Duration))
+	short := ktfTestWave([]int16{1000, -1000, 2000, -2000})
+	refill := make([]byte, len(long))
+	copy(refill, short)
+	check(t, r.writeJavaByteArrayRange(a, 0, refill))
+	if got := call262(t, r, "play", "(Lorg/kwis/msp/media/Clip;Z)Z", c, 0); got != 1 {
+		t.Fatalf("play of the shorter sound=%d", got)
+	}
+	info, e = r.Services.Media.Info(r.ServiceOwner, service)
+	check(t, e)
+	if info.State != shared.ClipPlaying || info.Position != 0 {
+		t.Fatalf("after play: state=%v position=%v", info.State, info.Position)
+	}
+}

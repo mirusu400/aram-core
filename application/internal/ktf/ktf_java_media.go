@@ -425,7 +425,12 @@ func (r *Runtime) handleMediaMethodContext(
 						}
 						clip.data = data
 						// Play retains explicit seek semantics. Do not rewind a stopped cursor.
-						if err := r.Services.Media.Seek(r.ServiceOwner, serviceID, info.Position); err != nil {
+						// A cursor left past the end of the new, shorter sound
+						// names nothing in it: the replacement has already put
+						// the cursor at the start, which is where play would
+						// rewind such a cursor to anyway.
+						if err := r.Services.Media.Seek(r.ServiceOwner, serviceID, info.Position); err != nil &&
+							!errors.Is(err, shared.ErrInvalidArgument) {
 							return 0, err
 						}
 					}
