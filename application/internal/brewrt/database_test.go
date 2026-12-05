@@ -185,3 +185,98 @@ func TestDatabaseCreateReopenAndRemove(t *testing.T) {
 		t.Fatalf("removed database reopened as 0x%08x", got)
 	}
 }
+
+func openSyntheticDatabase(t *testing.T, r *Runtime) (database uint32, create func() uint32, call func(func(uint32) error, uint32, ...uint32) uint32) {
+	t.Helper()
+	call = func(handler func(uint32) error, slot uint32, values ...uint32) uint32 {
+		t.Helper()
+		for i, value := range values {
+			check(t, r.cpu.WriteRegister(cpu.RegisterR0+uint32(i), value))
+		}
+		check(t, handler(slot))
+		value, err := r.cpu.ReadRegister(cpu.RegisterR0)
+		check(t, err)
+		return value
+	}
+	interfaceOutput, err := r.allocateGuest(4)
+	check(t, err)
+	check(t, r.cpu.WriteRegister(cpu.RegisterR0, shellObject))
+	check(t, r.cpu.WriteRegister(cpu.RegisterR1, DBMgrClassID))
+	check(t, r.cpu.WriteRegister(cpu.RegisterR2, interfaceOutput))
+	check(t, r.createShellInstance())
+	name, err := r.allocateGuest(9)
+	check(t, err)
+	check(t, r.cpu.WriteMemory(name, []byte("items.db\x00")))
+	check(t, r.cpu.WriteRegister(cpu.RegisterR0, dbMgrObject))
+	check(t, r.cpu.WriteRegister(cpu.RegisterR1, name))
+	check(t, r.cpu.WriteRegister(cpu.RegisterR2, 1))
+	check(t, r.openDatabase())
+	database, err = r.cpu.ReadRegister(cpu.RegisterR0)
+	check(t, err)
+	value, err := r.allocateGuest(4)
+	check(t, err)
+	field, err := r.allocateGuest(8)
+	check(t, err)
+	var descriptor [8]byte
+	descriptor[0], descriptor[1] = 3, 16
+	binary.LittleEndian.PutUint16(descriptor[2:4], 4)
+	binary.LittleEndian.PutUint32(descriptor[4:8], value)
+	check(t, r.cpu.WriteMemory(field, descriptor[:]))
+	create = func() uint32 { return call(r.handleDatabase, 6, database, field, 1) }
+	return database, create, call
+}
+
+// Removing each record as it is visited must visit every record: the ones
+// after a removed record move down, and the iterator has to move with them
+// (issue #674).
+func TestDatabaseIterationSurvivesRemovingTheCurrentRecord(t *testing.T) {
+	r := newSyntheticRuntime(t)
+	database, create, call := openSyntheticDatabase(t, r)
+	for index := 0; index < 6; index++ {
+		record := create()
+		if record == 0 {
+			t.Fatalf("record %d was not created", index)
+		}
+		call(r.handleDBRecord, 1, record)
+	}
+	call(r.handleDatabase, 3, database)
+	visited := 0
+	for {
+		record := call(r.handleDatabase, 4, database)
+		if record == 0 {
+			break
+		}
+		visited++
+		if status := call(r.handleDBRecord, 4, record); status != 0 {
+			t.Fatalf("remove of record %d = %d", visited, status)
+		}
+		call(r.handleDBRecord, 1, record)
+	}
+	if visited != 6 {
+		t.Fatalf("delete-while-iterating visited %d of 6 records", visited)
+	}
+}
+
+// A database whose 16-bit ID counter is spent still takes a record when IDs
+// are free (issue #674).
+func TestDatabaseReusesAnIDOnceTheCounterIsSpent(t *testing.T) {
+	r := newSyntheticRuntime(t)
+	database, create, call := openSyntheticDatabase(t, r)
+	first := create()
+	call(r.handleDBRecord, 1, first)
+	r.databaseHandles[database].database.nextID = 0xffff
+	record := create()
+	if record == 0 {
+		t.Fatal("no record could be created after the ID counter was spent")
+	}
+	if id := call(r.handleDBRecord, 5, record); id != 2 {
+		t.Fatalf("reused ID = %d, want the lowest free one, 2", id)
+	}
+}
+
+func check(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}

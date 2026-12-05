@@ -21,6 +21,27 @@ type brewDatabase struct {
 	usedBytes uint32
 }
 
+// unusedID answers the ID for a new record. IDs count up from one; once the
+// 16-bit counter is spent, the lowest ID no record holds is used, so a
+// database that has had 65,534 records created in its lifetime can still take
+// another when most of them have been removed. The spent counter is saved
+// with the database, so without this it stayed full across restarts.
+func (d *brewDatabase) unusedID() (uint16, bool) {
+	if d.nextID != 0xffff {
+		return d.nextID, true
+	}
+	used := make(map[uint16]bool, len(d.records))
+	for _, record := range d.records {
+		used[record.id] = true
+	}
+	for id := uint16(1); id != 0xffff; id++ {
+		if !used[id] {
+			return id, true
+		}
+	}
+	return 0, false
+}
+
 type brewDatabaseHandle struct {
 	database *brewDatabase
 	refs     uint32
@@ -212,11 +233,12 @@ func (r *Runtime) handleDatabase(slot uint32) error {
 		}
 		fields, err := r.readDBFields(fieldsPointer, count)
 		bytes := dbFieldsSize(fields)
-		if err != nil || handle.database.nextID == 0xffff || len(handle.database.records) >= maxDBRecords ||
+		id, available := handle.database.unusedID()
+		if err != nil || !available || len(handle.database.records) >= maxDBRecords ||
 			bytes > maxDBBytes-handle.database.usedBytes {
 			return r.cpu.WriteRegister(cpu.RegisterR0, 0)
 		}
-		record := &brewDBRecord{id: handle.database.nextID, fields: fields}
+		record := &brewDBRecord{id: id, fields: fields}
 		object, err := r.openDBRecord(handle.database, record)
 		if err != nil {
 			return err
@@ -224,7 +246,9 @@ func (r *Runtime) handleDatabase(slot uint32) error {
 		if object == 0 {
 			return r.cpu.WriteRegister(cpu.RegisterR0, 0)
 		}
-		handle.database.nextID++
+		if handle.database.nextID != 0xffff {
+			handle.database.nextID++
+		}
 		handle.database.usedBytes += bytes
 		handle.database.records = append(handle.database.records, record)
 		return r.cpu.WriteRegister(cpu.RegisterR0, object)
@@ -337,6 +361,14 @@ func (r *Runtime) handleDBRecord(slot uint32) error {
 				handle.database.usedBytes -= dbFieldsSize(record.fields)
 				record.removed = true
 				handle.database.records = append(handle.database.records[:index], handle.database.records[index+1:]...)
+				// The records after this one moved down a place. An iterator
+				// already past it must move with them, or deleting while
+				// iterating skips every other record.
+				for _, open := range r.databaseHandles {
+					if open.database == handle.database && open.iterator > index {
+						open.iterator--
+					}
+				}
 				return r.cpu.WriteRegister(cpu.RegisterR0, 0)
 			}
 		}
