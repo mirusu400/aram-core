@@ -245,6 +245,8 @@ func ktfWIPICHandler(table, slot int) ktfHostHandler {
 			return ktfWIPICNetClose
 		case 2, 3, 4, 5, 6, 13, 14, 30, 31, 32:
 			return ktfWIPICSocketCall(slot)
+		case 12:
+			return ktfWIPICNetSocketAccept
 		}
 	}
 	if table == ktfWIPICMasterMedia {

@@ -66,6 +66,24 @@ func ktfWIPICNetConnect(_ context.Context, r *Runtime) (uint32, error) {
 	return 0, nil
 }
 
+// ktfWIPICNetSocketAccept answers MC_netSocketAccept as the handset does. Its
+// provider never touches a socket and keeps no callback (SPH-W8300, network
+// table +0x30): it refuses a null callback with -9 and every other call with
+// -16. The handset also answers -14 to a program that has no connection up;
+// that state is not modelled, so a caller here is taken to be connected.
+// Left unhandled, the slot answered 0 and a title waited for a callback
+// that the handset never makes either.
+func ktfWIPICNetSocketAccept(_ context.Context, r *Runtime) (uint32, error) {
+	callback, err := r.parameter(1)
+	if err != nil {
+		return 0, err
+	}
+	if callback == 0 {
+		return ^uint32(8), nil // -9
+	}
+	return ^uint32(15), nil // -16
+}
+
 func ktfWIPICNetClose(_ context.Context, r *Runtime) (uint32, error) {
 	for _, fd := range guest.SortedUint32Keys(r.wipicSockets) {
 		s := r.wipicSockets[fd]
