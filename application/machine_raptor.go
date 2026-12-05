@@ -408,6 +408,26 @@ func removeRaptorCallbackTask(
 	return tasks
 }
 
+// raptorCallbackAlreadyQueued reports whether an identical callback is
+// waiting and has not started running.
+func raptorCallbackAlreadyQueued(
+	tasks []*raptorrt.CallbackTask,
+	pending []wipirt.GuestCallback,
+	callback wipirt.GuestCallback,
+) bool {
+	for _, queued := range pending {
+		if queued == callback {
+			return true
+		}
+	}
+	for _, task := range tasks {
+		if task != nil && !task.HasContext() && task.Callback == callback {
+			return true
+		}
+	}
+	return false
+}
+
 func raptorQueueHasInputCallback(
 	tasks []*raptorrt.CallbackTask,
 	procedure uint32,

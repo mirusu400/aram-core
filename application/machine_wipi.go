@@ -387,6 +387,16 @@ func (m *Machine) pumpWIPICallbacks(
 					input,
 				)
 			}
+			if ok && event.Kind == shared.EventInputRepeat &&
+				raptorCallbackAlreadyQueued(m.raptor.CallbackTasks, callbacks, callback) {
+				// A repeat is delivered as another press. When the title has
+				// not yet taken the previous one, a second copy tells it
+				// nothing new; queued anyway, a held key outran a title that
+				// handles one key callback a frame, kept the character moving
+				// long after release, and grew the queue past what a state
+				// save accepts.
+				continue
+			}
 			if ok {
 				callbacks = append(callbacks, callback)
 			}
