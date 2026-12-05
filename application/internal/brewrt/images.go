@@ -3,6 +3,7 @@ package brewrt
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"image"
 
@@ -96,6 +97,9 @@ func (r *Runtime) setupNativeImage() error {
 	}
 	if object == 0 {
 		object, err = r.createNativeBitmap(decoded)
+		if errors.Is(err, errBREWHeapExhausted) {
+			return r.cpu.WriteRegister(cpu.RegisterR0, 0)
+		}
 		if err != nil {
 			return err
 		}

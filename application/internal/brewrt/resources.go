@@ -3,6 +3,7 @@ package brewrt
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"image"
 	"path"
@@ -106,6 +107,9 @@ func (r *Runtime) loadShellResourceData() error {
 		return r.cpu.WriteRegister(cpu.RegisterR0, 0)
 	}
 	address, err := r.allocateGuest(uint32(len(data)))
+	if errors.Is(err, errBREWHeapExhausted) {
+		return r.cpu.WriteRegister(cpu.RegisterR0, 0)
+	}
 	if err != nil {
 		return err
 	}
@@ -165,6 +169,9 @@ func (r *Runtime) loadShellResourceDataEx() error {
 	}
 	if buffer == 0 {
 		buffer, err = r.allocateGuest(uint32(len(data)))
+		if errors.Is(err, errBREWHeapExhausted) {
+			return r.cpu.WriteRegister(cpu.RegisterR0, 0)
+		}
 		if err != nil {
 			return err
 		}
@@ -402,10 +409,16 @@ func decodeBREWResourceImage(data []byte) (image.Image, bool) {
 	return nil, false
 }
 
+// errBREWHeapExhausted marks an allocation the applet heap has no room for.
+// An entry point that hands the applet a pointer answers NULL for it, as the
+// handset does: titles test for NULL, free something and try again. Passing
+// it up as a host error ended the session on the first full heap.
+var errBREWHeapExhausted = errors.New("BREW heap exhausted")
+
 func (r *Runtime) allocateGuest(size uint32) (uint32, error) {
 	size = (size + 7) &^ 7
 	if size == 0 {
-		return 0, fmt.Errorf("BREW allocation %d exceeds heap", size)
+		return 0, fmt.Errorf("%w: BREW allocation %d exceeds heap", errBREWHeapExhausted, size)
 	}
 	var address uint32
 	for index, block := range r.heapFree {
@@ -423,7 +436,7 @@ func (r *Runtime) allocateGuest(size uint32) (uint32, error) {
 	}
 	if address == 0 {
 		if size > heapBase+heapSize-r.heapNext {
-			return 0, fmt.Errorf("BREW allocation %d exceeds heap", size)
+			return 0, fmt.Errorf("%w: BREW allocation %d exceeds heap", errBREWHeapExhausted, size)
 		}
 		address = r.heapNext
 		r.heapNext += size

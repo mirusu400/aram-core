@@ -2,6 +2,7 @@ package brewrt
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 
 	"github.com/mirusu400/aram-core/cpu"
@@ -155,6 +156,9 @@ func (r *Runtime) returnTextControlPointer() error {
 	need := uint32(len(r.textControl.text) + 2)
 	if r.textControl.textPtr == 0 {
 		pointer, err := r.allocateGuest(maxTextControlBytes)
+		if errors.Is(err, errBREWHeapExhausted) {
+			return r.cpu.WriteRegister(cpu.RegisterR0, 0)
+		}
 		if err != nil {
 			return err
 		}

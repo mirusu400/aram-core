@@ -3,6 +3,7 @@ package brewrt
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"image"
 
@@ -200,6 +201,10 @@ func (r *Runtime) setImageStream() error {
 		return nil
 	}
 	bitmap, err := r.createNativeBitmap(decoded)
+	if errors.Is(err, errBREWHeapExhausted) {
+		// As for a stream that does not decode: the image keeps what it had.
+		return nil
+	}
 	if err != nil {
 		return err
 	}
