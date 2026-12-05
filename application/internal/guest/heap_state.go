@@ -8,6 +8,19 @@ import (
 const MaxSavedHeapAllocations = 1 << 20
 
 func WriteHeapAllocations(writer *StateWriter, allocations map[uint32]uint32) {
+	if writer.Err != nil {
+		return
+	}
+	if len(allocations) > MaxSavedHeapAllocations {
+		// ReadHeapAllocations refuses this many. Refusing here too keeps a
+		// save from succeeding and replacing a state that still loads with
+		// one that never will.
+		writer.Err = fmt.Errorf(
+			"heap allocation count %d exceeds limit %d",
+			len(allocations), MaxSavedHeapAllocations,
+		)
+		return
+	}
 	addresses := make([]uint32, 0, len(allocations))
 	for address := range allocations {
 		addresses = append(addresses, address)
