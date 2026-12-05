@@ -80,7 +80,10 @@ func (m *brewMachine) ImportSaveData(data []byte) error {
 	runtime := m.runtime
 	if runtime == nil {
 		var err error
-		runtime, err = brewrt.New(m.pkg)
+		// Built as Start builds it. Without the fallback font the runtime
+		// this import leaves behind drew Korean text in a different face
+		// from one that had been started first.
+		runtime, err = brewrt.NewWithFallbackFont(m.pkg, m.fallbackFont)
 		if err != nil {
 			return err
 		}
