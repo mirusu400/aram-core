@@ -317,11 +317,19 @@ func (m *brewMachine) stepLocked(ctx context.Context) error {
 	if stopped, err := m.finishCloseRequestLocked(ctx); stopped || err != nil {
 		return err
 	}
+	// The due events leave the queue before any of them is delivered. Taking
+	// them off only after the whole batch meant an error part-way delivered
+	// the earlier ones again on the next frame, and a control with no BREW
+	// key stayed at the head and failed every frame after it.
 	due := dueBREWInputCount(m.input, m.now)
-	for _, event := range m.input[:due] {
+	batch := append([]machinecore.InputEvent(nil), m.input[:due]...)
+	m.input = append(m.input[:0], m.input[due:]...)
+	for _, event := range batch {
 		key, ok := brewKeyCode(event.Control)
 		if !ok {
-			return fmt.Errorf("unsupported BREW control %q", event.Control)
+			// QueueInput accepted it and traced it as unknown; a handset
+			// keypad has no such key to report.
+			continue
 		}
 		if event.Control == "end" {
 			if event.Pressed {
@@ -390,7 +398,6 @@ func (m *brewMachine) stepLocked(ctx context.Context) error {
 			}
 		}
 	}
-	m.input = append(m.input[:0], m.input[due:]...)
 	// Only the most recently pressed key auto-repeats, as on a handset keypad
 	// or a PC keyboard: pressing another key stops the first one's repeat.
 	// Repeating every held key at once let an older key's EVT_KEY arrive right

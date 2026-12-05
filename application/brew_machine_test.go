@@ -261,3 +261,32 @@ func frameIsUniform(frame image.Image) bool {
 	}
 	return true
 }
+
+// A control with no BREW key code must not stay at the head of the input
+// queue and fail every frame after it (issue #674).
+func TestBREWMachineSkipsAControlWithNoKeyCode(t *testing.T) {
+	m := newBREWMachine(machinecore.Source{Name: "synthetic.zip"}, syntheticBREWSavePackage(t))
+	t.Cleanup(func() { _ = m.Close() })
+	ctx := context.Background()
+	check(t, m.Start(ctx))
+	check(t, m.StepFrame(ctx))
+	m.mu.Lock()
+	m.input = append(m.input,
+		machinecore.InputEvent{Control: "no-such-key", Pressed: true},
+		machinecore.InputEvent{Control: "up", Pressed: true},
+	)
+	m.mu.Unlock()
+	for frame := 0; frame < 3; frame++ {
+		if err := m.StepFrame(ctx); err != nil {
+			t.Fatalf("frame %d after an unknown control: %v", frame, err)
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.input) != 0 {
+		t.Fatalf("%d input events were left queued", len(m.input))
+	}
+	if len(m.heldKeys) != 1 {
+		t.Fatal("the key queued after the unknown control was not delivered")
+	}
+}
