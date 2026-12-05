@@ -256,3 +256,39 @@ func TestKTFWIPICEmptyRecordRemainsListed(t *testing.T) {
 		t.Fatalf("live records after deletion = %d, want 1", got)
 	}
 }
+
+// A deleted record's slot is the next insert's, as on the handset, so a
+// title that saves by deleting and inserting keeps one record id and the
+// store does not grow with every save (issue #670).
+func TestKTFWIPICDatabaseInsertReusesADeletedRecord(t *testing.T) {
+	runtime := newScratchKTFRuntime(t)
+	name := writeKTFTestCString(t, runtime, "SAVE")
+	handle := callKTFWIPICDB(t, runtime, ktfWIPICDBSlotOpen, []uint32{name, 8, 1, 1})
+	payload := heapAlloc(t, runtime, 8, true)
+	insert := func(value byte) uint32 {
+		t.Helper()
+		check(t, runtime.CPU.WriteMemory(payload, []byte{value, 0, 0, 0, 0, 0, 0, 0}))
+		return callKTFWIPICDB(t, runtime, ktfWIPICDBSlotInsertRecord, []uint32{handle, payload, 8})
+	}
+	for want := uint32(1); want <= 3; want++ {
+		if got := insert(byte(want)); got != want {
+			t.Fatalf("insert %d returned id %d", want, int32(got))
+		}
+	}
+	for save := 0; save < 100; save++ {
+		if result := callKTFWIPICDB(t, runtime, ktfWIPICDBSlotDeleteRecord, []uint32{handle, 1}); result != 0 {
+			t.Fatalf("delete = %d", int32(result))
+		}
+		if got := insert(byte(10 + save)); got != 1 {
+			t.Fatalf("save %d was given record id %d, want the deleted record 1", save, int32(got))
+		}
+	}
+	store := runtime.DatabaseStores["SAVE"]
+	if len(store.Records) != 3 || store.Records[0][0] != 109 || store.Records[1][0] != 2 || store.Records[2][0] != 3 {
+		t.Fatalf("store after 100 saves holds %d records", len(store.Records))
+	}
+	// With nothing deleted the next insert appends.
+	if got := insert(4); got != 4 {
+		t.Fatalf("insert with no deleted record returned id %d", int32(got))
+	}
+}

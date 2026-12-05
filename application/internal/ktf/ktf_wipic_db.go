@@ -209,24 +209,50 @@ func ktfWIPICDBInsert(
 	if store == nil {
 		return ktfWIPICErrorBadHandle, nil
 	}
-	if len(store.Records) >= ktfWIPICDBRecordLimit {
+	// The handset reuses a deleted record's slot before it appends
+	// (SPH-W8300, MC_dbInsertRecord at database table +0x0c: with a non-zero
+	// free count it asks a free-slot finder for the index). A title that
+	// saves by deleting and inserting therefore keeps one record id for
+	// good; appending every time grew the store with each save and failed
+	// the insert once 65,536 had been made.
+	//
+	// The handset's finder has a defect of its own - it tests slots 0, 0, 1,
+	// 3, 6, ... and answers its loop counter - which is right only for a
+	// deleted first record. The lowest deleted slot is used here: the same
+	// answer in that case, and no live record overwritten in the others.
+	slot := -1
+	for index, record := range store.Records {
+		if record == nil {
+			slot = index
+			break
+		}
+	}
+	if slot < 0 && len(store.Records) >= ktfWIPICDBRecordLimit {
 		return ktfWIPICError, nil
 	}
 	data, ok, err := runtime.wipicDatabaseInput(1, 2)
 	if err != nil || !ok {
 		return ktfWIPICErrorInvalid, err
 	}
-	store.Records = append(store.Records, data)
+	if data == nil {
+		data = []byte{}
+	}
+	if slot < 0 {
+		store.Records = append(store.Records, data)
+		slot = len(store.Records) - 1
+	} else {
+		store.Records[slot] = data
+	}
 	if err := runtime.syncKTFDatabase(store); err != nil {
 		return 0, err
 	}
 	runtime.tracef(
 		"wipic_db_insert:%s:record=%d:size=%d",
 		store.Name,
-		len(store.Records),
+		slot+1,
 		len(data),
 	)
-	return uint32(len(store.Records)), nil
+	return uint32(slot + 1), nil
 }
 
 func ktfWIPICDBSelect(
