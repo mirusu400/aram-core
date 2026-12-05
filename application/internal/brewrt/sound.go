@@ -121,6 +121,12 @@ func (r *Runtime) setSoundPlayerInput(input, pointer, size uint32) error {
 		if size == 0 {
 			return r.replaceSoundPlayerSource("", nil)
 		}
+		if size > heapSize {
+			// No buffer is larger than the heap that holds it. The read
+			// below would fail the same way, after a host allocation of
+			// whatever size the title's field happened to hold.
+			return fmt.Errorf("read BREW sound buffer: %d bytes exceeds the heap", size)
+		}
 		data := make([]byte, size)
 		if err := r.cpu.ReadMemory(pointer, data); err != nil {
 			return fmt.Errorf("read BREW sound buffer: %w", err)
@@ -245,7 +251,10 @@ func (r *Runtime) queueSoundNotification(status uint32) error {
 		return nil
 	}
 	if len(r.soundPlayer.notifications) >= maxSoundNotifications {
-		return fmt.Errorf("%w: BREW sound notification queue reached %d", shared.ErrLimitExceeded, maxSoundNotifications)
+		// A title that starts and stops sounds faster than its callbacks
+		// are delivered loses the oldest status, not the session.
+		copy(r.soundPlayer.notifications, r.soundPlayer.notifications[1:])
+		r.soundPlayer.notifications = r.soundPlayer.notifications[:maxSoundNotifications-1]
 	}
 	r.soundPlayer.notifications = append(r.soundPlayer.notifications, brewSoundNotification{
 		callback: r.soundPlayer.callback, context: r.soundPlayer.context,
