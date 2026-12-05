@@ -438,6 +438,36 @@ func (r *Runtime) allocateGuest(size uint32) (uint32, error) {
 	return address, nil
 }
 
+// heapCanFit answers IHeap's CheckAvail the way allocateGuest would: a freed
+// block serves a request as well as the untouched end of the heap does.
+// Looking only at the end told a title that had allocated and freed its way
+// across the heap that nothing was left, while allocations still succeeded.
+func (r *Runtime) heapCanFit(size uint32) bool {
+	if size > heapSize {
+		return false
+	}
+	size = (size + 7) &^ 7
+	if size <= heapBase+heapSize-r.heapNext {
+		return true
+	}
+	for _, block := range r.heapFree {
+		if block.size >= size {
+			return true
+		}
+	}
+	return false
+}
+
+// heapInUse answers IHeap's GetMemStats: the bytes in live allocations, not
+// the high-water mark, which never comes down when memory is freed.
+func (r *Runtime) heapInUse() uint32 {
+	var used uint32
+	for _, size := range r.heapAllocated {
+		used += size
+	}
+	return used
+}
+
 func (r *Runtime) releaseGuest(address uint32) {
 	if address == 0 {
 		return

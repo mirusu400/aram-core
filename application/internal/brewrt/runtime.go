@@ -2102,13 +2102,12 @@ func (r *Runtime) handleAppletMethodTrap(
 			if err != nil {
 				return true, 0, cpu.ModeARM, fmt.Errorf("read BREW heap availability size: %w", err)
 			}
-			available := heapBase + heapSize - r.heapNext
-			if err := r.cpu.WriteRegister(cpu.RegisterR0, boolWord(size <= available)); err != nil {
+			if err := r.cpu.WriteRegister(cpu.RegisterR0, boolWord(r.heapCanFit(size))); err != nil {
 				return true, 0, cpu.ModeARM, fmt.Errorf("return BREW heap availability: %w", err)
 			}
 			return resume()
 		case 7:
-			if err := r.cpu.WriteRegister(cpu.RegisterR0, r.heapNext-heapBase); err != nil {
+			if err := r.cpu.WriteRegister(cpu.RegisterR0, r.heapInUse()); err != nil {
 				return true, 0, cpu.ModeARM, fmt.Errorf("return BREW heap usage: %w", err)
 			}
 			return resume()
