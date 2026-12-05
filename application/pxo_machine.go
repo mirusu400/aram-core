@@ -48,16 +48,17 @@ type pxoScheduledKey struct {
 }
 
 type pxoMachine struct {
-	mu      sync.Mutex
-	state   machinecore.State
-	source  machinecore.Source
-	pkg     *pxoloader.Package
-	newCPU  CPUFactory
-	backend cpu.Backend
-	runtime *pxort.Runtime
-	host    *pxort.Host
-	frame   *image.RGBA
-	budget  uint64
+	framebufferScratch []byte
+	mu                 sync.Mutex
+	state              machinecore.State
+	source             machinecore.Source
+	pkg                *pxoloader.Package
+	newCPU             CPUFactory
+	backend            cpu.Backend
+	runtime            *pxort.Runtime
+	host               *pxort.Host
+	frame              *image.RGBA
+	budget             uint64
 	// launcherHandler is the event handler the application activates at start;
 	// gameHandler is nonzero once the launcher activates another handler.
 	launcherHandler uint32
@@ -447,7 +448,13 @@ func (m *pxoMachine) syncFramebuffer() error {
 	if !m.host.FramebufferMapped() {
 		return fmt.Errorf("PXO1 game did not map a framebuffer")
 	}
-	pixels := make([]byte, pxort.FramebufferByteSize)
+	// The guest pixels are only read here and converted, so one buffer
+	// serves every frame. The RGBA frame below is handed to the host and
+	// stays a fresh allocation.
+	if len(m.framebufferScratch) != int(pxort.FramebufferByteSize) {
+		m.framebufferScratch = make([]byte, pxort.FramebufferByteSize)
+	}
+	pixels := m.framebufferScratch
 	if err := m.backend.ReadMemory(pxort.FramebufferBase, pixels); err != nil {
 		return err
 	}
