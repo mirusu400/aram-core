@@ -199,7 +199,10 @@ func (h *Host) allocate(size uint32) (uint32, error) {
 	}
 	aligned := (size + 7) &^ 7
 	if aligned < size || uint64(h.heapCursor)+uint64(aligned) > uint64(GuestHeapBase)+uint64(GuestHeapSize) {
-		return 0, fmt.Errorf("PXO1 work-memory request %d exceeds %d-byte arena", size, GuestHeapSize)
+		// NULL, as an allocator out of memory answers. Frees are not
+		// honoured here, so a long session does reach this; a host error
+		// ended it where the game's own NULL check could have carried on.
+		return 0, nil
 	}
 	address := h.heapCursor
 	h.heapCursor += aligned

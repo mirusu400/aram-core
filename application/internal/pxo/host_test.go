@@ -141,3 +141,29 @@ func TestHostMapsWorkMemoryAndFramebuffer(t *testing.T) {
 		t.Fatalf("write last framebuffer byte: %v", err)
 	}
 }
+
+// A request the work memory has no room for is answered with NULL, not with
+// a host error that ends the session (issue #674).
+func TestHostAnswersNULLWhenWorkMemoryIsSpent(t *testing.T) {
+	backend := interpreter.New()
+	defer backend.Close()
+	host := NewHost(backend)
+	runtime := &Runtime{CPU: backend}
+	allocate := func(size uint32) uint32 {
+		t.Helper()
+		address, err := host.Dispatch(context.Background(), runtime, Call{Group: 0x48, Ordinal: 0x165, Args: []uint32{size}})
+		if err != nil {
+			t.Fatalf("allocating %d bytes ended with a host error: %v", size, err)
+		}
+		return address
+	}
+	if allocate(GuestHeapSize-8) == 0 {
+		t.Fatal("a request that fits was refused")
+	}
+	if got := allocate(64); got != 0 {
+		t.Fatalf("a request past the arena = %#x, want NULL", got)
+	}
+	if allocate(8) == 0 {
+		t.Fatal("the last 8 bytes were refused after an oversized request")
+	}
+}
