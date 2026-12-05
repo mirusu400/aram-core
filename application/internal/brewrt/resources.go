@@ -356,6 +356,9 @@ func (r *Runtime) loadShellResourceObject() error {
 		return r.cpu.WriteRegister(cpu.RegisterR0, 0)
 	}
 	bitmap, err := r.createNativeBitmap(decoded)
+	if errors.Is(err, errBREWHeapExhausted) {
+		return r.cpu.WriteRegister(cpu.RegisterR0, 0)
+	}
 	if err != nil {
 		return err
 	}
@@ -363,6 +366,12 @@ func (r *Runtime) loadShellResourceObject() error {
 		return r.cpu.WriteRegister(cpu.RegisterR0, bitmap)
 	}
 	object, err := r.allocateGuest(8)
+	if errors.Is(err, errBREWHeapExhausted) {
+		// The bitmap made for it goes back, or each failed load would keep
+		// one and the heap would never recover.
+		r.destroyInterfaceObject(bitmap)
+		return r.cpu.WriteRegister(cpu.RegisterR0, 0)
+	}
 	if err != nil {
 		return err
 	}
