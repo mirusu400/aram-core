@@ -19,6 +19,7 @@ import (
 	"github.com/mirusu400/aram-core/application/internal/guest"
 	machinecore "github.com/mirusu400/aram-core/core"
 	"github.com/mirusu400/aram-core/cpu"
+	shared "github.com/mirusu400/aram-core/runtime"
 )
 
 const (
@@ -60,6 +61,7 @@ type brewMachine struct {
 	persistence       *brewrt.PersistentState
 	hasSaveData       bool
 	fallbackFont      string
+	socketExchange    shared.SocketExchange
 	wallEpochMillis   int64
 	frame             *image.RGBA
 	input             []machinecore.InputEvent
@@ -118,6 +120,7 @@ func (f Factory) createBREWMachine(ctx context.Context, source machinecore.Sourc
 	}
 	machine := newBREWMachine(source, pkg)
 	machine.fallbackFont = f.FallbackFont
+	machine.socketExchange = f.SocketExchange
 	machine.wallEpochMillis = f.WallEpochMillis
 	return machine, true, nil
 }
@@ -165,12 +168,11 @@ func (m *brewMachine) Start(ctx context.Context) error {
 		return fmt.Errorf("start from %s: %w", m.state, ErrInvalidState)
 	}
 	if m.runtime == nil {
-		runtime, err := brewrt.NewWithFallbackFont(m.pkg, m.fallbackFont)
+		runtime, err := m.newRuntime()
 		if err != nil {
 			m.state = machinecore.StateFaulted
 			return err
 		}
-		runtime.SetWallEpoch(m.wallEpochMillis)
 		m.runtime = runtime
 		m.mediaOutputRevision = runtime.AudioOutputRevision()
 		if m.persistence != nil {
@@ -213,6 +215,15 @@ func (m *brewMachine) Start(ctx context.Context) error {
 		return err
 	}
 	return m.stepLocked(ctx)
+}
+
+func (m *brewMachine) newRuntime() (*brewrt.Runtime, error) {
+	runtime, err := brewrt.NewWithFallbackFont(m.pkg, m.fallbackFont)
+	if err == nil {
+		runtime.SetWallEpoch(m.wallEpochMillis)
+		runtime.SetSocketExchange(m.socketExchange)
+	}
+	return runtime, err
 }
 
 func (m *brewMachine) renderSplash() {

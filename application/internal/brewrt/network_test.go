@@ -1,8 +1,11 @@
 package brewrt
 
 import (
+	"bytes"
 	"encoding/binary"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/mirusu400/aram-core/cpu"
 )
@@ -65,5 +68,118 @@ func TestBREWOfflineSocketsAreAllocatedBeforeConnection(t *testing.T) {
 	}
 	if runtime.socketHandles[second] == nil {
 		t.Fatal("releasing one socket also removed the other")
+	}
+}
+
+func TestKTFAsyncSendAndSocketReads(t *testing.T) {
+	r := newSyntheticRuntime(t)
+	socket := persistentGuestCall(t, r, r.openGuestSocket, netObject, 0)
+	callKTF := func(slot uint32, args ...uint32) uint32 {
+		t.Helper()
+		return persistentGuestCall(t, r, func() error { return r.ktfSocketMethod(slot) }, append([]uint32{ktfServiceObject}, args...)...)
+	}
+	callSocket := func(slot uint32, args ...uint32) uint32 {
+		t.Helper()
+		return persistentGuestCall(t, r, func() error { return r.handleGuestSocketMethod(slot) }, append([]uint32{socket}, args...)...)
+	}
+	write := func(addr uint32, data []byte) {
+		t.Helper()
+		if err := r.cpu.WriteMemory(addr, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	read := func(addr uint32, size int) []byte {
+		t.Helper()
+		data := make([]byte, size)
+		if err := r.cpu.ReadMemory(addr, data); err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	var writes, polls int
+	r.SetSocketExchange(func(host string, port uint16, prior uint64, data []byte, room uint64) ([]byte, error) {
+		if host != "mojess.com" || port != 2000 || room > maxBREWSocketBuffer {
+			t.Fatalf("unexpected exchange destination or quota %q %d %d", host, port, room)
+		}
+		if len(data) == 0 {
+			polls++
+			if prior != 3 {
+				t.Fatalf("poll offset %d", prior)
+			}
+			if polls == 1 {
+				return nil, nil
+			}
+			return []byte("peer"), nil
+		}
+		writes++
+		if writes == 1 && prior == 0 && string(data) == "req" {
+			return []byte("reply"), nil
+		}
+		return nil, errors.New("rejected datagram")
+	})
+	callKTF(2, netObject, socket)
+	const result, name, callback, buf = heapBase + 1024, heapBase + 1056, heapBase + 1088, heapBase + 1120
+	var encoded [24]byte
+	binary.LittleEndian.PutUint32(encoded[16:], 0x12000)
+	binary.LittleEndian.PutUint32(encoded[20:], 0x1234)
+	write(callback, encoded[:])
+	write(name, []byte("test.invalid\x00"))
+	persistentGuestCall(t, r, r.lookupVirtualHost, netObject, result, name, callback)
+	if len(r.timers) != 0 {
+		t.Fatal("unknown host received a virtual address")
+	}
+	write(name, []byte("MOJESS.COM.\x00"))
+	persistentGuestCall(t, r, r.lookupVirtualHost, netObject, result, name, callback)
+	if got := read(result, 8); !bytes.Equal(got, []byte{1, 0, 0, 0, 192, 0, 2, 1}) {
+		t.Fatalf("DNS result %x", got)
+	}
+	callKTF(3, 0x13000, 0x5678, 0)
+	if len(r.timers) != 2 || r.timers[0].context != 0x1234 || r.timers[1].context != 0x5678 {
+		t.Fatalf("DNS and connect callbacks %+v", r.timers)
+	}
+	r.timers = nil
+	write(stackEntrySP, []byte{0xd0, 0x07})
+	if err := r.cpu.WriteRegister(cpu.RegisterSP, stackEntrySP); err != nil {
+		t.Fatal(err)
+	}
+	write(buf, []byte("req"))
+	if got := callKTF(5, buf, 3, 0x010200c0); got != 3 || writes != 1 {
+		t.Fatalf("send=%d writes=%d", got, writes)
+	}
+	if len(r.postedEvents) != 1 || r.postedEvents[0].event != 0xff9b || r.postedEvents[0].wParam != 0 {
+		t.Fatalf("send completion %+v", r.postedEvents)
+	}
+	callSocket(2, 0x14000, 0x9abc)
+	r.pollKTFSocket()
+	if polls != 0 || len(r.timers) != 1 || r.timers[0].context != 0x9abc {
+		t.Fatalf("buffered reply readiness %+v polls=%d", r.timers, polls)
+	}
+	callSocket(4)
+	if len(r.timers) != 0 || callSocket(3, buf, 2) != 2 || callSocket(3, buf+2, 64) != 3 || string(read(buf, 5)) != "reply" {
+		t.Fatal("cancel removed data or reads lost the packet tail")
+	}
+	if callSocket(3, buf, 3) != brewNetWait {
+		t.Fatal("an empty receive did not report would-block")
+	}
+	callSocket(2, 0x14000, 0x9abc)
+	r.pollKTFSocket()
+	r.clock += 100 * time.Millisecond
+	r.pollKTFSocket()
+	if polls != 1 || len(r.timers) != 0 {
+		t.Fatal("empty peer mailbox woke the reader or polled too frequently")
+	}
+	r.clock += 150 * time.Millisecond
+	r.pollKTFSocket()
+	if polls != 2 || len(r.timers) != 1 || callSocket(3, buf, 40) != 4 || string(read(buf, 4)) != "peer" {
+		t.Fatal("asynchronous peer message was not delivered")
+	}
+	if got := callKTF(5, buf, 4, 0x010200c0); got != brewNetError || writes != 2 || r.postedEvents[1].wParam == 0 {
+		t.Fatal("provider failure did not produce a failed send completion")
+	}
+	r.releaseInterfaceObject(socket)
+	r.clock += time.Second
+	r.pollKTFSocket()
+	if r.ktfSocket != 0 || len(r.postedEvents) != 0 || len(r.timers) != 0 || polls != 2 {
+		t.Fatal("released socket retained network activity")
 	}
 }

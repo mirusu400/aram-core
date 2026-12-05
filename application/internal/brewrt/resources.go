@@ -584,7 +584,7 @@ func (r *Runtime) destroyInterfaceObject(address uint32) {
 		case fileVTable:
 			delete(r.fileHandles, address)
 		case socketVTable:
-			delete(r.socketHandles, address)
+			r.releaseSocket(address)
 		case databaseVTable:
 			delete(r.databaseHandles, address)
 		case dbRecordVTable:

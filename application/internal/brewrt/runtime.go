@@ -219,6 +219,8 @@ type Runtime struct {
 	directories      map[string]struct{}
 	fileHandles      map[uint32]*brewFile
 	socketHandles    map[uint32]*brewSocket
+	socketExchange   shared.SocketExchange
+	ktfSocket        uint32
 	netLastError     uint32
 	netNotifyMask    uint32
 	databases        map[string]*brewDatabase
@@ -304,6 +306,8 @@ type brewMemAStream struct {
 }
 
 type brewCallback struct {
+	socket    uint32 // owns an asynchronous network callback, zero for shell timers
+	readiness bool
 	serial    uint64
 	function  uint32
 	context   uint32
@@ -316,6 +320,7 @@ type brewFile struct {
 }
 
 type brewPostedEvent struct {
+	socket  *brewSocket
 	classID uint32
 	event   uint32
 	wParam  uint32
@@ -530,7 +535,7 @@ func (r *Runtime) mapImage(module []byte) error {
 	binary.LittleEndian.PutUint16(helper[deviceModelTrap-helperBase:], 0xbe0a)
 	// KTF handsets expose an OEM network service under class 0x018000fc. Its
 	// setup calls receive INet/ISocket and a callback. A later slot sends a
-	// packet to an IP address and port; the offline runtime reports failure.
+	// packet to an IP address and port and posts a send-completion event.
 	binary.LittleEndian.PutUint32(helper[ktfServiceObject-helperBase:], ktfServiceVTable)
 	for slot := uint32(0); slot < ktfServiceMethodCount; slot++ {
 		trap := ktfServiceTrapBase + slot*2
@@ -1029,22 +1034,9 @@ func (r *Runtime) handleAppletMethodTrap(
 	if breakpoint >= ktfServiceTrapBase+2 && breakpoint < ktfServiceTrapBase+ktfServiceMethodCount*2+2 {
 		slot := (breakpoint - 2 - ktfServiceTrapBase) / 2
 		switch slot {
-		case 2:
-			if err := r.cpu.WriteRegister(cpu.RegisterR0, 0); err != nil {
-				return true, 0, cpu.ModeARM, fmt.Errorf("return KTF OEM service slot %d status: %w", slot, err)
-			}
-			return resume()
-		case 3:
-			if err := r.cpu.WriteRegister(cpu.RegisterR0, 0); err != nil {
-				return true, 0, cpu.ModeARM, fmt.Errorf("return KTF OEM service slot %d status: %w", slot, err)
-			}
-			return resume()
-		case 5:
-			// This OEM transport's send operation returns a byte count, -1,
-			// or -2. The title handles -2 as an unavailable connection.
-			// Reporting failure keeps network traffic out of offline replay.
-			if err := r.cpu.WriteRegister(cpu.RegisterR0, ^uint32(1)); err != nil {
-				return true, 0, cpu.ModeARM, fmt.Errorf("return KTF OEM network failure: %w", err)
+		case 2, 3, 5:
+			if err := r.ktfSocketMethod(slot); err != nil {
+				return true, 0, cpu.ModeARM, err
 			}
 			return resume()
 		default:
@@ -1697,8 +1689,8 @@ func (r *Runtime) handleAppletMethodTrap(
 				return true, 0, cpu.ModeARM, err
 			}
 			return resume()
-		case 3: // GetHostByName: offline, no asynchronous resolver is available.
-			if err := r.cpu.WriteRegister(cpu.RegisterR0, 0); err != nil {
+		case 3: // INetMgr::GetHostByName
+			if err := r.lookupVirtualHost(); err != nil {
 				return true, 0, cpu.ModeARM, err
 			}
 			return resume()
@@ -1928,7 +1920,7 @@ func (r *Runtime) handleAppletMethodTrap(
 			for _, timer := range r.timers {
 				functionMatches := function == 0 || timer.function == function
 				contextMatches := context == 0 || timer.context == context
-				if !functionMatches || !contextMatches {
+				if timer.socket != 0 || !functionMatches || !contextMatches {
 					kept = append(kept, timer)
 				}
 			}
@@ -1956,7 +1948,7 @@ func (r *Runtime) handleAppletMethodTrap(
 				if timer.remaining > 0 {
 					timer.remaining -= min(timer.remaining, time.Millisecond)
 				}
-				if timer.function == function && timer.context == context {
+				if timer.socket == 0 && timer.function == function && timer.context == context {
 					if timer.remaining > 0 {
 						remaining = uint32(timer.remaining / time.Millisecond)
 					}
@@ -2300,6 +2292,7 @@ func (r *Runtime) RunCallbacks(ctx context.Context, elapsed time.Duration) error
 		}
 		r.clock += elapsed
 	}
+	r.pollKTFSocket()
 	soundNotifications, err := r.collectSoundNotifications()
 	if err != nil {
 		return err
@@ -2369,6 +2362,9 @@ func (r *Runtime) RunCallbacks(ctx context.Context, elapsed time.Duration) error
 	posted := append([]brewPostedEvent(nil), r.postedEvents...)
 	r.postedEvents = r.postedEvents[:0]
 	for index, event := range posted {
+		if event.socket != nil && event.socket.closed {
+			continue
+		}
 		if event.classID != 0 && event.classID != r.activeClassID {
 			continue
 		}
@@ -2384,9 +2380,9 @@ func (r *Runtime) RunCallbacks(ctx context.Context, elapsed time.Duration) error
 }
 
 func (r *Runtime) queueCallback(callback brewCallback) {
-	if r.coalesceIdenticalTimers {
+	if r.coalesceIdenticalTimers && callback.socket == 0 {
 		for _, existing := range r.timers {
-			if existing.function == callback.function && existing.context == callback.context && existing.remaining == callback.remaining {
+			if existing.socket == 0 && existing.function == callback.function && existing.context == callback.context && existing.remaining == callback.remaining {
 				return
 			}
 		}
