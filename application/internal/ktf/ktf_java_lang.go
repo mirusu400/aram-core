@@ -1320,9 +1320,17 @@ func (r *Runtime) handleTimerMethod(
 			if task == nil || task.timerOwner != timer {
 				continue
 			}
-			task.Done = true
 			delete(r.javaTimerTasks, instance)
 			r.javaTimerTaskStates[instance] = ktfJavaTimerCancelled
+			if task == r.activeTask {
+				// The task cancelling its own timer is in the middle of
+				// run(). Cancelling stops it being scheduled again; the run
+				// in progress finishes, as it does on a handset. Marking it
+				// done here dropped the rest of run() at its next yield.
+				cancelled++
+				continue
+			}
+			task.Done = true
 			// Same lifecycle as any other task exit: a sibling started off
 			// this one must stop waiting, and this task's pointer must not
 			// stay keyed in the deferred-paint maps once its task-table slot
@@ -1357,11 +1365,14 @@ func (r *Runtime) handleTimerMethod(
 			result = 1
 		}
 		if task := r.javaTimerTasks[instance]; task != nil {
-			task.Done = true
 			delete(r.javaTimerTasks, instance)
-			r.releaseStartedThreads(task, "timer-cancel")
-			if err := r.releaseDeferredCardPaints(ctx, task); err != nil {
-				return 0, err
+			// A task cancelling itself from run() finishes that run.
+			if task != r.activeTask {
+				task.Done = true
+				r.releaseStartedThreads(task, "timer-cancel")
+				if err := r.releaseDeferredCardPaints(ctx, task); err != nil {
+					return 0, err
+				}
 			}
 		}
 		r.dropPendingJavaTimers(func(call ktfPendingJavaCall) bool {

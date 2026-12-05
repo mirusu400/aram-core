@@ -1969,6 +1969,53 @@ func TestKTFJavaTimerTaskCancelStopsDelayedCallback(t *testing.T) {
 	}
 }
 
+// A periodic TimerTask that cancels itself, or its Timer, from inside run()
+// finishes that run and is not scheduled again. Marking the running task done
+// dropped whatever run() still had to do at its next yield (issue #670).
+func TestKTFJavaTimerTaskCancellingItselfFinishesItsRun(t *testing.T) {
+	for _, viaTimer := range []bool{false, true} {
+		runtime := newScratchKTFRuntime(t)
+		classAddress := ensureClass(t, runtime, "test/TimerCallback")
+		class := inspectClass(t, runtime, classAddress)
+		runMethod, err := runtime.addHostJavaMethod(class, "run", "()V")
+		check(t, err)
+		check(t, runtime.WriteU32(runMethod, ImageBase|1))
+		callback, err := runtime.NewJavaInstanceForClass(class)
+		check(t, err)
+		timer := newHostObject(t, runtime, "java/util/Timer")
+		parameters := allocWords(t, runtime, 6)
+		check(t, runtime.writeWords(parameters, []uint32{timer, callback, 50, 0, 50, 0}))
+		runtime.NativeParameterBase = parameters
+		runtime.DeferThreads = true
+		runtime.TickMS = 1_000
+		_, err = runtime.handleTimerMethod(context.Background(), "schedule", "(Ljava/util/TimerTask;JJ)V")
+		check(t, err)
+		running := runtime.javaTimerTasks[callback]
+		if running == nil {
+			t.Fatal("periodic TimerTask was not queued")
+		}
+		runtime.activeTask = running
+		if viaTimer {
+			_, err = runtime.handleTimerMethod(context.Background(), "cancel", "()V")
+		} else {
+			check(t, runtime.WriteU32(parameters, callback))
+			_, err = runtime.handleTimerMethod(context.Background(), "cancel", "()Z")
+		}
+		check(t, err)
+		if running.Done {
+			t.Fatalf("viaTimer=%v: the running task was marked done by its own cancel", viaTimer)
+		}
+		if runtime.javaTimerTasks[callback] != nil || runtime.javaTimerTaskStates[callback] != ktfJavaTimerCancelled {
+			t.Fatalf("viaTimer=%v: cancelled task is still scheduled", viaTimer)
+		}
+		runtime.activeTask = nil
+		check(t, runtime.completeJavaTimerTask(running))
+		if runtime.javaTimerTasks[callback] != nil || len(runtime.PendingJavaCalls) != 0 {
+			t.Fatalf("viaTimer=%v: a cancelled periodic task was scheduled again", viaTimer)
+		}
+	}
+}
+
 func TestKTFJavaTimerSchedulesDatesAndStaysCancelled(t *testing.T) {
 	runtime := newScratchKTFRuntime(t)
 	runtime.JvmContext = allocWords(t, runtime, 3+128)
