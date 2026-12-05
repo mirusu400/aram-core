@@ -191,6 +191,7 @@ func (r *Runtime) collectJavaHeap() int {
 	}
 	r.markHostRoots(mark, skip)
 	r.markRegionRoots(mark, lookup.lower, lookup.upper)
+	r.markSoundingClips(mark)
 
 	// Transitive closure: a marked block's own words are references too.
 	scratch := make([]byte, 0, 4096)
@@ -228,6 +229,18 @@ func (r *Runtime) collectJavaHeap() int {
 	seenWeak := make(map[weakEntry]bool)
 	for {
 		progress := false
+		// A Thread started on a Runnable runs as a task on the Runnable. While
+		// the Runnable is alive its Thread is too, whether or not the title
+		// kept a reference: Thread.currentThread() is found through this
+		// entry.
+		for thread, target := range r.ThreadTargets {
+			if target == 0 || dead(target) || !dead(thread) {
+				continue
+			}
+			mark(thread)
+			progress = true
+		}
+		drainPending()
 		for _, table := range weak {
 			iterator := table.MapRange()
 			for iterator.Next() {
@@ -254,6 +267,7 @@ func (r *Runtime) collectJavaHeap() int {
 	// is what lets the block go, and it keeps the host-side table from growing
 	// for as long as the title runs.
 	r.releaseUnreachableJavaImageServices(dead)
+	r.releaseUnreachableJavaHandles(dead)
 	pruned := 0
 	for _, table := range weak {
 		for _, key := range table.MapKeys() {
@@ -565,6 +579,18 @@ func (r *Runtime) weakTables() []reflect.Value {
 		r.outputTargets,
 		r.fileStreamTargets,
 		r.paintInitializedCards,
+		// These own a runtime service or name a file or database. An entry
+		// for an object nothing can reach is unusable, and
+		// releaseUnreachableJavaHandles closes its service before the entry
+		// goes. A clip that is sounding and a thread whose Runnable is alive
+		// are kept by the collector's own marks.
+		r.socketServices,
+		r.files,
+		r.fileServices,
+		r.clips,
+		r.clipServices,
+		r.databases,
+		r.ThreadTargets,
 	}
 	candidates = append(candidates, r.gcExtraWeakTables...)
 	tables := make([]reflect.Value, 0, len(candidates))
