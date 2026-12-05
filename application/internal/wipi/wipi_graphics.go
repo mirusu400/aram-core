@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/mirusu400/aram-core/application/internal/guest"
+	"github.com/mirusu400/aram-core/internal/linewalk"
 	shared "github.com/mirusu400/aram-core/runtime"
 )
 
@@ -1002,21 +1003,22 @@ func (r *Runtime) drawLine(handle uint32, x1, y1, x2, y2 int, context uint32) er
 		return err
 	}
 	// Only the stretch of the line that can land on the framebuffer is walked.
-	walk, visible := newLineWalk(
+	walk, visible := linewalk.New(
 		int64(x1), int64(y1), int64(x2), int64(y2),
 		int64(-graphicsContext.offsetX), int64(fb.Width-1-graphicsContext.offsetX),
 		int64(-graphicsContext.offsetY), int64(fb.Height-1-graphicsContext.offsetY),
+		false,
 	)
 	if !visible {
 		return nil
 	}
 	for {
-		if graphicsContext.style == 0 || walk.index&1 == 0 {
-			if err := r.putPixelDecoded(fb, int(walk.x), int(walk.y), &graphicsContext, nil, 0xff); err != nil {
+		if graphicsContext.style == 0 || walk.Index&1 == 0 {
+			if err := r.putPixelDecoded(fb, int(walk.X), int(walk.Y), &graphicsContext, nil, 0xff); err != nil {
 				return err
 			}
 		}
-		if !walk.next() {
+		if !walk.Next() {
 			return nil
 		}
 	}

@@ -1,4 +1,4 @@
-package wipi
+package linewalk
 
 import (
 	"math/rand"
@@ -11,9 +11,9 @@ type linePixel struct {
 	index uint64
 }
 
-// referenceLine is drawLine's original loop: every pixel from one endpoint to
+// referenceLine is the original drawing loop: every pixel from one endpoint to
 // the other, keeping those inside the rectangle.
-func referenceLine(x1, y1, x2, y2, minX, maxX, minY, maxY int64) []linePixel {
+func referenceLine(x1, y1, x2, y2, minX, maxX, minY, maxY int64, strict bool) []linePixel {
 	abs := func(value int64) int64 {
 		if value < 0 {
 			return -value
@@ -40,28 +40,32 @@ func referenceLine(x1, y1, x2, y2, minX, maxX, minY, maxY int64) []linePixel {
 			return pixels
 		}
 		twice := difference * 2
-		if twice >= dy {
+		stepX, stepY := twice >= dy, twice <= dx
+		if strict {
+			stepX, stepY = twice > dy, twice < dx
+		}
+		if stepX {
 			difference += dy
 			x1 += sx
 		}
-		if twice <= dx {
+		if stepY {
 			difference += dx
 			y1 += sy
 		}
 	}
 }
 
-func walkedLine(x1, y1, x2, y2, minX, maxX, minY, maxY int64) []linePixel {
-	walk, visible := newLineWalk(x1, y1, x2, y2, minX, maxX, minY, maxY)
+func walkedLine(x1, y1, x2, y2, minX, maxX, minY, maxY int64, strict bool) []linePixel {
+	walk, visible := New(x1, y1, x2, y2, minX, maxX, minY, maxY, strict)
 	if !visible {
 		return nil
 	}
 	var pixels []linePixel
 	for {
-		if walk.x >= minX && walk.x <= maxX && walk.y >= minY && walk.y <= maxY {
-			pixels = append(pixels, linePixel{walk.x, walk.y, walk.index})
+		if walk.X >= minX && walk.X <= maxX && walk.Y >= minY && walk.Y <= maxY {
+			pixels = append(pixels, linePixel{walk.X, walk.Y, walk.Index})
 		}
-		if !walk.next() {
+		if !walk.Next() {
 			return pixels
 		}
 	}
@@ -88,10 +92,12 @@ func TestLineWalkMatchesFullBresenham(t *testing.T) {
 			for x2 := int64(-7); x2 <= 7; x2++ {
 				for y2 := int64(-7); y2 <= 7; y2++ {
 					for _, r := range rectangles {
-						want := referenceLine(x1, y1, x2, y2, r[0], r[1], r[2], r[3])
-						got := walkedLine(x1, y1, x2, y2, r[0], r[1], r[2], r[3])
-						if !sameLine(got, want) {
-							t.Fatalf("line (%d,%d)-(%d,%d) in %v: got %v, want %v", x1, y1, x2, y2, r, got, want)
+						for _, strict := range []bool{false, true} {
+							want := referenceLine(x1, y1, x2, y2, r[0], r[1], r[2], r[3], strict)
+							got := walkedLine(x1, y1, x2, y2, r[0], r[1], r[2], r[3], strict)
+							if !sameLine(got, want) {
+								t.Fatalf("line (%d,%d)-(%d,%d) in %v strict=%v: got %v, want %v", x1, y1, x2, y2, r, strict, got, want)
+							}
 						}
 					}
 				}
@@ -104,10 +110,11 @@ func TestLineWalkMatchesFullBresenham(t *testing.T) {
 		x1, y1, x2, y2 := coordinate(), coordinate(), coordinate(), coordinate()
 		minX, minY := random.Int63n(600)-300, random.Int63n(600)-300
 		maxX, maxY := minX+random.Int63n(320), minY+random.Int63n(320)
-		want := referenceLine(x1, y1, x2, y2, minX, maxX, minY, maxY)
-		got := walkedLine(x1, y1, x2, y2, minX, maxX, minY, maxY)
+		strict := round%2 == 1
+		want := referenceLine(x1, y1, x2, y2, minX, maxX, minY, maxY, strict)
+		got := walkedLine(x1, y1, x2, y2, minX, maxX, minY, maxY, strict)
 		if !sameLine(got, want) {
-			t.Fatalf("long line (%d,%d)-(%d,%d): %d pixels, want %d", x1, y1, x2, y2, len(got), len(want))
+			t.Fatalf("long line (%d,%d)-(%d,%d) strict=%v: %d pixels, want %d", x1, y1, x2, y2, strict, len(got), len(want))
 		}
 	}
 }
@@ -120,7 +127,7 @@ func TestLineWalkBoundsWorkForExtremeCoordinates(t *testing.T) {
 		{low, low, high, high}, {high, low, low, high}, {low, 5, high, 6},
 		{7, low, 8, high}, {low, low, low, low}, {high, 0, low, 239},
 	} {
-		pixels := walkedLine(line[0], line[1], line[2], line[3], 0, 239, 0, 319)
+		pixels := walkedLine(line[0], line[1], line[2], line[3], 0, 239, 0, 319, false)
 		if len(pixels) > 240+320 {
 			t.Fatalf("line %v produced %d pixels inside a 240x320 screen", line, len(pixels))
 		}
@@ -129,7 +136,7 @@ func TestLineWalkBoundsWorkForExtremeCoordinates(t *testing.T) {
 		t.Fatalf("extreme lines took %v", elapsed)
 	}
 	// The diagonal passes through the origin, one pixel per step.
-	diagonal := walkedLine(low, low, high, high, 0, 239, 0, 319)
+	diagonal := walkedLine(low, low, high, high, 0, 239, 0, 319, false)
 	if len(diagonal) != 240 || diagonal[0] != (linePixel{0, 0, 1 << 31}) || diagonal[239].y != 239 {
 		t.Fatalf("diagonal = %d pixels starting %v", len(diagonal), diagonal[:1])
 	}

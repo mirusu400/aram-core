@@ -6,6 +6,7 @@ import (
 	"image/color"
 	"image/draw"
 
+	"github.com/mirusu400/aram-core/internal/linewalk"
 	"github.com/mirusu400/aram-core/loader/gnex"
 	shared "github.com/mirusu400/aram-core/runtime"
 )
@@ -143,39 +144,25 @@ func (d *Display) roundRect(x1, y1, x2, y2, radius int32, fill color.RGBA, fille
 	}
 }
 
+// DrawLine draws only the stretch of the line that can land inside the clip.
+// Stepping every pixel between the endpoints let one garbage coordinate keep
+// the emulator busy for billions of steps (issue #674).
 func (d *Display) DrawLine(x1, y1, x2, y2 int32, fill color.RGBA) {
-	dx := x2 - x1
-	if dx < 0 {
-		dx = -dx
+	walk, visible := linewalk.New(
+		int64(x1), int64(y1), int64(x2), int64(y2),
+		int64(d.clip.Min.X), int64(d.clip.Max.X-1),
+		int64(d.clip.Min.Y), int64(d.clip.Max.Y-1),
+		true,
+	)
+	if !visible {
+		return
 	}
-	sx := int32(1)
-	if x1 > x2 {
-		sx = -1
-	}
-	dy := y2 - y1
-	if dy < 0 {
-		dy = -dy
-	}
-	sy := int32(1)
-	if y1 > y2 {
-		sy = -1
-	}
-	err := dx - dy
 	for {
-		if image.Pt(int(x1), int(y1)).In(d.clip) {
-			d.working.SetRGBA(int(x1), int(y1), fill)
+		if image.Pt(int(walk.X), int(walk.Y)).In(d.clip) {
+			d.working.SetRGBA(int(walk.X), int(walk.Y), fill)
 		}
-		if x1 == x2 && y1 == y2 {
-			break
-		}
-		twice := 2 * err
-		if twice > -dy {
-			err -= dy
-			x1 += sx
-		}
-		if twice < dx {
-			err += dx
-			y1 += sy
+		if !walk.Next() {
+			return
 		}
 	}
 }
