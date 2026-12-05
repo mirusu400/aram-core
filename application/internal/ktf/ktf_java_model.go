@@ -421,7 +421,7 @@ func ktfAlloc(_ context.Context, runtime *Runtime) (uint32, error) {
 	if err != nil {
 		return 0, err
 	}
-	address, err := runtime.Heap.Allocate(size, false)
+	address, err := runtime.allocateJavaHeapBytes(size, false)
 	if err != nil {
 		return 0, err
 	}

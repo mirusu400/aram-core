@@ -434,14 +434,18 @@ func (r *Runtime) createWIPICFramebuffer(
 	if pixelBytes+8 > uint64(^uint32(0)) {
 		return 0, errors.New("KTF WIPI-C framebuffer size overflows")
 	}
-	pixelHeader, err := r.Heap.Allocate(uint32(pixelBytes)+8, true)
+	pixelHeader, err := r.allocateJavaHeapBytes(uint32(pixelBytes)+8, true)
 	if err != nil || pixelHeader == 0 {
 		return 0, err
 	}
+	// Each later allocation can collect, and until the framebuffer is
+	// registered nothing but these locals names the earlier blocks.
+	defer r.pinJavaConstruction(pixelHeader)()
 	pixelObject, err := r.AllocateWords(1)
 	if err != nil {
 		return 0, err
 	}
+	defer r.pinJavaConstruction(pixelObject)()
 	if err := r.WriteU32(pixelObject, pixelHeader); err != nil {
 		return 0, err
 	}
@@ -449,6 +453,7 @@ func (r *Runtime) createWIPICFramebuffer(
 	if err != nil {
 		return 0, err
 	}
+	defer r.pinJavaConstruction(body)()
 	// The first nested surface is sufficient for the metrics read directly by
 	// Clets. Point it back to this body so +0x08..+0x18 have one canonical
 	// representation. body+0x18 is the handset's nested pixel-array object.

@@ -247,7 +247,9 @@ func (r *Runtime) allocateWIPICMemory(size uint32, clear bool) (uint32, error) {
 	if size > ^uint32(0)-8 {
 		return 0, errors.New("KTF kernel allocation size overflows")
 	}
-	base, err := r.Heap.Allocate(size+8, clear)
+	// A heap full of Java garbage is not a full heap: collect before telling
+	// the title there is no memory.
+	base, err := r.allocateJavaHeapBytes(size+8, clear)
 	if err != nil || base == 0 {
 		r.tracef(
 			"wipic_memory_alloc_failed:size=%d:clear=%t:error=%v",
@@ -257,6 +259,8 @@ func (r *Runtime) allocateWIPICMemory(size uint32, clear bool) (uint32, error) {
 		)
 		return 0, err
 	}
+	// The ID block below can collect too, and nothing names base yet.
+	defer r.pinJavaConstruction(base)()
 	data := base + 8
 	memoryID, err := r.AllocateWords(2)
 	if err != nil {
@@ -583,10 +587,14 @@ func ktfIncrementalMemoryFree(
 		)
 	}
 	if address != 0 && !heap.Release(address) {
-		return 0, fmt.Errorf(
-			"KTF user-memory address 0x%08x is not allocated",
+		// Freeing a block twice is the title's bug, and one the handset's
+		// allocator survives. Ending the session for it is not ours to do.
+		runtime.tracef(
+			"mx_user_mem_free_unallocated:base=0x%08x:address=0x%08x",
+			base,
 			address,
 		)
+		return 0, nil
 	}
 	runtime.tracef(
 		"mx_user_mem_free:base=0x%08x:address=0x%08x",
@@ -599,6 +607,16 @@ func ktfIncrementalMemoryFree(
 // releaseWIPICMemory releases both levels of a kernel memory ID. Legacy
 // direct bridge allocations retain the single-allocation release behavior.
 func (r *Runtime) releaseWIPICMemory(memoryID uint32) {
+	// A title may free a clip handle with MC_knlFree instead of destroying
+	// the clip. The clip goes with its memory: left behind it held one of the
+	// 256 media services for good, and answered for whatever was allocated at
+	// this address next.
+	if _, clip := r.wipicMediaClips[memoryID]; clip {
+		if serviceID := r.wipicMediaServices[memoryID]; serviceID != 0 && r.Services != nil {
+			_ = r.Services.Media.DestroyClip(r.ServiceOwner, serviceID, r.Services.Events)
+		}
+		r.forgetWIPICMediaClip(memoryID)
+	}
 	if allocation, ok := r.wipicMemory[memoryID]; ok {
 		// An explicit guest free can precede image destruction. Detach every
 		// owner before the same numeric ID can name another allocation.

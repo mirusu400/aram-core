@@ -47,3 +47,25 @@ func TestKTFClosedDataBaseThrowsDataBaseException(t *testing.T) {
 		t.Fatalf("closed DataBase error = %v", err)
 	}
 }
+
+// Freeing a clip handle with MC_knlFree releases the clip with it.
+func TestKTFKernelFreeOfClipHandleReleasesTheClip(t *testing.T) {
+	r := newTestRuntime(t)
+	for round := 0; round < 600; round++ {
+		handle, err := r.AllocateWords(24)
+		check(t, err)
+		serviceID, err := r.Services.Media.CreateClip(r.ServiceOwner, "audio/x-smaf", 4096)
+		if err != nil {
+			t.Fatalf("clip %d: %v", round, err)
+		}
+		r.wipicMediaClips[handle] = &ktfWIPICMediaClip{mediaType: "audio/x-smaf", capacity: 4096, volume: 100}
+		r.wipicMediaServices[handle] = serviceID
+		setKTFWIPICCallArguments(t, r, []uint32{handle})
+		if _, err := ktfKernelFree(context.Background(), r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(r.wipicMediaClips) != 0 || len(r.wipicMediaServices) != 0 {
+		t.Fatal("freed clip handles kept their clips")
+	}
+}

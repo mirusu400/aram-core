@@ -373,20 +373,25 @@ func ktfWIPICMediaDestroy(
 	); err != nil {
 		return ktfWIPICErrorInvalid, nil
 	}
-	delete(runtime.wipicMediaClips, handle)
-	delete(runtime.wipicMediaServices, handle)
-	// The handle's memory is about to be free for reuse. A completion still
-	// queued for this clip would otherwise be delivered to whichever clip is
-	// created at the same address next.
-	kept := runtime.pendingMediaCallbacks[:0]
-	for _, pending := range runtime.pendingMediaCallbacks {
+	runtime.forgetWIPICMediaClip(handle)
+	runtime.releaseWIPICMemory(handle)
+	return 0, nil
+}
+
+// forgetWIPICMediaClip drops a clip's registry entries once its service is
+// gone. The handle's memory is about to be free for reuse, so a completion
+// still queued for this clip would otherwise be delivered to whichever clip is
+// created at the same address next.
+func (r *Runtime) forgetWIPICMediaClip(handle uint32) {
+	delete(r.wipicMediaClips, handle)
+	delete(r.wipicMediaServices, handle)
+	kept := r.pendingMediaCallbacks[:0]
+	for _, pending := range r.pendingMediaCallbacks {
 		if pending.handle != handle {
 			kept = append(kept, pending)
 		}
 	}
-	runtime.pendingMediaCallbacks = kept
-	runtime.releaseWIPICMemory(handle)
-	return 0, nil
+	r.pendingMediaCallbacks = kept
 }
 
 func ktfWIPICMediaPutData(

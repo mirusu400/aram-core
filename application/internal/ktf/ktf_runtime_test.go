@@ -5287,6 +5287,13 @@ func TestKTFWIPICKernelGetDLLInterfaceRegistersUserMemory(t *testing.T) {
 	if _, ok := runtime.incrementalHeaps[regionBase].Allocations[allocation]; ok {
 		t.Fatalf("freed MXUserMem allocation 0x%08x remains registered", allocation)
 	}
+	// Freeing the same block again is the title's bug; it must not end the
+	// session (issue #670).
+	check(t, runtime.CPU.WriteRegister(cpu.RegisterR0, regionBase))
+	check(t, runtime.CPU.WriteRegister(cpu.RegisterR1, allocation))
+	if value, err := free.handler(context.Background(), runtime); err != nil || value != 0 {
+		t.Fatalf("second MXUserMem free = 0x%08x, %v", value, err)
+	}
 }
 
 // Issue #71, 액션히어로3D: the title never calls MXUserMem free. It allocates a
