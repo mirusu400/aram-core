@@ -204,6 +204,15 @@ func (r *Runtime) FinishServiceExecution(
 		return err
 	}
 	if adapter.Lifecycle == shared.LifecycleRunning {
+		// One synchronous guest call - a Clet initializer, a Card's paint() -
+		// may run for longer than the adapter's frame budget; the CPU run that
+		// carried it had its own, larger bound and has already finished
+		// within it. The frame's account is charged what it has left. Charging
+		// the whole call refused it here, and faulted a machine whose guest
+		// code had just returned normally.
+		if remaining := adapter.RunBudget - adapter.BudgetUsed; instructions > remaining {
+			instructions = remaining
+		}
 		if err := r.Services.Coordinator.Consume(
 			r.ServiceOwner,
 			instructions,
