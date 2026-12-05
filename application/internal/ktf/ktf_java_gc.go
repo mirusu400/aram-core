@@ -591,6 +591,17 @@ func (r *Runtime) weakTables() []reflect.Value {
 		r.clipServices,
 		r.databases,
 		r.ThreadTargets,
+		// What the toolkit knows about a component belongs to that
+		// component. A container on screen is reached from the card stack,
+		// its children through lwcChildren and their state through
+		// lwcComponents, so everything shown stays; as roots these kept
+		// every component a title ever built, and each listener, image and
+		// string its state named (issue #661).
+		r.lwcComponents,
+		r.lwcChildren,
+		r.lwcEventData,
+		r.lwcMaxLengths,
+		r.listeners,
 	}
 	candidates = append(candidates, r.gcExtraWeakTables...)
 	tables := make([]reflect.Value, 0, len(candidates))
