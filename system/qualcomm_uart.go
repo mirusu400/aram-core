@@ -524,10 +524,20 @@ func (d *QualcommBootControl) writeLegacyUARTT0(
 	d.legacyUARTT0TransmitBuffers[controller] = frame
 }
 
+// maxLegacyUARTReceiveQueue bounds one controller's undrained receive bytes.
+const maxLegacyUARTReceiveQueue = 64 << 10
+
 func (d *QualcommBootControl) refreshLegacyUARTInterrupt(controller uint32) error {
 	receive, configured := d.legacyUARTReceiveProfile(controller)
 	if !configured {
 		return nil
+	}
+	if queue := d.legacyUARTReceiveQueues[controller]; len(queue) > maxLegacyUARTReceiveQueue {
+		// Firmware that transmits without ever reading the receiver would
+		// otherwise grow the echo queue for as long as it runs. Far past
+		// what any modelled peripheral queues, the oldest bytes are lost, as
+		// an overrun loses them.
+		d.legacyUARTReceiveQueues[controller] = append([]byte(nil), queue[len(queue)-maxLegacyUARTReceiveQueue:]...)
 	}
 	raw := d.legacyUARTRawInterruptStatus(controller)
 	if len(d.legacyUARTReceiveQueues[controller]) == 0 {
