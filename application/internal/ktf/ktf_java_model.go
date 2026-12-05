@@ -370,6 +370,11 @@ func (r *Runtime) RegisterHostCall(name string, handler ktfHostHandler) uint32 {
 	return address | 1
 }
 
+// errKTFGuestHeapExhausted marks an allocation the heap could not serve even
+// after a collection. A WIPI-C entry point that can answer "no memory"
+// tests for it; anywhere else it is the fault it always was.
+var errKTFGuestHeapExhausted = errors.New("KTF guest heap exhausted")
+
 func (r *Runtime) AllocateWords(count uint32) (uint32, error) {
 	if count > ^uint32(0)/4 {
 		return 0, errors.New("KTF allocation word count overflows")
@@ -379,7 +384,7 @@ func (r *Runtime) AllocateWords(count uint32) (uint32, error) {
 		return 0, err
 	}
 	if address == 0 {
-		return 0, fmt.Errorf("KTF guest heap exhausted allocating %d words", count)
+		return 0, fmt.Errorf("%w allocating %d words", errKTFGuestHeapExhausted, count)
 	}
 	return address, nil
 }
@@ -397,7 +402,7 @@ func (r *Runtime) allocateBytes(data []byte, terminate bool) (uint32, error) {
 		return 0, err
 	}
 	if address == 0 {
-		return 0, fmt.Errorf("KTF guest heap exhausted allocating %d bytes", size)
+		return 0, fmt.Errorf("%w allocating %d bytes", errKTFGuestHeapExhausted, size)
 	}
 	if err := r.CPU.WriteMemory(address, data); err != nil {
 		return 0, err

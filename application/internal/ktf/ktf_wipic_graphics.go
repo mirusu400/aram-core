@@ -142,44 +142,71 @@ func ktfWIPICGraphicsCreateImage(
 		_ = runtime.Services.Assets.Release(runtime.ServiceOwner, assetID)
 		return ^uint32(15), nil
 	}
-	framebufferObject, err := runtime.createWIPICFramebuffer(
+	// Every way out before the image is registered gives the decoded asset
+	// back, and a heap with no room left is answered as the handset answers
+	// it: a title that tests for the code and frees something can go on.
+	var framebufferObject uint32
+	fail := func(err error) (uint32, error) {
+		_ = runtime.Services.Assets.Release(runtime.ServiceOwner, assetID)
+		if framebuffer := runtime.wipicFramebuffers[framebufferObject]; framebuffer != nil {
+			if serviceID := runtime.wipicSurfaceServices[framebuffer.object]; serviceID != 0 {
+				_ = runtime.Services.Graphics.DestroySurface(runtime.ServiceOwner, serviceID)
+				delete(runtime.wipicSurfaceServices, framebuffer.object)
+			}
+			runtime.Heap.Release(framebuffer.pixelHeader)
+			runtime.Heap.Release(framebuffer.pixelObject)
+			runtime.Heap.Release(framebuffer.body)
+			runtime.Heap.Release(framebuffer.object)
+			delete(runtime.wipicFramebuffers, framebuffer.object)
+		}
+		if errors.Is(err, errKTFGuestHeapExhausted) {
+			return guest.WIPIReturnCode(guest.WIPINoMemory), nil
+		}
+		return 0, err
+	}
+	framebufferObject, err = runtime.createWIPICFramebuffer(
 		width,
 		height,
 		false,
 	)
-	if err != nil {
-		_ = runtime.Services.Assets.Release(runtime.ServiceOwner, assetID)
-		return 0, err
+	if err == nil && framebufferObject == 0 {
+		err = errKTFGuestHeapExhausted
 	}
+	if err != nil {
+		return fail(err)
+	}
+	// The allocations below can collect, and until the image is registered
+	// only these locals name the blocks made so far.
+	defer runtime.pinJavaConstruction(framebufferObject)()
 	alpha, err := runtime.paintWIPICImageFrame(
 		framebufferObject,
 		asset.Frames[0].Surface,
 	)
 	if err != nil {
-		_ = runtime.Services.Assets.Release(runtime.ServiceOwner, assetID)
-		return 0, err
+		return fail(err)
 	}
 	// KTF's provider-private MC_GrpImage is a pointer wrapper around an image
 	// body. Native Clets dereference the wrapper, then read the framebuffer at
 	// body+0x08 and the optional mask framebuffer at body+0x0c.
 	body, err := runtime.AllocateWords(4)
 	if err != nil {
-		return 0, err
+		return fail(err)
 	}
+	defer runtime.pinJavaConstruction(body)()
 	if err := runtime.writeWords(body, []uint32{
 		0,
 		0,
 		framebufferObject,
 		0,
 	}); err != nil {
-		return 0, err
+		return fail(err)
 	}
 	object, err := runtime.AllocateWords(1)
 	if err != nil {
-		return 0, err
+		return fail(err)
 	}
 	if err := runtime.WriteU32(object, body); err != nil {
-		return 0, err
+		return fail(err)
 	}
 	runtime.wipicImages[object] = &ktfWIPICImage{
 		object:      object,
