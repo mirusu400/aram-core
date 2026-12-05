@@ -103,3 +103,28 @@ func TestQualcommIndirectRegisterBusRejectsInvalidAccess(t *testing.T) {
 		t.Fatalf("invalid write error = %v", err)
 	}
 }
+
+// A guest loop that walks the selected address must not grow the register
+// map without limit (issue #676).
+func TestQualcommIndirectRegisterBusBoundsRememberedWords(t *testing.T) {
+	device, err := NewQualcommIndirectRegisterBus()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index := uint32(0); index < maxQualcommIndirectRegisterWords+100; index++ {
+		selectQualcommIndirectRegister(t, device, 0x30000000+index*4)
+		if err := device.Write(12, Width32, index+1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(device.words) != maxQualcommIndirectRegisterWords {
+		t.Fatalf("bus remembers %d registers", len(device.words))
+	}
+	selectQualcommIndirectRegister(t, device, 0x30000000)
+	if err := device.Write(12, Width32, 0xabcd); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := device.Read(12, Width32); err != nil || got != 0xabcd {
+		t.Fatalf("a known register stopped taking writes at the bound: %#x, %v", got, err)
+	}
+}

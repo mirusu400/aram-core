@@ -72,6 +72,23 @@ func (d *QualcommIndirectRegisterBus) Read(offset uint32, width Width) (uint32, 
 	}
 }
 
+// maxQualcommIndirectRegisterWords bounds the registers the bus remembers.
+// Firmware addresses a few dozen; the selected address is any 32-bit value
+// the guest writes, so without a bound a runaway loop walking it grew this
+// map, and every snapshot of it, without limit.
+const maxQualcommIndirectRegisterWords = 1 << 16
+
+// canStore reports whether a write to address may be kept: the register is
+// already known, or there is still room for a new one. A write past the
+// bound is dropped and the register reads back as zero, as an unbacked
+// address does.
+func (d *QualcommIndirectRegisterBus) canStore(address uint32) bool {
+	if _, known := d.words[address]; known {
+		return true
+	}
+	return len(d.words) < maxQualcommIndirectRegisterWords
+}
+
 func (d *QualcommIndirectRegisterBus) Write(offset uint32, width Width, value uint32) error {
 	switch {
 	case offset == 0 && width == Width16:
@@ -85,13 +102,16 @@ func (d *QualcommIndirectRegisterBus) Write(offset uint32, width Width, value ui
 		return nil
 	case offset == 12 && width == Width32:
 		address := d.selectedAddress()
-		if _, status := d.statusWords[address]; !status {
+		if _, status := d.statusWords[address]; !status && d.canStore(address) {
 			d.words[address] = value
 		}
 		return nil
 	case (offset == 12 || offset == 14) && width == Width16:
 		address := d.selectedAddress()
 		if _, status := d.statusWords[address]; status {
+			return nil
+		}
+		if !d.canStore(address) {
 			return nil
 		}
 		shift := (offset - 12) * 8
