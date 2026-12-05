@@ -36,11 +36,14 @@ func (s *Services) WriteSocketRequest(owner OwnerID, id ServiceID, data []byte) 
 		return 0, err
 	}
 	before := *socket
-	n, err := s.Network.SocketWrite(owner, id, data)
+	kind := localServerKind(socket.host, socket.port, socket.socketType)
+	// No local endpoint will consume these bytes. A host that carries them
+	// elsewhere takes them with ConsumeSocketWritten as they arrive; otherwise
+	// the newest are kept and the connection stays writable (issue #664).
+	n, err := s.Network.socketWrite(owner, id, data, kind == "")
 	if err != nil {
 		return 0, err
 	}
-	kind := localServerKind(socket.host, socket.port, socket.socketType)
 	if kind == "" {
 		return n, nil
 	}

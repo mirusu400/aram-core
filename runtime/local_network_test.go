@@ -243,3 +243,41 @@ func TestLocalServerDropsServedRequestBytes(t *testing.T) {
 		t.Fatalf("split request response = %x", got)
 	}
 }
+
+// A connection nothing answers, and a serial port, keep only the newest bytes
+// the title wrote. Writing past the buffer limit used to fail for the rest of
+// the session (issue #664).
+func TestUnansweredWritesKeepTheNewestBytes(t *testing.T) {
+	config := Config{}
+	config.Limits = DefaultLimits()
+	config.Limits.Network.MaxBufferBytes = 64
+	s, err := NewServices(config)
+	check(t, err)
+	socket := localSocket(t, s, "198.51.100.7", 4000)
+	serial, err := s.Network.OpenSerial(1, 0)
+	check(t, err)
+	for round := 0; round < 100; round++ {
+		packet := bytes.Repeat([]byte{byte(round)}, 10)
+		if _, err := s.WriteSocketRequest(1, socket, packet); err != nil {
+			t.Fatalf("socket write %d: %v", round, err)
+		}
+		if _, err := s.Network.SerialWrite(1, serial, packet); err != nil {
+			t.Fatalf("serial write %d: %v", round, err)
+		}
+	}
+	written, err := s.Network.SocketWritten(1, socket)
+	check(t, err)
+	if len(written) > 64 || len(written) < 10 || !bytes.Equal(written[len(written)-10:], bytes.Repeat([]byte{99}, 10)) {
+		t.Fatalf("socket record after 100 writes = %d bytes ending %x", len(written), written[max(0, len(written)-10):])
+	}
+	// A single write larger than the whole buffer is still refused.
+	if _, err := s.WriteSocketRequest(1, socket, make([]byte, 65)); err == nil {
+		t.Fatal("a write larger than the buffer succeeded")
+	}
+	// The trimmed state saves and loads.
+	state, err := s.MarshalBinary()
+	check(t, err)
+	restored, err := NewServices(config)
+	check(t, err)
+	check(t, restored.UnmarshalBinary(state))
+}

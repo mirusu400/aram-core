@@ -295,6 +295,14 @@ func (n *Network) CompleteSocketConnect(
 }
 
 func (n *Network) SocketWrite(owner OwnerID, id ServiceID, data []byte) (int, error) {
+	return n.socketWrite(owner, id, data, false)
+}
+
+// socketWrite appends to a socket's written bytes. With keepNewest, a write
+// that would pass the buffer limit drops the oldest bytes instead of failing:
+// that is for a socket whose written bytes nothing is going to answer, where
+// the buffer is a record and not a queue.
+func (n *Network) socketWrite(owner OwnerID, id ServiceID, data []byte, keepNewest bool) (int, error) {
 	socket, err := n.socket(owner, id)
 	if err != nil {
 		return 0, err
@@ -302,11 +310,26 @@ func (n *Network) SocketWrite(owner OwnerID, id ServiceID, data []byte) (int, er
 	if socket.state != ConnectionConnected {
 		return 0, fmt.Errorf("%w: socket is not connected", ErrInvalidState)
 	}
+	if keepNewest {
+		socket.writeData = n.dropOldestFor(socket.writeData, len(data))
+	}
 	if err := n.checkAppend(uint64(len(socket.writeData)), uint64(len(data))); err != nil {
 		return 0, err
 	}
 	socket.writeData = append(socket.writeData, data...)
 	return len(data), nil
+}
+
+// dropOldestFor makes room in a record of written bytes for added more, by
+// forgetting the oldest. A write larger than the whole buffer is left for
+// checkAppend to refuse.
+func (n *Network) dropOldestFor(record []byte, added int) []byte {
+	limit := n.limits.MaxBufferBytes
+	if uint64(added) > limit || uint64(len(record)) <= limit-uint64(added) {
+		return record
+	}
+	excess := uint64(len(record)) - (limit - uint64(added))
+	return append([]byte(nil), record[excess:]...)
 }
 
 func (n *Network) SocketWritten(owner OwnerID, id ServiceID) ([]byte, error) {
@@ -595,6 +618,9 @@ func (n *Network) SerialWrite(owner OwnerID, id ServiceID, data []byte) (int, er
 	if err != nil {
 		return 0, err
 	}
+	// Nothing reads a serial port's written bytes back; they are a record of
+	// what the title sent, and a long session must not fill it (issue #664).
+	port.writeData = n.dropOldestFor(port.writeData, len(data))
 	if err := n.checkAppend(uint64(len(port.writeData)), uint64(len(data))); err != nil {
 		return 0, err
 	}
