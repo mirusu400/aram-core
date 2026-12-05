@@ -786,7 +786,18 @@ func (b *Backend) WriteMemory(address uint32, source []byte) error {
 	if b.mmuEnabled() {
 		return b.writeVirtual(address, source, cpu.PermissionWrite)
 	}
-	return b.copyIn(address, source, cpu.PermissionWrite)
+	if err := b.copyIn(address, source, cpu.PermissionWrite); err != nil {
+		return err
+	}
+	if b.systemBus != nil && len(source) != 0 {
+		// The host has no instruction cache to flush, as firmware does after
+		// writing code, and the bus fast paths in copyIn store the bytes
+		// without a word to the translation cache. A loader, debugger or
+		// cheat writing over code that had already been translated went on
+		// seeing the old code run.
+		b.smcInvalidate(address, uint32(len(source)), cpu.PermissionExecute)
+	}
+	return nil
 }
 
 func (b *Backend) ReadRegister(id uint32) (uint32, error) {
