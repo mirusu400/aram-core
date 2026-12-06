@@ -168,3 +168,18 @@ func javaElementClassName(element string) (string, bool) {
 	}
 	return "", false
 }
+
+// javaClassShaped reports whether address holds a class record: its first
+// word points at its own second word, in title classes and host-built ones
+// alike.
+func (r *Runtime) javaClassShaped(address uint32) bool {
+	if address == 0 {
+		return false
+	}
+	first, err := r.ReadU32(address)
+	if err != nil || first != address+4 {
+		return false
+	}
+	_, err = r.InspectJavaClass(address)
+	return err == nil
+}

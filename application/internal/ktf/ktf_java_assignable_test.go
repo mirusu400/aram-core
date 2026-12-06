@@ -1,6 +1,11 @@
 package ktf
 
-import "testing"
+import (
+	"context"
+	"testing"
+
+	"github.com/mirusu400/aram-core/cpu"
+)
 
 // declareJavaInterfaces marks a class as implementing the given interfaces,
 // the way a title's own class records do: descriptor word 4 points at the
@@ -97,5 +102,37 @@ func TestKTFJavaArrayAssignableComparesElements(t *testing.T) {
 		if got != test.want {
 			t.Errorf("%s <- %s: assignable = %t, want %t", test.target, test.source, got, test.want)
 		}
+	}
+}
+
+// Titles cast the stream of a bundled resource to ByteArrayInputStream. With
+// casts really checked, a plain InputStream there is a ClassCastException.
+func TestKTFResourceStreamIsAByteArrayInputStream(t *testing.T) {
+	r := newTestRuntime(t)
+	r.JvmContext = allocWords(t, r, 3+128)
+	r.Pkg.Resources = map[string][]byte{"data.bin": {1, 2, 3}}
+	object, err := r.javaClassObject(ensureClass(t, r, "java/lang/Object"))
+	check(t, err)
+	check(t, r.CPU.WriteRegister(cpu.RegisterR1, object))
+	check(t, r.CPU.WriteRegister(cpu.RegisterR2, newJavaString(t, r, "/data.bin")))
+	stream, err := r.handleClassMethod(
+		context.Background(),
+		"getResourceAsStream",
+		"(Ljava/lang/String;)Ljava/io/InputStream;",
+	)
+	check(t, err)
+	if stream == 0 {
+		t.Fatal("the bundled resource was not found")
+	}
+	class := readWords(t, r, stream, 2)[1]
+	for _, name := range []string{"java/io/ByteArrayInputStream", "java/io/InputStream"} {
+		assignable, err := r.javaClassAssignable(ensureClass(t, r, name), class)
+		check(t, err)
+		if !assignable {
+			t.Errorf("the resource stream is not a %s", name)
+		}
+	}
+	if r.inputStreams[stream] == nil || len(r.inputStreams[stream].data) != 3 {
+		t.Fatal("the resource stream lost its bytes")
 	}
 }

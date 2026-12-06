@@ -110,7 +110,10 @@ func (r *Runtime) handleClassMethod(
 		if !ok {
 			return 0, nil
 		}
-		classAddress, err := r.EnsureJavaClass("java/io/InputStream")
+		// A resource is read from memory, and titles that run on the
+		// handset cast this stream to ByteArrayInputStream, so that is the
+		// class it has to be.
+		classAddress, err := r.EnsureJavaClass("java/io/ByteArrayInputStream")
 		if err != nil {
 			return 0, err
 		}

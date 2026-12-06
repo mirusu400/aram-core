@@ -1160,8 +1160,20 @@ func TestKTFJavaCheckTypeFollowsClassHierarchyAndArrayRule(t *testing.T) {
 	if got := check(arrayClass, array, 0); got != 1 {
 		t.Fatalf("int[] instanceof int[] = %d", got)
 	}
-	if got := check(stringClass, card, 1); got != 1 {
-		t.Fatalf("unknown-form KTF compatibility check = %d", got)
+	// The check takes two arguments. Whatever a stub leaves in r2 - the
+	// checkcast stub a constant 1 - must not turn a no into a yes.
+	if got := check(stringClass, card, 1); got != 0 {
+		t.Fatalf("Card instanceof String with a stale r2 = %d", got)
+	}
+	if got := check(cardClass, card, 0x15e440); got != 1 {
+		t.Fatalf("Card instanceof Card with a stale r2 = %d", got)
+	}
+	// The store check of an object array passes the array class's element
+	// class, and a host-built array class records none: what arrives is not
+	// a class, and the store is allowed.
+	notAClass := allocWords(t, runtime, 5)
+	if got := check(notAClass, card, 0); got != 1 {
+		t.Fatalf("store check against an unrecorded element class = %d", got)
 	}
 }
 

@@ -809,10 +809,6 @@ func ktfJavaCheckType(_ context.Context, runtime *Runtime) (uint32, error) {
 	if err != nil {
 		return 0, err
 	}
-	unknown, err := runtime.parameter(2)
-	if err != nil {
-		return 0, err
-	}
 	if instance == 0 {
 		return 0, nil
 	}
@@ -843,10 +839,19 @@ func ktfJavaCheckType(_ context.Context, runtime *Runtime) (uint32, error) {
 	// handset's check takes two arguments, but in every such call seen
 	// across the corpus but one the first argument was not a class that
 	// can be read, so there is nothing to apply the rule to.
-	if unknown != 0 {
+	// The handset's check takes two arguments (SPH-W8300, Java interface
+	// slot +0x10). The title's stubs leave whatever r2 last held: the
+	// checkcast stub a constant 1, the instanceof stub its caller's value.
+	// Reading r2 as a third argument that forces a yes made checkcast
+	// unable to fail and instanceof depend on a stale register.
+	//
+	// The store check of an object array asks about the array class's
+	// element class. A host-built array class records none, so the stub
+	// passes something that is not a class; there is nothing to check the
+	// value against, and the store is allowed.
+	if !runtime.javaClassShaped(targetClass) {
 		return 1, nil
 	}
-	// The rest is the handset's rule (SPH-W8300, Java interface slot +0x10).
 	// Answering yes for every array made `x instanceof Graphics` true for an
 	// int[], and a title that tells its table entries apart that way then
 	// drew through the array as if it were a Graphics.
