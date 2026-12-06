@@ -64,8 +64,7 @@ func (r *Runtime) installStrcmpStub() error {
 }
 
 func (r *Runtime) installFramebufferPixelsStub(hostStub uint32) error {
-	originRows := byte(r.screenOriginRows)
-	code := raptorFramebufferPixelsCode(hostStub, originRows)
+	code := raptorFramebufferPixelsCode(hostStub, byte(r.screenOriginRows), r.screenPointerRows())
 	if err := r.CPU.WriteMemory(raptorFramebufferPixelsStub, code); err != nil {
 		return fmt.Errorf("install Raptor framebuffer-pixels helper: %w", err)
 	}
@@ -81,9 +80,16 @@ func (r *Runtime) installFramebufferPixelsStub(hostStub uint32) error {
 // pixel pointer, or a malformed descriptor branches to the ordinary host stub,
 // preserving the compatibility fallbacks in DispatchPrivateImport. The screen
 // descriptor is the only one that does not own its pixels; its raw pointer is
-// shifted by originRows, which is nonzero only for a save state written under
-// the former handset-strip geometry.
-func raptorFramebufferPixelsCode(hostStub uint32, originRows byte) []byte {
+// shifted by pointerRows lines when it is taller than originRows. originRows is
+// nonzero only for a save state written under the former handset-strip
+// geometry; pointerRows is negative for a Clet that adds the strip itself.
+func raptorFramebufferPixelsCode(hostStub uint32, originRows byte, pointerRows int) []byte {
+	shift := []byte{0xd2, 0x18} // adds r2, r2, r3
+	if pointerRows < 0 {
+		pointerRows = -pointerRows
+		shift = []byte{0xd2, 0x1a} // subs r2, r2, r3
+	}
+	rows := byte(pointerRows)
 	code := []byte{
 		0x00, 0x28, // cmp r0, #0
 		0x1a, 0xd0, // beq fallback
@@ -109,9 +115,9 @@ func raptorFramebufferPixelsCode(hostStub uint32, originRows byte) []byte {
 		0x81, 0x68, // ldr r1, [r0, #8]       ; screen height
 		originRows, 0x29, // cmp r1, #originRows
 		0x02, 0xd9, // bls return_pixels
-		originRows, 0x21, // movs r1, #originRows
+		rows, 0x21, // movs r1, #rows
 		0x4b, 0x43, // muls r3, r1
-		0xd2, 0x18, // adds r2, r2, r3
+		shift[0], shift[1],
 		0x10, 0x46, // return_pixels: mov r0, r2
 		0x70, 0x47, // bx lr
 		0x01, 0x4b, // fallback: ldr r3, [pc, #4]

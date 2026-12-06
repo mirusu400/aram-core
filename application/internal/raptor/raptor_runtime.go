@@ -147,6 +147,10 @@ type Runtime struct {
 	// under the handset-strip geometry: the screen's pixel pointer and height
 	// then exclude that many top rows. Offscreen framebuffers are unaffected.
 	screenOriginRows int
+	// screenStripRows moves only the raw pixel pointer the other way, for a
+	// Clet that adds the handset's status strip to that pointer itself. The
+	// lines it names lie in the guard rows above the screen.
+	screenStripRows int
 	// legacyScreenOriginRows is the origin a pre-schema-6 state of this
 	// package was saved with.
 	legacyScreenOriginRows    int
@@ -227,6 +231,10 @@ type Options struct {
 	// primary surface before that became the behavior of every Clet. It only
 	// selects how a save state from before then is interpreted.
 	LegacyFullSurface bool
+	// ScreenStripRows is how many lines above the drawing origin an exact
+	// title expects the screen's raw pixel pointer to start. It must not
+	// exceed the screen's guard rows.
+	ScreenStripRows int
 	// ResourceBytesHelper is an exact-title static Thumb function which takes
 	// a Java String in r0 and returns the named packaged resource as byte[].
 	ResourceBytesHelper uint32
@@ -327,6 +335,7 @@ func NewRuntimeWithOptions(
 		Pkg:                       pkg,
 		Clet:                      clet,
 		legacyScreenOriginRows:    raptorLegacyScreenOriginY,
+		screenStripRows:           min(max(options.ScreenStripRows, 0), raptorScreenGuardRows),
 		resourceBytesHelper:       options.ResourceBytesHelper,
 		imagePatches:              append([]ImagePatch(nil), options.ImagePatches...),
 		systemProperties:          make(map[string]string, len(options.SystemProperties)),
@@ -606,6 +615,13 @@ func (r *Runtime) InstallInterfaces() error {
 		return err
 	}
 	return r.installResourceBytesHelper()
+}
+
+// screenPointerRows is where the screen's raw pixel pointer starts, in lines
+// from the first stored row: below it for a legacy strip state, above it for a
+// Clet that adds the strip itself.
+func (r *Runtime) screenPointerRows() int {
+	return r.screenOriginRows - r.screenStripRows
 }
 
 // setScreenOrigin keeps the public drawing calls in the coordinates of the
@@ -1133,7 +1149,7 @@ func (r *Runtime) DispatchPrivateImport(
 			if framebuffer.Handle == r.Public.ScreenHandle &&
 				framebuffer.Height > r.screenOriginRows {
 				bytesPerPixel := framebuffer.BitsPerPixel / 8
-				pixels += uint32(r.screenOriginRows * framebuffer.Width * bytesPerPixel)
+				pixels += uint32(r.screenPointerRows() * framebuffer.Width * bytesPerPixel)
 			}
 			return guest.WIPIReturn{Low: pixels},
 				"RAPTOR.grpGetFrameBufferPixels", true, nil

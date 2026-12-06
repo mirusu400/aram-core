@@ -39,6 +39,9 @@ func raptorRuntimeOptions(
 		framebufferSize.X,
 		framebufferSize.Y,
 	)
+	options.ScreenStripRows = quirkdb.LookupRaptorScreenStripRows(
+		source.SHA256, pkg.Descriptor.AID, pkg.Descriptor.MainClass,
+	)
 	if helper, found := quirkdb.LookupRaptorResourceBytesHelper(
 		source.SHA256,
 		pkg.Descriptor.AID,

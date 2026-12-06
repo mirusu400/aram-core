@@ -602,6 +602,36 @@ func HasRaptorUnterminatedResourceNames(packageSHA256, aid, mainClass string) bo
 	return false
 }
 
+// RaptorScreenStripTitle names a Clet that adds the handset's status strip to
+// the screen's raw pixel pointer itself: it draws through that pointer at
+// "pixels + Rows lines" and expects to land where MC_grpPutPixel(0, 0) does.
+// Other Clets take the strip from the difference between the two heights the
+// runtime reports, which is zero here, so only a hard-coded strip needs naming.
+type RaptorScreenStripTitle struct {
+	RaptorTitleKey
+	Rows int
+}
+
+var RaptorScreenStripTitles = []RaptorScreenStripTitle{{
+	RaptorTitleKey: RaptorTitleKey{
+		PackageSHA256: "6bc7f65e30221d9fed18723929a89ba765e83079f6e8f5ef6546a89b35544f99",
+		AID:           "0002732B",
+		MainClass:     "Clet",
+	},
+	Rows: 24,
+}}
+
+// LookupRaptorScreenStripRows returns how many lines above the drawing origin
+// the exact package expects the screen's raw pixel pointer to start.
+func LookupRaptorScreenStripRows(packageSHA256, aid, mainClass string) int {
+	for _, entry := range RaptorScreenStripTitles {
+		if entry.Matches(packageSHA256, aid, mainClass) {
+			return entry.Rows
+		}
+	}
+	return 0
+}
+
 // RaptorResourceBytesHelper identifies a title-local static helper that takes
 // a java/lang/String resource name and returns the JAR entry as a byte array.
 // Some LGT runtimes implement this helper through carrier-private filesystem
