@@ -3,6 +3,7 @@ package skvmhost
 import (
 	"bytes"
 	"context"
+	"github.com/mirusu400/aram-core/application/internal/guestgeom"
 	"image"
 	"strings"
 	"testing"
@@ -23,7 +24,7 @@ func TestCrow2BudgetMigratesAnOldSave(t *testing.T) {
 		t.Fatalf("unrelated title budget = %d", got)
 	}
 	source.SHA256 = crow2ArchiveSHA256
-	m, err := newJavaMachine(context.Background(), source, Application{}, nil, image.Pt(120, 160), 0, 0, 0, false, "")
+	m, err := newJavaMachine(context.Background(), source, Application{}, nil, image.Pt(120, 160), 0, 0, guestgeom.Widening{}, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}

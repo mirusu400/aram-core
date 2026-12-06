@@ -239,6 +239,9 @@ func (m *Machine) LoadState(input io.Reader) error {
 	m.input = parsed.input
 	m.lastResult = parsed.lastResult
 	m.state = parsed.state
+	// The session now continues from the save; a fallback would discard it.
+	m.dropWidthFallbackLocked()
+	m.leftAnchor = leftAnchor{}
 	// The restored media state carries whatever policy was active when the save
 	// was written; re-apply the current preference so a toggle since then wins.
 	m.applyAudioMixMode()

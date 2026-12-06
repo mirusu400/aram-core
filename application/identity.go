@@ -5,7 +5,9 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 
+	ktfrt "github.com/mirusu400/aram-core/application/internal/ktf"
 	"github.com/mirusu400/aram-core/loader"
+	"github.com/mirusu400/aram-core/loader/ktf"
 	"github.com/mirusu400/aram-core/loader/raptor"
 )
 
@@ -76,4 +78,23 @@ func raptorImageSHA256(image raptor.Image) string {
 		segments = append(segments, segment)
 	}
 	return imageSHA256(loader.KindRaptor, segments)
+}
+
+// ktfImageSHA256 covers the client image and the BSS that follows it at the
+// KTF image base.
+func ktfImageSHA256(pkg ktf.Package) string {
+	return imageSHA256(loader.KindKTF, []imageSegment{
+		{
+			Address:    ktfrt.ImageBase,
+			Size:       uint32(len(pkg.Client)),
+			Writable:   true,
+			Executable: true,
+			Data:       pkg.Client,
+		},
+		{
+			Address:  ktfrt.ImageBase + uint32(len(pkg.Client)),
+			Size:     pkg.BSSSize,
+			Writable: true,
+		},
+	})
 }

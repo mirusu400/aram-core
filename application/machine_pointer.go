@@ -22,6 +22,7 @@ func (m *Machine) QueuePointer(event machinecore.PointerInputEvent) error {
 	if err := event.Validate(); err != nil {
 		return err
 	}
+	m.dropWidthFallbackLocked()
 	if m.minigame == nil || !m.minigame.SupportsPointer() {
 		return fmt.Errorf("loaded title does not support pointer input")
 	}

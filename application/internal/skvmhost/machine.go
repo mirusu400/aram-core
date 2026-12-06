@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/mirusu400/aram-core/application/internal/guestgeom"
 	"path"
 	"strings"
 
@@ -60,6 +61,7 @@ type Machine struct {
 	audioCursorValid       bool
 	mediaOutputRevision    uint64
 	debugFramebuffer       *debugFramebufferCache
+	widthFallback          widthFallback
 }
 
 func New(
@@ -70,7 +72,7 @@ func New(
 	outputSampleRate uint32,
 	outputChannels uint8,
 ) (*Machine, error) {
-	return NewWithGuestWidth(ctx, source, pkg, framebufferSize, outputSampleRate, outputChannels, 0, "")
+	return NewWithGuestWidth(ctx, source, pkg, framebufferSize, outputSampleRate, outputChannels, guestgeom.Widening{}, "")
 }
 
 // NewWithGuestWidth creates an SKVM guest with an optional wider handset canvas.
@@ -82,7 +84,7 @@ func NewWithGuestWidth(
 	framebufferSize image.Point,
 	outputSampleRate uint32,
 	outputChannels uint8,
-	guestWidthOverride int,
+	widening guestgeom.Widening,
 	fallbackFont string,
 ) (*Machine, error) {
 	app := Application{MainClass: pkg.Descriptor.MainClass, Properties: pkg.Descriptor.Raw,
@@ -90,7 +92,7 @@ func NewWithGuestWidth(
 	for name, class := range pkg.Classes {
 		app.Classes[name] = class.Data
 	}
-	return newJavaMachine(ctx, source, app, &pkg, framebufferSize, outputSampleRate, outputChannels, guestWidthOverride, true, fallbackFont)
+	return newJavaMachine(ctx, source, app, &pkg, framebufferSize, outputSampleRate, outputChannels, widening, true, fallbackFont)
 }
 
 // newJavaMachine creates a Java guest. For an SKT package, probeCanvas lets a
@@ -98,7 +100,7 @@ func NewWithGuestWidth(
 // probe's own machine is created with it off. An empty fallbackFont keeps the
 // default handset face.
 func newJavaMachine(ctx context.Context, source machinecore.Source, app Application, legacy *skloader.Package,
-	framebufferSize image.Point, outputSampleRate uint32, outputChannels uint8, guestWidthOverride int,
+	framebufferSize image.Point, outputSampleRate uint32, outputChannels uint8, widening guestgeom.Widening,
 	probeCanvas bool, fallbackFont string) (*Machine, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -116,11 +118,38 @@ func newJavaMachine(ctx context.Context, source machinecore.Source, app Applicat
 			size = skvmProbedCanvas(source, app, *legacy, size)
 		}
 	}
+	spec := javaMachineSpec{
+		source: source, app: app, legacy: legacy, native: size, inferred: inferred,
+		outputSampleRate: outputSampleRate, outputChannels: outputChannels, fallbackFont: fallbackFont,
+	}
 	// Resolve the title's native geometry before widening it. Package canvas
 	// inference and exact-title compatibility still use the native dimensions.
-	if guestWidthOverride > size.X {
-		size.X = min(guestWidthOverride, 4096)
+	machine, err := buildJavaMachine(spec, widening.Apply(size.X, size.Y))
+	if err != nil {
+		return nil, err
 	}
+	machine.armWidthFallback(spec)
+	return machine, nil
+}
+
+// javaMachineSpec is a Java title with its native canvas resolved: everything
+// buildJavaMachine needs to make the machine again at another width.
+type javaMachineSpec struct {
+	source           machinecore.Source
+	app              Application
+	legacy           *skloader.Package
+	native, inferred image.Point
+	outputSampleRate uint32
+	outputChannels   uint8
+	fallbackFont     string
+}
+
+// buildJavaMachine creates the Java guest for spec with a canvas width wide,
+// at the native height.
+func buildJavaMachine(spec javaMachineSpec, width int) (*Machine, error) {
+	source, app, legacy, inferred := spec.source, spec.app, spec.legacy, spec.inferred
+	outputSampleRate, outputChannels, fallbackFont := spec.outputSampleRate, spec.outputChannels, spec.fallbackFont
+	size := image.Pt(width, spec.native.Y)
 	config := shared.DefaultConfig()
 	if fallbackFont != "" {
 		config.FallbackFont = fallbackFont
@@ -308,7 +337,7 @@ func (m *Machine) State() machinecore.State {
 	return m.state
 }
 
-func (m *Machine) Start(ctx context.Context) error {
+func (m *Machine) start(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
@@ -561,7 +590,7 @@ func (m *Machine) Reset(ctx context.Context) error {
 	return nil
 }
 
-func (m *Machine) StepFrame(ctx context.Context) error {
+func (m *Machine) stepFrame(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.closed {
@@ -929,6 +958,8 @@ func (m *Machine) QueueInput(event machinecore.InputEvent) error {
 	if len(m.input) >= maxSKVMPendingInputs {
 		return fmt.Errorf("input queue is full")
 	}
+	// The player has acted; reloading the title would discard it.
+	m.widthFallback.drop()
 	index := sort.Search(len(m.input), func(index int) bool {
 		return m.input[index].At > event.At
 	})
@@ -945,7 +976,7 @@ func (m *Machine) Framebuffer() image.Image {
 	if frame.Sequence != 0 {
 		result := image.NewNRGBA(image.Rect(0, 0, int(frame.Width), int(frame.Height)))
 		copy(result.Pix, frame.RGBA)
-		return result
+		return m.widthFallback.present(result)
 	}
 	pixels := m.vm.FrameRGBA()
 	result := image.NewNRGBA(image.Rect(
@@ -955,7 +986,7 @@ func (m *Machine) Framebuffer() image.Image {
 		m.vm.ScreenHeight,
 	))
 	copy(result.Pix, pixels)
-	return result
+	return m.widthFallback.present(result)
 }
 
 func (m *Machine) DrainAudio() machinecore.AudioChunk {

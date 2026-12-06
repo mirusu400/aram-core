@@ -71,6 +71,7 @@ func (m *Machine) Load(ctx context.Context, source machinecore.Source) error {
 		)
 	}
 	source.SHA256 = actualSHA256
+	m.keepApplicationForWidthFallback(data)
 	if profile, ok := quirkdb.LookupKTFBareJARProfile(actualSHA256); ok {
 		ktfPackage, inspectErr := ktf.InspectBareJAR(data, ktf.Descriptor{
 			AID:           profile.AID,
@@ -259,7 +260,8 @@ func (m *Machine) Load(ctx context.Context, source machinecore.Source) error {
 		return err
 	}
 	if useNativeRuntime && nativeProfile.Width > 0 && nativeProfile.Height > 0 {
-		m.frame = image.NewRGBA(image.Rect(0, 0, applyGuestWidthOverride(nativeProfile.Width, m.guestWidthOverride), nativeProfile.Height))
+		width := m.widenedGuestWidth(source.SHA256, "", nativeProfile.Width, nativeProfile.Height)
+		m.frame = image.NewRGBA(image.Rect(0, 0, width, nativeProfile.Height))
 	}
 	profileID := source.ProfileID
 	carrier := "unknown"
@@ -434,6 +436,14 @@ func (m *Machine) loadRaptor(
 	if profileID == "" {
 		profileID = raptorrt.ProfileID
 	}
+	// The factory frame was widened before the title was known; size it again
+	// for this title's widescreen limit, keeping the native height.
+	imageDigest := raptorImageSHA256(pkg.Image)
+	if width := m.widenedGuestWidth(
+		source.SHA256, imageDigest, m.factoryFrameSize.X, m.factoryFrameSize.Y,
+	); width != m.frame.Bounds().Dx() || m.frame.Bounds().Dy() != m.factoryFrameSize.Y {
+		m.frame = image.NewRGBA(image.Rect(0, 0, width, m.factoryFrameSize.Y))
+	}
 	publicRuntime, err := wipirt.NewRuntimeForProfile(
 		m.cpu,
 		m.frame,
@@ -505,7 +515,7 @@ func (m *Machine) loadRaptor(
 		Name:        pkg.Descriptor.AID,
 		ProfileID:   profileID,
 		SourceKind:  loader.KindRaptor,
-		ImageSHA256: raptorImageSHA256(pkg.Image),
+		ImageSHA256: imageDigest,
 		EntryPoint:  pkg.Image.Entry | 1,
 		Mode:        cpu.ModeThumb,
 		TextAddress: text.Address,
@@ -542,31 +552,17 @@ func (m *Machine) loadKTF(
 	if profileID == "" {
 		profileID = ktfrt.ProfileID
 	}
-	// KTF descriptors normally name the handset screen the title was built for.
-	// Apply only exact-package corrections for known mismatched metadata.
-	guestWidthOverride := m.guestWidthOverride
-	m.presentationWidth = 0
-	if quirkdb.KTFNativeWidthOnly(source.SHA256) {
-		guestWidthOverride = 0
+	// KTF descriptors normally name the handset screen the title was built for;
+	// without one the title keeps the factory's handset size. The factory frame
+	// was widened before the descriptor was known, so size it again here,
+	// keeping the native height.
+	width, height := ktfrt.EffectiveDisplaySize(pkg)
+	if width <= 0 || height <= 0 {
+		width, height = m.factoryFrameSize.X, m.factoryFrameSize.Y
 	}
-	if width, height := ktfrt.EffectiveDisplaySize(pkg); width > 0 &&
-		height > 0 {
-		if quirkdb.KTFNativeWidthOnly(source.SHA256) {
-			m.presentationWidth = applyGuestWidthOverride(width, m.guestWidthOverride)
-		}
-		// The descriptor resize would otherwise discard an experimental
-		// widescreen override set on the factory, so reapply it here, keeping the
-		// descriptor's native height.
-		width = applyGuestWidthOverride(width, guestWidthOverride)
-		if bounds := m.frame.Bounds(); bounds.Dx() != width || bounds.Dy() != height {
-			m.frame = image.NewRGBA(image.Rect(0, 0, width, height))
-		}
-	} else if guestWidthOverride > 0 {
-		// No descriptor resize happened; widen the frame the factory created.
-		if bounds := m.frame.Bounds(); guestWidthOverride > bounds.Dx() {
-			m.frame = image.NewRGBA(image.Rect(0, 0,
-				applyGuestWidthOverride(bounds.Dx(), guestWidthOverride), bounds.Dy()))
-		}
+	width = m.widenedGuestWidth(source.SHA256, ktfImageSHA256(pkg), width, height)
+	if bounds := m.frame.Bounds(); bounds.Dx() != width || bounds.Dy() != height {
+		m.frame = image.NewRGBA(image.Rect(0, 0, width, height))
 	}
 	runtime, err := ktfrt.NewRuntimeForProfile(
 		m.cpu,
@@ -607,23 +603,10 @@ func (m *Machine) loadKTF(
 	source.ProfileID = profileID
 	m.source = source
 	m.info = ImageInfo{
-		Name:       pkg.Descriptor.AID,
-		ProfileID:  profileID,
-		SourceKind: loader.KindKTF,
-		ImageSHA256: imageSHA256(loader.KindKTF, []imageSegment{
-			{
-				Address:    ktfrt.ImageBase,
-				Size:       uint32(len(pkg.Client)),
-				Writable:   true,
-				Executable: true,
-				Data:       pkg.Client,
-			},
-			{
-				Address:  ktfrt.ImageBase + uint32(len(pkg.Client)),
-				Size:     pkg.BSSSize,
-				Writable: true,
-			},
-		}),
+		Name:        pkg.Descriptor.AID,
+		ProfileID:   profileID,
+		SourceKind:  loader.KindKTF,
+		ImageSHA256: ktfImageSHA256(pkg),
 		EntryPoint:  ktfrt.ImageBase | 1,
 		Mode:        cpu.ModeThumb,
 		TextAddress: ktfrt.ImageBase,

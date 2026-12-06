@@ -93,15 +93,42 @@ func (m *Machine) StepFrame(ctx context.Context) error {
 }
 
 func (m *Machine) runGuest(action func() error) error {
-	return m.engine.runMachine(func() error {
-		err := action()
-		// The engine lock is held here. Frame yields retain the baseline,
-		// but a guest that exits from Start or StepFrame ends its search.
-		if m.machine.State() == machinecore.StateStopped {
-			m.engine.scan = nil
+	m.engine.mu.Lock()
+	defer m.engine.mu.Unlock()
+	generation := imageGeneration(m.machine)
+	err := action()
+	// Frame yields retain the baseline, but a guest that exits from Start or
+	// StepFrame ends its search.
+	if m.machine.State() == machinecore.StateStopped {
+		m.engine.scan = nil
+	}
+	if imageGeneration(m.machine) != generation {
+		// The machine loaded its application again by itself: guest memory
+		// holds none of the enabled patches, and no search baseline describes
+		// it any more.
+		m.engine.scan = nil
+		if err != nil {
+			return err
 		}
+		return m.engine.reapplyEnabledLocked()
+	}
+	if err != nil {
 		return err
-	}, applyFrozen)
+	}
+	return m.engine.applyFrozenLocked()
+}
+
+// imageReloader is a machine that can load its application again by itself,
+// as an application machine does when a widened title faults during start-up.
+type imageReloader interface {
+	ImageGeneration() uint64
+}
+
+func imageGeneration(machine machinecore.Machine) uint64 {
+	if reloader, ok := machine.(imageReloader); ok {
+		return reloader.ImageGeneration()
+	}
+	return 0
 }
 
 func (m *Machine) QueueInput(event machinecore.InputEvent) error {

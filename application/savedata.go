@@ -59,6 +59,16 @@ func (m *Machine) ExportSaveData() ([]byte, error) {
 	if m.state == machinecore.StateRunning {
 		return nil, fmt.Errorf("export save data from %s: %w", m.state, ErrInvalidState)
 	}
+	data, err := m.exportSaveDataLocked()
+	if data != nil {
+		m.hasSaveData = true
+	}
+	return data, err
+}
+
+// exportSaveDataLocked serializes the persistent storage without marking that
+// the host now holds a save. Callers hold m.mu.
+func (m *Machine) exportSaveDataLocked() ([]byte, error) {
 	storage := m.persistentStorage()
 	if storage == nil {
 		return nil, nil
@@ -96,7 +106,6 @@ func (m *Machine) ExportSaveData() ([]byte, error) {
 	if err := gob.NewEncoder(&buffer).Encode(envelope); err != nil {
 		return nil, fmt.Errorf("encode save data: %w", err)
 	}
-	m.hasSaveData = true
 	return buffer.Bytes(), nil
 }
 

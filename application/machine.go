@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/mirusu400/aram-core/application/internal/guest"
+	"github.com/mirusu400/aram-core/application/internal/guestgeom"
 	"github.com/mirusu400/aram-core/application/internal/minigame"
 	machinecore "github.com/mirusu400/aram-core/core"
 	"github.com/mirusu400/aram-core/cpu"
@@ -100,7 +101,12 @@ type Factory struct {
 	// after that resize. A title only fills the extra width if it lays its scene
 	// out from the runtime-reported screen size.
 	GuestWidthOverride int
-	Resources          map[string][]byte
+	// GuestAspect widens the guest framebuffer to at least the title's native
+	// height scaled by X/Y (experimental widescreen), so titles built for
+	// different handset heights come out at one shape. The zero value leaves
+	// the native width; with GuestWidthOverride the wider request wins.
+	GuestAspect image.Point
+	Resources   map[string][]byte
 	// RaptorNet, when set, services the LGT carrier network/DRM ordinals
 	// (106/238) for raptor titles. The composition root (aram-emu) injects an
 	// aram-networkd backend; leaving it nil keeps the default behavior.
@@ -221,15 +227,20 @@ func (f Factory) Create(ctx context.Context, source machinecore.Source) (machine
 	}
 	// Experimental widescreen: widen the initial frame, keeping its height. A
 	// loader that resizes the frame from a package descriptor (KTF) reapplies the
-	// override afterward via applyGuestWidthOverride.
-	size.X = applyGuestWidthOverride(size.X, f.GuestWidthOverride)
+	// widening afterward.
+	widening := f.guestWidening()
+	factorySize := size
+	size.X = widening.Apply(size.X, size.Y)
 	machine := &Machine{
 		cpu:                  backend,
 		state:                machinecore.StateEmpty,
 		runBudget:            budget,
 		ktfRunBudget:         f.KTFRunBudget,
 		memoryLimit:          memoryLimit,
-		guestWidthOverride:   f.GuestWidthOverride,
+		guestWidening:        widening,
+		factoryFrameSize:     factorySize,
+		nativeGuestWidth:     factorySize.X,
+		newCPU:               newCPU,
 		frame:                image.NewRGBA(image.Rect(0, 0, size.X, size.Y)),
 		initialResources:     guest.CloneSliceMap(f.Resources),
 		frameRunBudget:       frameBudget,
@@ -251,26 +262,14 @@ func (f Factory) Create(ctx context.Context, source machinecore.Source) (machine
 		_ = backend.Close()
 		return nil, err
 	}
+	machine.armWidthFallback(f.Resources)
 	machine.applyAudioMixMode()
 	return machine, nil
 }
 
-// maxGuestWidth bounds the experimental widescreen override to the same ceiling
-// the graphics runtime enforces on any framebuffer edge.
-const maxGuestWidth = 4096
-
-// applyGuestWidthOverride returns the wider of the native width and the override.
-// A non-positive override, or one no wider than the native width, leaves the
-// native width unchanged, so the setting only ever widens a title. The result is
-// capped to the runtime's framebuffer edge limit.
-func applyGuestWidthOverride(nativeWidth, override int) int {
-	if override > nativeWidth {
-		if override > maxGuestWidth {
-			return maxGuestWidth
-		}
-		return override
-	}
-	return nativeWidth
+// guestWidening is the factory's experimental widescreen request.
+func (f Factory) guestWidening() guestgeom.Widening {
+	return guestgeom.Widening{Width: f.GuestWidthOverride, Aspect: f.GuestAspect}
 }
 
 // SetAudioMixMode switches the audio policy on the running machine and
@@ -323,40 +322,47 @@ type ImageInfo struct {
 }
 
 type Machine struct {
-	rankingExchange        shared.RankingExchange
-	socketExchange         shared.SocketExchange
-	httpRoutes             shared.HTTPRouteProvider
-	mu                     sync.Mutex
-	audioMu                sync.Mutex
-	cpu                    cpu.Backend
-	wipi                   *wipirt.Runtime
-	minigame               *minigame.Runtime
-	ktf                    *ktfrt.Runtime
-	raptor                 *raptorrt.Runtime
-	clet                   *cletRuntime
-	raptorNet              netauth.Backend
-	offlineCarrierAuth     bool
-	carrierExchange        protocol.CarrierExchange
-	fallbackFont           string
-	wallEpochMillis        int64
-	audioMixMode           bool
-	outputSampleRate       uint32
-	outputChannels         uint8
-	ktfStarted             bool
-	state                  machinecore.State
-	source                 machinecore.Source
-	info                   ImageInfo
-	initialText            []byte
-	initialContext         []byte
-	initialResources       map[string][]byte
-	lastResult             cpu.Result
-	runBudget              uint64
-	frameRunBudget         uint64
-	raptorFrameRunBudget   uint64
-	ktfRunBudget           uint64
-	ktfPresentsPerQuantum  int
-	memoryLimit            uint64
-	guestWidthOverride     int
+	rankingExchange       shared.RankingExchange
+	socketExchange        shared.SocketExchange
+	httpRoutes            shared.HTTPRouteProvider
+	mu                    sync.Mutex
+	audioMu               sync.Mutex
+	cpu                   cpu.Backend
+	wipi                  *wipirt.Runtime
+	minigame              *minigame.Runtime
+	ktf                   *ktfrt.Runtime
+	raptor                *raptorrt.Runtime
+	clet                  *cletRuntime
+	raptorNet             netauth.Backend
+	offlineCarrierAuth    bool
+	carrierExchange       protocol.CarrierExchange
+	fallbackFont          string
+	wallEpochMillis       int64
+	audioMixMode          bool
+	outputSampleRate      uint32
+	outputChannels        uint8
+	ktfStarted            bool
+	state                 machinecore.State
+	source                machinecore.Source
+	info                  ImageInfo
+	initialText           []byte
+	initialContext        []byte
+	initialResources      map[string][]byte
+	lastResult            cpu.Result
+	runBudget             uint64
+	frameRunBudget        uint64
+	raptorFrameRunBudget  uint64
+	ktfRunBudget          uint64
+	ktfPresentsPerQuantum int
+	memoryLimit           uint64
+	guestWidening         guestgeom.Widening
+	factoryFrameSize      image.Point
+	// nativeGuestWidth is the width the loaded title was built for, before
+	// any widening.
+	nativeGuestWidth       int
+	newCPU                 CPUFactory
+	widthFallback          widthFallback
+	leftAnchor             leftAnchor
 	presentationWidth      int
 	frame                  *image.RGBA
 	presentation           framePresentationCache
@@ -391,6 +397,11 @@ func (m *Machine) State() machinecore.State {
 }
 
 func (m *Machine) Start(ctx context.Context) error {
+	m.noteWidenedStart()
+	return m.recoverWidenedFault(ctx, m.start(ctx))
+}
+
+func (m *Machine) start(ctx context.Context) error {
 	m.mu.Lock()
 	isMinigame := m.minigame != nil
 	isKTF := m.ktf != nil
@@ -522,6 +533,7 @@ func (m *Machine) Reset(ctx context.Context) error {
 		return err
 	}
 	m.beginAudioGeneration(0)
+	m.leftAnchor = leftAnchor{}
 	if m.ktf != nil {
 		persistence, err := m.ktf.CapturePersistentState()
 		if err != nil {
@@ -709,6 +721,10 @@ func (m *Machine) Reset(ctx context.Context) error {
 }
 
 func (m *Machine) StepFrame(ctx context.Context) error {
+	return m.recoverWidenedFault(ctx, m.stepFrame(ctx))
+}
+
+func (m *Machine) stepFrame(ctx context.Context) error {
 	m.mu.Lock()
 	isMinigame := m.minigame != nil
 	isKTF := m.ktf != nil
@@ -756,6 +772,7 @@ func (m *Machine) QueueInput(event machinecore.InputEvent) error {
 	if len(m.input) >= 1024 {
 		return fmt.Errorf("input queue is full")
 	}
+	m.dropWidthFallbackLocked()
 	index := sort.Search(len(m.input), func(index int) bool {
 		return m.input[index].At > event.At
 	})
@@ -776,9 +793,12 @@ func (m *Machine) Framebuffer() image.Image {
 		// most recently submitted frame for exactly this boundary.
 		presented := m.ktf.Services.Graphics.LastFrame()
 		if presented.Sequence != 0 {
-			return m.presentKTFFrame(presented.Image())
+			if centred := m.anchoredCopyLocked(presented.Image()); centred != nil {
+				return centred
+			}
+			return m.presentGuestFrame(presented.Image())
 		}
-		blank := image.NewRGBA(m.ktfPresentationBounds())
+		blank := image.NewRGBA(m.presentationBounds())
 		draw.Draw(
 			blank,
 			blank.Bounds(),
@@ -788,9 +808,7 @@ func (m *Machine) Framebuffer() image.Image {
 		)
 		return blank
 	}
-	snapshot := image.NewRGBA(m.frame.Bounds())
-	copy(snapshot.Pix, m.frame.Pix)
-	return snapshot
+	return m.snapshotGuestFrame()
 }
 
 func (m *Machine) DrainAudio() machinecore.AudioChunk {
@@ -868,6 +886,16 @@ func (m *Machine) Close() error {
 	err := errors.Join(m.cpu.Close(), javaErr)
 
 	m.mu.Lock()
+	m.destroyGuestServicesLocked()
+	m.state = machinecore.StateStopped
+	m.requestIDs.nextSession()
+	m.mu.Unlock()
+	return err
+}
+
+// destroyGuestServicesLocked moves the guest's service adapters to their
+// destroyed lifecycle. Callers hold m.mu.
+func (m *Machine) destroyGuestServicesLocked() {
 	if m.wipi != nil {
 		if adapter, adapterErr := m.wipi.Services.Coordinator.Adapter(
 			m.wipi.ServiceOwner,
@@ -892,10 +920,6 @@ func (m *Machine) Close() error {
 			)
 		}
 	}
-	m.state = machinecore.StateStopped
-	m.requestIDs.nextSession()
-	m.mu.Unlock()
-	return err
 }
 
 var _ machinecore.Factory = Factory{}

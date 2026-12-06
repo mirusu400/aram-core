@@ -3,6 +3,7 @@ package skvmhost
 import (
 	"bytes"
 	"context"
+	"github.com/mirusu400/aram-core/application/internal/guestgeom"
 	"image"
 	"strings"
 	"testing"
@@ -16,7 +17,7 @@ import (
 
 func newWallEpochMachine(t *testing.T, source machinecore.Source, app Application) *Machine {
 	t.Helper()
-	m, err := newJavaMachine(context.Background(), source, app, nil, image.Pt(240, 320), 0, 0, 0, false, "")
+	m, err := newJavaMachine(context.Background(), source, app, nil, image.Pt(240, 320), 0, 0, guestgeom.Widening{}, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}

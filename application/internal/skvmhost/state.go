@@ -146,6 +146,8 @@ func (m *Machine) LoadState(input io.Reader) error {
 	m.input = parsed.input
 	m.frameQuantum = m.services.Config.FrameDuration
 	m.resetAudioLocked(m.services.Clock.Monotonic())
+	// The session now continues from the save; a reload would discard it.
+	m.widthFallback.drop()
 	return nil
 }
 

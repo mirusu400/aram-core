@@ -79,7 +79,7 @@ func (f Factory) createSKVMMachine(
 		f.FramebufferSize,
 		f.OutputSampleRate,
 		f.OutputChannels,
-		f.GuestWidthOverride,
+		f.guestWidening(),
 		f.FallbackFont,
 	)
 	if errors.Is(err, skvmhost.ErrUnsupportedProfile) {

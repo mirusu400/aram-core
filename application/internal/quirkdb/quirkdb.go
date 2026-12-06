@@ -10,6 +10,7 @@ package quirkdb
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"strings"
 )
 
 // TitleKey identifies one shipped KTF package build exactly.
@@ -533,11 +534,54 @@ func RaptorLegacyFullSurface(
 	return false
 }
 
-// KTFNativeWidthOnly identifies a verified title whose 240-pixel field renderer
-// produces holes when the experimental guest framebuffer is widened. Keep the
-// title's descriptor width until its wider guest layout is supported.
-func KTFNativeWidthOnly(packageSHA256 string) bool {
-	return packageSHA256 == "dc0d66e4b30063449eff465e2b2f453a4c81892835b5660754cf6c1ae71e4d14"
+// WidescreenLimit is a title whose renderer cannot fill an arbitrarily wide
+// guest framebuffer. MaxWidth is the widest guest width the experimental
+// widescreen setting may give it; zero keeps the native width. The output keeps
+// the requested width with the guest frame centred in it, so a limited title
+// shows margins instead of the black columns, holes, or stranded HUD its own
+// renderer would leave.
+//
+// ImageSHA256 names the title by its loaded image (the identity the cheat
+// catalog and the Compatibility Report use), which survives repacking into
+// another archive; PackageSHA256 names one exact archive. Set one of them.
+type WidescreenLimit struct {
+	ImageSHA256   string
+	PackageSHA256 string
+	MaxWidth      int
+}
+
+var WidescreenLimits = []WidescreenLimit{
+	// A KTF baseball title whose 240-pixel field renderer leaves holes in a
+	// wider frame (issue #478).
+	{PackageSHA256: "dc0d66e4b30063449eff465e2b2f453a4c81892835b5660754cf6c1ae71e4d14"},
+	// 이노티아 연대기 2 (KTF) draws its field into a 384-pixel window but
+	// anchors its HUD and dialogue to the screen edges, which strands them on
+	// black beyond the field in a wider frame.
+	{ImageSHA256: "575673d2032932da46a8d04f73892b695649c96ce86d8051e5da125439f31de5", MaxWidth: 384},
+	// 영웅서기 3 (KTF) fills a 480-pixel field and leaves black columns beyond.
+	{ImageSHA256: "98d6ab827602ce5cd9fddcb20004dd956ce6cd9cf9e869b43cfdcd003b3bd96f", MaxWidth: 480},
+	// Titles that lay their screen out in the left native columns but place
+	// some elements by the width they are given. Those elements land past the
+	// native columns, so the presentation cannot centre the rest, and a centred
+	// picture would cut them off. At their native width both line up again.
+	//
+	// 금광을 찾아서 (KTF): a status badge near the right edge.
+	{ImageSHA256: "958a523669d67a9c3c83360a17fa4d91b50ef0bdb8bc676e9c31ae0c347d7ed7"},
+	// 창세기전 CROW2 (KTF): pop-up text centred in the whole frame.
+	{ImageSHA256: "71d48a4cb2d088ac0be32a60fe43dc0a67f7bd7e7473e6e17f622d05acffb1d0"},
+}
+
+// WidescreenMaxWidth reports the widest guest width a title supports, and
+// whether it has a limit at all. Digests compare case-insensitively; an empty
+// digest matches nothing.
+func WidescreenMaxWidth(packageSHA256, imageSHA256 string) (int, bool) {
+	for _, limit := range WidescreenLimits {
+		if limit.ImageSHA256 != "" && strings.EqualFold(limit.ImageSHA256, imageSHA256) ||
+			limit.PackageSHA256 != "" && strings.EqualFold(limit.PackageSHA256, packageSHA256) {
+			return limit.MaxWidth, true
+		}
+	}
+	return 0, false
 }
 
 // This Clet stores resource names in packed fields without a terminating NUL.

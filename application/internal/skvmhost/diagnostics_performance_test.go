@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"github.com/mirusu400/aram-core/application/internal/guestgeom"
 	"image"
 	"strings"
 	"testing"
@@ -16,7 +17,7 @@ import (
 
 func idleDiagnosticMachine(t *testing.T) *Machine {
 	t.Helper()
-	m, err := newJavaMachine(context.Background(), machinecore.Source{ProfileID: "j2me-1.0/generic/generic", SHA256: strings.Repeat("0", 64)}, Application{}, nil, image.Pt(240, 320), 0, 0, 0, false, "")
+	m, err := newJavaMachine(context.Background(), machinecore.Source{ProfileID: "j2me-1.0/generic/generic", SHA256: strings.Repeat("0", 64)}, Application{}, nil, image.Pt(240, 320), 0, 0, guestgeom.Widening{}, false, "")
 	if err != nil {
 		t.Fatal(err)
 	}

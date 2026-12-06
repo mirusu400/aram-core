@@ -3,6 +3,7 @@ package skvmhost
 import (
 	"bytes"
 	"context"
+	"github.com/mirusu400/aram-core/application/internal/guestgeom"
 	"image"
 	"strings"
 	"testing"
@@ -20,7 +21,7 @@ func TestJavaMachineHonoursFallbackFont(t *testing.T) {
 		{"mulmaru", "mulmaru"},
 		{"neodgm", "neodgm"},
 	} {
-		m, err := newJavaMachine(context.Background(), source, Application{}, nil, image.Pt(240, 320), 0, 0, 0, false, test.requested)
+		m, err := newJavaMachine(context.Background(), source, Application{}, nil, image.Pt(240, 320), 0, 0, guestgeom.Widening{}, false, test.requested)
 		if err != nil {
 			t.Fatal(err)
 		}

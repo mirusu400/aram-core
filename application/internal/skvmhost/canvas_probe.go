@@ -2,6 +2,7 @@ package skvmhost
 
 import (
 	"context"
+	"github.com/mirusu400/aram-core/application/internal/guestgeom"
 	"image"
 	"sync"
 	"time"
@@ -89,7 +90,7 @@ func probeSKVMCentredCanvas(
 ) image.Point {
 	ctx, cancel := context.WithTimeout(context.Background(), skvmCanvasProbeBudget)
 	defer cancel()
-	machine, err := newJavaMachine(ctx, source, app, &pkg, canvas, 0, 0, 0, false, "")
+	machine, err := newJavaMachine(ctx, source, app, &pkg, canvas, 0, 0, guestgeom.Widening{}, false, "")
 	if err != nil {
 		return canvas
 	}
