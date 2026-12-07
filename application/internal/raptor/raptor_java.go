@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"slices"
 	"strings"
 	"unicode/utf16"
 
@@ -201,7 +202,11 @@ var raptorJavaInputStreamVirtualMethods = []raptorJavaFixedVirtualMethod{
 // zero-length tile array and immediately threw at index 158 (issue #235).
 var raptorJavaDataInputStreamVirtualMethods = append(
 	append([]raptorJavaFixedVirtualMethod(nil), raptorJavaInputStreamVirtualMethods...),
+	raptorJavaFixedVirtualMethod{offset: 0x50, Name: "readFully", descriptor: "([B)V"},
+	raptorJavaFixedVirtualMethod{offset: 0x54, Name: "readFully", descriptor: "([BII)V"},
+	raptorJavaFixedVirtualMethod{offset: 0x5c, Name: "readBoolean", descriptor: "()Z"},
 	raptorJavaFixedVirtualMethod{offset: 0x68, Name: "readShort", descriptor: "()S"},
+	raptorJavaFixedVirtualMethod{offset: 0x74, Name: "readInt", descriptor: "()I"},
 )
 
 var raptorJavaOutputStreamVirtualMethods = []raptorJavaFixedVirtualMethod{
@@ -230,6 +235,7 @@ var raptorJavaFixedVirtualMethods = map[string][]raptorJavaFixedVirtualMethod{
 		// String against successive one-character String literals and branches
 		// when the result is zero. Only compareTo returns 0 on equality.
 		{offset: 0x44, Name: "compareTo", descriptor: "(Ljava/lang/String;)I"},
+		{offset: 0x50, Name: "startsWith", descriptor: "(Ljava/lang/String;)Z"},
 		// 생과일타이쿤2 counts line breaks with indexOf('\n', from). A missing
 		// 0x5c slot returned zero forever and trapped its startup parser (#286).
 		{offset: 0x58, Name: "indexOf", descriptor: "(I)I"},
@@ -351,12 +357,19 @@ var raptorJavaFixedVirtualMethods = map[string][]raptorJavaFixedVirtualMethod{
 	// Raptor class graph when the guest imports or receives them; a returned
 	// DataInputStream can therefore have no InputStream parent node to inherit
 	// from. 배틀몬스터 calls read([B) at slot 0x30 on exactly that wrapper (#235).
-	"java/io/InputStream":     raptorJavaInputStreamVirtualMethods,
-	"java/io/DataInputStream": raptorJavaDataInputStreamVirtualMethods,
+	"java/io/ByteArrayInputStream": raptorJavaInputStreamVirtualMethods,
+	"java/io/InputStream":          raptorJavaInputStreamVirtualMethods,
+	"java/io/DataInputStream":      raptorJavaDataInputStreamVirtualMethods,
 	// The same returned-wrapper rule applies to DataOutputStream. 배틀몬스터
 	// calls write([BII) and flush at slots 0x34 and 0x38 respectively (#235).
-	"java/io/OutputStream":     raptorJavaOutputStreamVirtualMethods,
-	"java/io/DataOutputStream": raptorJavaOutputStreamVirtualMethods,
+	"java/io/OutputStream": raptorJavaOutputStreamVirtualMethods,
+	"java/io/DataOutputStream": append(slices.Clone(raptorJavaOutputStreamVirtualMethods),
+		raptorJavaFixedVirtualMethod{offset: 0x40, Name: "writeBoolean", descriptor: "(Z)V"},
+		raptorJavaFixedVirtualMethod{offset: 0x50, Name: "writeInt", descriptor: "(I)V"},
+	),
+	"java/io/ByteArrayOutputStream": append(slices.Clone(raptorJavaOutputStreamVirtualMethods),
+		raptorJavaFixedVirtualMethod{offset: 0x44, Name: "toByteArray", descriptor: "()[B"},
+	),
 	// A Reader declares read(), read(char[]), read(char[],int,int), skip,
 	// ready, markSupported, mark, reset, close in that order, so its slots line
 	// up from 0x2c exactly as java/io/InputStream's do. 현영맞고2006 reads its

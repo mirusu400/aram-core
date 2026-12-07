@@ -306,12 +306,12 @@ type brewMemAStream struct {
 }
 
 type brewCallback struct {
-	socket    uint32 // owns an asynchronous network callback, zero for shell timers
-	readiness bool
-	serial    uint64
-	function  uint32
-	context   uint32
-	remaining time.Duration
+	socket        uint32 // owns an asynchronous network callback, zero for shell timers
+	readinessSlot uint32 // Readable or Writeable, zero for other callbacks
+	serial        uint64
+	function      uint32
+	context       uint32
+	remaining     time.Duration
 }
 
 type brewFile struct {
@@ -2348,7 +2348,7 @@ func (r *Runtime) RunCallbacks(ctx context.Context, elapsed time.Duration) error
 			}
 			break
 		}
-		if !found && r.deliverCanceledDueTimers {
+		if !found && expired.socket == 0 && r.deliverCanceledDueTimers {
 			// This applet treats already-expired callbacks as dispatched even
 			// when a preceding callback cancels their timer in the same frame.
 			if err := r.runCallback(ctx, expired); err != nil {

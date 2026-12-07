@@ -117,7 +117,6 @@ func TestKTFAsyncSendAndSocketReads(t *testing.T) {
 		}
 		return nil, errors.New("rejected datagram")
 	})
-	callKTF(2, netObject, socket)
 	const result, name, callback, buf = heapBase + 1024, heapBase + 1056, heapBase + 1088, heapBase + 1120
 	var encoded [24]byte
 	binary.LittleEndian.PutUint32(encoded[16:], 0x12000)
@@ -133,6 +132,8 @@ func TestKTFAsyncSendAndSocketReads(t *testing.T) {
 	if got := read(result, 8); !bytes.Equal(got, []byte{1, 0, 0, 0, 192, 0, 2, 1}) {
 		t.Fatalf("DNS result %x", got)
 	}
+	// The socket is associated after DNS returns in KTF ranking games.
+	callKTF(2, netObject, socket)
 	callKTF(3, 0x13000, 0x5678, 0)
 	if len(r.timers) != 2 || r.timers[0].context != 0x1234 || r.timers[1].context != 0x5678 {
 		t.Fatalf("DNS and connect callbacks %+v", r.timers)
@@ -181,5 +182,28 @@ func TestKTFAsyncSendAndSocketReads(t *testing.T) {
 	r.pollKTFSocket()
 	if r.ktfSocket != 0 || len(r.postedEvents) != 0 || len(r.timers) != 0 || polls != 2 {
 		t.Fatal("released socket retained network activity")
+	}
+}
+
+func TestKTFReadableRegistrationReplacesQueuedReader(t *testing.T) {
+	r := newSyntheticRuntime(t)
+	r.SetSocketExchange(func(string, uint16, uint64, []byte, uint64) ([]byte, error) {
+		return []byte("reply"), nil
+	})
+	object := persistentGuestCall(t, r, r.openGuestSocket, netObject, 1)
+	r.ktfSocket = object
+	register := func(slot, function uint32) {
+		t.Helper()
+		persistentGuestCall(t, r, func() error { return r.handleGuestSocketMethod(slot) }, object, function, 0)
+	}
+	register(2, 0x13000) // Reader is waiting when the reply arrives.
+	register(14, 0x14000)
+	if !r.exchangeDatagram(r.socketHandles[object], "test", 123, []byte("request")) {
+		t.Fatal("datagram rejected")
+	}
+	// Heroes Lore arms its next read in the send path, before callbacks run.
+	register(2, 0x15000)
+	if len(r.timers) != 2 || r.timers[0].function != 0x14000 || r.timers[1].function != 0x15000 {
+		t.Fatalf("expected the writer and the latest reader, got %+v", r.timers)
 	}
 }

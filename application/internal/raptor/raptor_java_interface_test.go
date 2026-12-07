@@ -118,7 +118,13 @@ func TestRaptorJavaLinkPublishesInterfaceMethods(t *testing.T) {
 
 func TestRaptorJavaConcreteDataStreamsExposeInheritedSlots(t *testing.T) {
 	for className, expected := range map[string]map[uint32]string{
+		"java/io/ByteArrayInputStream": {
+			0x30: "read([B)I",
+			0x3c: "available()I",
+		},
 		"java/io/DataInputStream": {
+			0x50: "readFully([B)V",
+			0x54: "readFully([BII)V",
 			0x30: "read([B)I",
 			0x68: "readShort()S",
 		},

@@ -3,8 +3,8 @@ package brewrt
 import (
 	"encoding/binary"
 	"fmt"
+	"net/netip"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/mirusu400/aram-core/cpu"
@@ -21,6 +21,8 @@ const (
 	brewNetNotifyStates     = uint32(0x000f) // OPENED, CLOSED, IDLE, ASLEEP
 	ktfSendComplete         = 0xff9b
 	maxBREWSocketBuffer     = 64 << 10
+	socketReadableSlot      = 2
+	socketWriteableSlot     = 14
 )
 
 // A BREW socket exists independently of a network connection. In particular,
@@ -31,7 +33,6 @@ type brewSocket struct {
 	lastError uint32
 	closed    bool
 	host      string
-	address   uint32
 	port      uint16
 	written   uint64
 	incoming  []byte
@@ -81,13 +82,18 @@ func (r *Runtime) handleGuestSocketMethod(slot uint32) error {
 		return fmt.Errorf("BREW socket object 0x%08x is not open", object)
 	}
 	switch slot {
-	case 2, 14: // IAStream::Readable, ISocket::Writeable
-		if r.socketExchange != nil && object == r.ktfSocket && socket.host != "" {
-			callback, err := r.socketCallback(object, true)
+	case socketReadableSlot, socketWriteableSlot:
+		if r.socketExchange != nil && object == r.ktfSocket {
+			callback, err := r.socketCallback(object, slot)
 			if err != nil {
 				return err
 			}
-			if slot == 2 {
+			if slot == socketReadableSlot {
+				// Readable replaces the prior one-shot registration, even if a
+				// datagram already made that callback runnable in this tick.
+				r.timers = slices.DeleteFunc(r.timers, func(c brewCallback) bool {
+					return c.socket == object && c.readinessSlot == socketReadableSlot
+				})
 				socket.readable = callback
 				r.notifySocketReader(socket)
 			} else if callback.function != 0 {
@@ -97,7 +103,7 @@ func (r *Runtime) handleGuestSocketMethod(slot uint32) error {
 		return r.cpu.WriteRegister(cpu.RegisterR0, 0)
 	case 4: // ISocket::Cancel
 		socket.readable = brewCallback{}
-		r.timers = slices.DeleteFunc(r.timers, func(c brewCallback) bool { return c.socket == object && c.readiness })
+		r.timers = slices.DeleteFunc(r.timers, func(c brewCallback) bool { return c.socket == object && c.readinessSlot != 0 })
 		return r.cpu.WriteRegister(cpu.RegisterR0, 0)
 	case 6: // ISocket::GetLastError
 		return r.cpu.WriteRegister(cpu.RegisterR0, socket.lastError)
@@ -130,18 +136,17 @@ func (r *Runtime) releaseSocket(object uint32) {
 	}
 }
 
-func (r *Runtime) socketCallback(object uint32, readiness bool) (brewCallback, error) {
+func (r *Runtime) socketCallback(object, readinessSlot uint32) (brewCallback, error) {
 	fn, err := r.cpu.ReadRegister(cpu.RegisterR1)
 	if err != nil {
 		return brewCallback{}, err
 	}
 	context, err := r.cpu.ReadRegister(cpu.RegisterR2)
-	return brewCallback{function: fn, context: context, socket: object, readiness: readiness}, err
+	return brewCallback{function: fn, context: context, socket: object, readinessSlot: readinessSlot}, err
 }
 
 func (r *Runtime) lookupVirtualHost() error {
-	socket := r.socketHandles[r.ktfSocket]
-	if socket == nil || r.socketExchange == nil {
+	if r.socketExchange == nil {
 		return r.cpu.WriteRegister(cpu.RegisterR0, 0)
 	}
 	nameAddress, err := r.cpu.ReadRegister(cpu.RegisterR2)
@@ -174,8 +179,6 @@ func (r *Runtime) lookupVirtualHost() error {
 	if err := r.cpu.WriteMemory(resultAddress, result[:]); err != nil {
 		return err
 	}
-	socket.host = strings.ToLower(strings.TrimSuffix(name, "."))
-	socket.address = binary.LittleEndian.Uint32(ip[:])
 	if fn := binary.LittleEndian.Uint32(callback[16:]); fn != 0 {
 		r.queueCallback(brewCallback{function: fn, context: binary.LittleEndian.Uint32(callback[20:]), socket: r.ktfSocket})
 	}
@@ -192,8 +195,8 @@ func (r *Runtime) ktfSocketMethod(slot uint32) error {
 		r.ktfSocket = object
 	case 3: // Complete association asynchronously, with status 0 in r1.
 		socket := r.socketHandles[r.ktfSocket]
-		if socket != nil && socket.host != "" && r.socketExchange != nil {
-			callback, err := r.socketCallback(r.ktfSocket, false)
+		if socket != nil && r.socketExchange != nil {
+			callback, err := r.socketCallback(r.ktfSocket, 0)
 			if err != nil {
 				return err
 			}
@@ -209,7 +212,7 @@ func (r *Runtime) ktfSocketMethod(slot uint32) error {
 
 func (r *Runtime) sendKTFDatagram() error {
 	socket := r.socketHandles[r.ktfSocket]
-	if r.socketExchange == nil || socket == nil || socket.host == "" || len(r.postedEvents) >= maxPostedEvents {
+	if r.socketExchange == nil || socket == nil || len(r.postedEvents) >= maxPostedEvents {
 		return r.cpu.WriteRegister(cpu.RegisterR0, brewNetWait)
 	}
 	dataAddress, err := r.cpu.ReadRegister(cpu.RegisterR1)
@@ -238,12 +241,19 @@ func (r *Runtime) sendKTFDatagram() error {
 	// The handset reports completion through IApplet::HandleEvent after the
 	// sending callback returns. Its status is independent of the byte count.
 	event := brewPostedEvent{classID: r.activeClassID, event: ktfSendComplete, wParam: 1, socket: socket}
-	if dest == socket.address && protocol.SocketEndpoint(socket.host, port) != "" && size > 0 && size <= maxBREWSocketBuffer {
+	var address [4]byte
+	binary.LittleEndian.PutUint32(address[:], dest)
+	host, named := protocol.BREWVirtualName(address)
+	if !named {
+		host = netip.AddrFrom4(address).String()
+	}
+	if protocol.SocketEndpoint(host, port) != "" && size > 0 && size <= maxBREWSocketBuffer {
 		data := make([]byte, size)
 		if err := r.cpu.ReadMemory(dataAddress, data); err != nil {
 			return err
 		}
-		if r.exchangeDatagram(socket, port, data) {
+		if r.exchangeDatagram(socket, host, port, data) {
+			socket.host = host
 			socket.port = port
 			socket.written += uint64(size)
 			result = size
@@ -254,9 +264,9 @@ func (r *Runtime) sendKTFDatagram() error {
 	return r.cpu.WriteRegister(cpu.RegisterR0, result)
 }
 
-func (r *Runtime) exchangeDatagram(socket *brewSocket, port uint16, data []byte) bool {
+func (r *Runtime) exchangeDatagram(socket *brewSocket, host string, port uint16, data []byte) bool {
 	room := uint64(maxBREWSocketBuffer - len(socket.incoming))
-	reply, err := r.socketExchange(socket.host, port, socket.written, data, room)
+	reply, err := r.socketExchange(host, port, socket.written, data, room)
 	if err != nil || uint64(len(reply)) > room {
 		socket.lastError = brewNetDown
 		return false
@@ -301,13 +311,13 @@ func (r *Runtime) notifySocketReader(socket *brewSocket) {
 
 func (r *Runtime) pollKTFSocket() {
 	socket := r.socketHandles[r.ktfSocket]
-	if r.socketExchange == nil || socket == nil || socket.readable.function == 0 || socket.port == 0 || r.clock < socket.nextPoll {
+	if r.socketExchange == nil || socket == nil || socket.readable.function == 0 || socket.port == 0 || !protocol.BREWCanPoll(socket.host, socket.port) || r.clock < socket.nextPoll {
 		return
 	}
 	// Peer moves can arrive while the guest has no outgoing requests.
 	// Use virtual time and stop polling when the one-shot reader is canceled.
 	socket.nextPoll = r.clock + 250*time.Millisecond
-	if !r.exchangeDatagram(socket, socket.port, nil) {
+	if !r.exchangeDatagram(socket, socket.host, socket.port, nil) {
 		r.notifySocketReader(socket)
 	}
 }

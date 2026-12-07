@@ -43,6 +43,14 @@ func (r *Runtime) handleInputStreamMethod(
 	if stream != nil {
 		streamLength = uint32(len(stream.data))
 	}
+	// Raptor represents a first-run read from a missing database record as
+	// an empty byte array. Its AOT caller has no exception unwinding and reads
+	// the boolean/integer defaults through DataInputStream before saving.
+	if r.LenientMissingRead && stream != nil && streamLength == 0 &&
+		streamInstance != instance && (name == "readBoolean" || name == "readInt") &&
+		r.lwcClassName(streamInstance) == "java/io/ByteArrayInputStream" {
+		return 0, nil
+	}
 	if name != "<init>" && name != "close" {
 		length, finish, err := r.prepareKTFFileInput(streamInstance)
 		if err != nil {

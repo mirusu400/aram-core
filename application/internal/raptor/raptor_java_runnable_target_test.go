@@ -2,6 +2,38 @@ package raptor
 
 import "testing"
 
+func TestRunnableUsesInheritedInterfaceIndexInReceiverVTable(t *testing.T) {
+	public := newPublicRuntime(t)
+	runtime := &Runtime{CPU: public.CPU, Public: public}
+	java, err := runtime.ensureJavaRuntime()
+	check(t, err)
+	parent := newRaptorTestClass(t, runtime, java, "app/Worker", "java/lang/Object", nil)
+	class := newRaptorTestClass(t, runtime, java, "app/Child", parent.Name, nil)
+	const slots = 20
+	table, err := public.Heap.Allocate(4+slots*4, true)
+	check(t, err)
+	interfaces, err := public.Heap.Allocate(16, true)
+	check(t, err)
+	name, err := runtime.allocateJavaCString("java/lang/Runnable")
+	check(t, err)
+	check(t, public.WriteU32(parent.descriptor+0x14, interfaces))
+	check(t, public.WriteU32(parent.descriptor+0x24, slots<<16))
+	check(t, public.WriteU32(interfaces, 1))
+	check(t, public.WriteU32(interfaces+4, interfaces+8))
+	check(t, public.WriteU32(interfaces+8, name))
+	check(t, public.WriteU32(interfaces+12, 14))
+	check(t, public.WriteU32(class.descriptor+0x24, slots<<16))
+	check(t, public.WriteU32(table+4+14*4, 0x2800))
+	check(t, public.WriteU32(table+raptorJavaThreadRunSlot, 0x2400))
+	class.guestVTable = table
+	object, err := public.Heap.Allocate(12, true)
+	check(t, err)
+	check(t, public.WriteU32(object+4, class.Holder))
+	if got := runtime.raptorJavaThreadRun(java, object); got != 0x2800 {
+		t.Fatalf("inherited Runnable.run body = %#x", got)
+	}
+}
+
 // The compact Runnable special case must not shift normal Thread dispatch or
 // infer a sole run method for Object subclasses with more than one own slot.
 func TestRaptorJavaThreadRunOtherLayoutsUnchanged(t *testing.T) {

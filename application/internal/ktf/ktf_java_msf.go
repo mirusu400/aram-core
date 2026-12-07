@@ -437,7 +437,7 @@ func (r *Runtime) newOfflineMSFSocket(urlAddress uint32) (uint32, error) {
 			r.socketServices[instance] = id
 		}
 	}
-	if parseErr == nil && parsed.Scheme == "socket" {
+	if parseErr == nil && (parsed.Scheme == "socket" || parsed.Scheme == "billsocket") {
 		port, portErr := strconv.ParseUint(parsed.Port(), 10, 16)
 		if portErr == nil && shared.IsLocalSocketEndpoint(parsed.Hostname(), uint16(port)) {
 			if len(r.socketServices) >= maxKTFStateEntries {

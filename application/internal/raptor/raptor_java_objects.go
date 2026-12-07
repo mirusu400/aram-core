@@ -885,31 +885,36 @@ func (r *Runtime) RepaintDirtyJavaCard(ctx context.Context) (bool, error) {
 	return true, r.paintRaptorJavaCard(ctx, r.Java, card)
 }
 
-// raptorJavaThreadRun resolves the body a started thread runs. A class the
-// module publishes metadata for is resolved by name along its chain; one it
-// does not is read out of the vtable the module built for it. Thread subclasses
-// place run next to start; a single-method Runnable directly extending Object
-// has no start slot. See raptorJavaThreadRunSlot.
+// raptorJavaThreadRun resolves the run()V body for a started thread. Compact
+// classes can omit the named method table while their interface map still
+// locates Runnable.run in the receiver's original vtable.
 func (r *Runtime) raptorJavaThreadRun(java *JavaRuntime, target uint32) uint32 {
-	class := r.raptorJavaClassForObject(java, target)
-	for depth := 0; class != nil && depth < 256; depth++ {
+	receiver := r.raptorJavaClassForObject(java, target)
+	var runnableSlot uint32
+	for class, depth := receiver, 0; class != nil && depth < 256; depth++ {
 		if run, found := DeclaredMethod(class, "run", "()V"); found && run.Body != 0 {
 			return run.Body
 		}
+		if runnableSlot == 0 {
+			layout, err := r.Public.ReadU32(class.descriptor + 0x24)
+			if err == nil {
+				runnableSlot = r.runnableMethodSlot(class, layout>>16)
+			}
+		}
 		class = java.ClassByName[class.parentName]
 	}
-	for class = r.raptorJavaClassForObject(java, target); class != nil; {
+	for class, depth := receiver, 0; class != nil && depth < 256; depth++ {
 		if class.guestVTable != 0 {
-			slot := uint32(raptorJavaThreadRunSlot)
-			// A Thread(Runnable) target need not extend Thread. For a direct
-			// Object subclass with exactly one own virtual slot, Runnable's
-			// run() occupies that sole slot, after Object's ten slots. There
-			// is no inherited Thread.start slot before it. The descriptor's
-			// high halfword is the same slot count used by the vtable builder.
-			if class.parentName == "java/lang/Object" {
-				layout, err := r.Public.ReadU32(class.descriptor + 0x24)
-				if err == nil && layout>>16 == 11 {
-					slot = 0x2c
+			slot := runnableSlot
+			if slot == 0 {
+				slot = raptorJavaThreadRunSlot
+				// Older classes without interface metadata sometimes expose
+				// only one Object subclass slot. That slot is their run().
+				if class.parentName == "java/lang/Object" {
+					layout, err := r.Public.ReadU32(class.descriptor + 0x24)
+					if err == nil && layout>>16 == 11 {
+						slot = 0x2c
+					}
 				}
 			}
 			body, err := r.Public.ReadU32(class.guestVTable + slot)
@@ -918,6 +923,37 @@ func (r *Runtime) raptorJavaThreadRun(java *JavaRuntime, target uint32) uint32 {
 			}
 		}
 		class = java.ClassByName[class.parentName]
+	}
+	return 0
+}
+
+// Each interface record in an AOT class names the interface and lists its
+// implementation's virtual indices. Runnable declares just run()V.
+func (r *Runtime) runnableMethodSlot(class *raptorJavaClass, slots uint32) uint32 {
+	table, err := r.Public.ReadU32(class.descriptor + 0x14)
+	if err != nil || table == 0 {
+		return 0
+	}
+	count, err := r.Public.ReadU32(table)
+	if err != nil || count > 256 {
+		return 0
+	}
+	for i := uint32(0); i < count; i++ {
+		record, err := r.Public.ReadU32(table + 4 + i*4)
+		if err != nil || record == 0 {
+			continue
+		}
+		name, err := r.Public.ReadU32(record)
+		if err != nil {
+			continue
+		}
+		value, err := r.Public.ReadCString(name)
+		if err == nil && string(value) == "java/lang/Runnable" {
+			index, err := r.Public.ReadU32(record + 4)
+			if err == nil && index < slots {
+				return (index + 1) * 4
+			}
+		}
 	}
 	return 0
 }
