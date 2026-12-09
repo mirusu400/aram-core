@@ -111,10 +111,7 @@ func newRuntimeForProfile(
 	if err != nil {
 		return nil, fmt.Errorf("initialize KTF runtime: %w", err)
 	}
-	patchedClient, inotiaRewardHandle, err := patchInotiaRewardHandle(patchedClient)
-	if err != nil {
-		return nil, fmt.Errorf("initialize KTF runtime: %w", err)
-	}
+	patchedClient, inotiaRewardHandle := patchInotiaRewardHandle(patchedClient)
 	imageSize := uint64(len(pkg.Client)) + uint64(pkg.BSSSize)
 	if imageSize > uint64(^uint32(0))-uint64(ImageBase) {
 		return nil, fmt.Errorf("initialize KTF runtime: image range exceeds guest address space")

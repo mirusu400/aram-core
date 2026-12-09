@@ -10,7 +10,8 @@ import (
 	"github.com/mirusu400/aram-core/cpu/interpreter"
 )
 
-// Addresses inside the repaired builder and the helper its strip call names.
+// Addresses inside the repaired builder of the reference layout and the
+// helper its strip call names.
 const (
 	inotiaBuilderBranchNoText   = ImageBase + 0x47120
 	inotiaBuilderBranchEmpty    = ImageBase + 0x4712c
@@ -29,52 +30,222 @@ const (
 	inotiaSyntheticBuilderFrame = inotiaSyntheticStackTop - 36
 )
 
-func syntheticInotiaClient() []byte {
-	last := inotiaRewardHandlePatches[len(inotiaRewardHandlePatches)-1]
-	client := make([]byte, last.offset+len(last.original))
-	for _, patch := range inotiaRewardHandlePatches {
-		copy(client[patch.offset:], patch.original)
-	}
-	return client
+// inotiaLayout places a synthetic builder, the helper its strip call names
+// and its caller's bl at client offsets.
+type inotiaLayout struct {
+	builder, helper, caller, size int
 }
 
-func TestInotiaRewardHandleRequiresAuthenticatedInstructions(t *testing.T) {
-	client := syntheticInotiaClient()
-	original := bytes.Clone(client)
-	unmatched, enabled, err := patchInotiaRewardHandle(client)
-	if err != nil || enabled || !bytes.Equal(unmatched, original) {
-		t.Fatalf("unmatched client patched: enabled=%t err=%v", enabled, err)
+var (
+	inotiaReferenceLayout = inotiaLayout{builder: 0x47090, helper: 0xd044, caller: 0x474cc, size: 0x47600}
+	inotiaRelocatedLayout = inotiaLayout{builder: 0x2000, helper: 0x1000, caller: 0x3000, size: 0x4000}
+)
+
+// Offsets inside the synthetic builder of parts a rebuild may change.
+const (
+	inotiaSyntheticConstant    = 0x20 // movs r3, #1
+	inotiaSyntheticLiteralLoad = 0x24 // ldr r2, [pc, #16]
+	inotiaSyntheticCall        = 0x28 // bl helper
+	inotiaSyntheticRegister    = 0x40 // mov r8, r8
+)
+
+// syntheticInotiaClient lays out a builder holding the instructions the repair
+// rewrites, called the way the title calls it, and returns the builder's shape.
+func syntheticInotiaClient(t testing.TB, layout inotiaLayout) ([]byte, string) {
+	t.Helper()
+	client := make([]byte, layout.size)
+	for at := layout.builder; at < layout.builder+inotiaRewardBuilderSize; at += 2 {
+		binary.LittleEndian.PutUint16(client[at:], 0x46c0) // mov r8, r8
 	}
-	patched, enabled, err := patchInotiaRewardHandleForDigest(inotiaClientSHA256, client)
-	if err != nil || !enabled {
-		t.Fatalf("authenticated client not patched: enabled=%t err=%v", enabled, err)
+	binary.LittleEndian.PutUint16(client[layout.builder+inotiaSyntheticConstant:], 0x2301)
+	binary.LittleEndian.PutUint16(client[layout.builder+inotiaSyntheticLiteralLoad:], 0x4a04)
+	call := layout.builder + inotiaSyntheticCall
+	if !encodeThumbCall(client, call, layout.helper-call) {
+		t.Fatal("encode builder call")
 	}
-	if !bytes.Equal(client, original) {
-		t.Fatal("patch mutated package client bytes")
+	for _, site := range inotiaRewardHandleSites {
+		copy(client[layout.builder+site.offset:], site.original)
 	}
-	for _, patch := range inotiaRewardHandlePatches {
-		if !bytes.Equal(patched[patch.offset:patch.offset+len(patch.patched)], patch.patched) {
-			t.Fatalf("reward builder at 0x%x not patched", patch.offset)
+	strip := layout.builder + inotiaRewardTrailingCheck + inotiaRewardStripCall
+	if !encodeThumbCall(client, strip, layout.helper-strip) {
+		t.Fatal("encode strip call")
+	}
+	copy(client[layout.caller-4:], []byte{0x21, 0x68, 0x30, 0x1c}) // ldr r1, [r4]; adds r0, r6, #0
+	if !encodeThumbCall(client, layout.caller, layout.builder-layout.caller) {
+		t.Fatal("encode caller")
+	}
+	return client, thumbShapeDigest(client[layout.builder : layout.builder+inotiaRewardBuilderSize])
+}
+
+func TestInotiaRewardHandleFindsBuilderByShape(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		layout inotiaLayout
+		edit   func([]byte, inotiaLayout)
+	}{
+		{"reference layout", inotiaReferenceLayout, nil},
+		{"relocated builder", inotiaRelocatedLayout, nil},
+		{"rebuilt constants and calls", inotiaRelocatedLayout, func(client []byte, layout inotiaLayout) {
+			client[layout.builder+inotiaSyntheticConstant] = 0x07
+			client[layout.builder+inotiaSyntheticLiteralLoad] = 0x09
+			call := layout.builder + inotiaSyntheticCall
+			if !encodeThumbCall(client, call, 0x10) {
+				t.Fatal("move builder call")
+			}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client, shape := syntheticInotiaClient(t, test.layout)
+			if test.edit != nil {
+				test.edit(client, test.layout)
+			}
+			original := bytes.Clone(client)
+			patched, edits := patchInotiaRewardHandleForShape(shape, client)
+			if !bytes.Equal(client, original) {
+				t.Fatal("patch mutated package client bytes")
+			}
+			if len(edits) != len(inotiaRewardHandleSites) {
+				t.Fatalf("edits = %d, want %d", len(edits), len(inotiaRewardHandleSites))
+			}
+			repairedCall := inotiaRewardRepairedStripBL
+			for index, site := range inotiaRewardHandleSites {
+				at := test.layout.builder + site.offset
+				edit := edits[index]
+				if edit.offset != at || !bytes.Equal(edit.original, original[at:at+len(site.original)]) ||
+					!bytes.Equal(patched[at:at+len(site.patched)], edit.patched) {
+					t.Fatalf("site 0x%x: edit %+v does not describe the patched client", site.offset, edit)
+				}
+				want := bytes.Clone(site.patched)
+				if site.offset == inotiaRewardTrailingCheck && test.layout != inotiaReferenceLayout {
+					copy(want[repairedCall:repairedCall+4], edit.patched[repairedCall:repairedCall+4])
+				}
+				if !bytes.Equal(edit.patched, want) {
+					t.Fatalf("site 0x%x patched to % x, want % x", site.offset, edit.patched, want)
+				}
+			}
+			call := test.layout.builder + inotiaRewardTrailingCheck + repairedCall
+			target, ok := thumbCallTarget(patched, call)
+			if !ok || call+target != test.layout.helper {
+				t.Fatalf("repaired strip call targets 0x%x, want 0x%x", call+target, test.layout.helper)
+			}
+			for at := range patched {
+				if patched[at] != original[at] && (at < test.layout.builder || at >= test.layout.builder+inotiaRewardBuilderSize) {
+					t.Fatalf("patch changed client offset 0x%x outside the builder", at)
+				}
+			}
+		})
+	}
+}
+
+func TestInotiaRewardHandleLeavesOtherBuildersAlone(t *testing.T) {
+	layout := inotiaRelocatedLayout
+	builder := layout.builder
+	for _, test := range []struct {
+		name string
+		edit func([]byte) []byte
+	}{
+		{"other register use", func(client []byte) []byte {
+			client[builder+inotiaSyntheticRegister] = 0xc9 // mov r9, r9
+			return client
+		}},
+		{"other trailing character", func(client []byte) []byte {
+			client[builder+inotiaRewardTrailingCheck] = 0x99 // movs r2, #0x99
+			return client
+		}},
+		{"other strip argument", func(client []byte) []byte {
+			client[builder+inotiaRewardTrailingCheck+0x18] = 0x01 // movs r2, #1
+			return client
+		}},
+		{"strip call cleared", func(client []byte) []byte {
+			copy(client[builder+inotiaRewardTrailingCheck+inotiaRewardStripCall:], []byte{0xc0, 0x46, 0xc0, 0x46})
+			return client
+		}},
+		{"caller passes another variable", func(client []byte) []byte {
+			client[layout.caller-4] = 0x29 // ldr r1, [r5]
+			return client
+		}},
+		{"caller replaces r4", func(client []byte) []byte {
+			client[layout.caller-2] = 0x34 // adds r4, r6, #0
+			return client
+		}},
+		{"no caller", func(client []byte) []byte {
+			copy(client[layout.caller:], []byte{0xc0, 0x46, 0xc0, 0x46})
+			return client
+		}},
+		{"address taken", func(client []byte) []byte {
+			binary.LittleEndian.PutUint32(client[layout.size-8:], ImageBase+uint32(builder)|1)
+			return client
+		}},
+		{"two builders", func(client []byte) []byte {
+			copy(client[0x3800:], client[builder:builder+inotiaRewardBuilderSize])
+			copy(client[0x3c00-4:], client[layout.caller-4:layout.caller])
+			if !encodeThumbCall(client, 0x3c00, 0x3800-0x3c00) {
+				t.Fatal("encode second caller")
+			}
+			return client
+		}},
+		{"truncated builder", func(client []byte) []byte {
+			return client[:builder+inotiaRewardBuilderSize-2]
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client, shape := syntheticInotiaClient(t, layout)
+			client = test.edit(client)
+			before := bytes.Clone(client)
+			patched, edits := patchInotiaRewardHandleForShape(shape, client)
+			if edits != nil || !bytes.Equal(patched, before) || !bytes.Equal(client, before) {
+				t.Fatalf("builder repaired: %d edits", len(edits))
+			}
+		})
+	}
+	client, _ := syntheticInotiaClient(t, layout)
+	if patched, edits := patchInotiaRewardHandle(client); edits != nil || !bytes.Equal(patched, client) {
+		t.Fatal("synthetic builder matched the reference shape")
+	}
+}
+
+func TestThumbCallEncodingRoundTrips(t *testing.T) {
+	// The reference builder's strip call, before and after the repair.
+	for _, test := range []struct {
+		at    int
+		bytes []byte
+	}{
+		{0x47154, []byte{0xc5, 0xf7, 0x76, 0xff}},
+		{0x47148, []byte{0xc5, 0xf7, 0x7c, 0xff}},
+	} {
+		target, ok := thumbCallTarget(test.bytes, 0)
+		if !ok || test.at+target != 0xd044 {
+			t.Fatalf("bl at 0x%x targets 0x%x", test.at, test.at+target)
+		}
+		encoded := make([]byte, 4)
+		if !encodeThumbCall(encoded, 0, target) || !bytes.Equal(encoded, test.bytes) {
+			t.Fatalf("bl at 0x%x encodes as % x", test.at, encoded)
 		}
 	}
-	again, enabled, err := patchInotiaRewardHandleForDigest(inotiaPatchedClientSHA256, patched)
-	if err != nil || !enabled || !bytes.Equal(again, patched) {
-		t.Fatalf("patched client not accepted: enabled=%t err=%v", enabled, err)
-	}
-	for _, patch := range inotiaRewardHandlePatches {
-		bad := bytes.Clone(client)
-		bad[patch.offset] ^= 1
-		before := bytes.Clone(bad)
-		if _, _, err := patchInotiaRewardHandleForDigest(inotiaClientSHA256, bad); err == nil {
-			t.Fatalf("changed instructions at 0x%x accepted", patch.offset)
+	for _, target := range []int{4, 4 - 1<<22, 2 + 1<<22} {
+		encoded := make([]byte, 4)
+		if !encodeThumbCall(encoded, 0, target) {
+			t.Fatalf("encode target %d", target)
 		}
-		if !bytes.Equal(bad, before) {
-			t.Fatal("failed patch mutated client")
-		}
-		if _, _, err := patchInotiaRewardHandleForDigest(inotiaClientSHA256, client[:patch.offset]); err == nil {
-			t.Fatalf("client truncated at 0x%x accepted", patch.offset)
+		if got, ok := thumbCallTarget(encoded, 0); !ok || got != target {
+			t.Fatalf("target %d decodes as %d", target, got)
 		}
 	}
+	for _, target := range []int{3, 4 + 1<<22, 2 - 1<<22} {
+		if encodeThumbCall(make([]byte, 4), 0, target) {
+			t.Fatalf("target %d encoded", target)
+		}
+	}
+}
+
+func inotiaReferenceRepair(t *testing.T) ([]byte, []byte, []inotiaRewardEdit) {
+	t.Helper()
+	client, shape := syntheticInotiaClient(t, inotiaReferenceLayout)
+	patched, edits := patchInotiaRewardHandleForShape(shape, client)
+	if edits == nil {
+		t.Fatal("reference builder not repaired")
+	}
+	return client, patched, edits
 }
 
 // newInotiaBuilderFrame maps the repaired builder at its client address and
@@ -83,10 +254,7 @@ func TestInotiaRewardHandleRequiresAuthenticatedInstructions(t *testing.T) {
 // the address of its reward text handle, which still holds the stale handle.
 func newInotiaBuilderFrame(t *testing.T) *interpreter.Backend {
 	t.Helper()
-	client, enabled, err := patchInotiaRewardHandleForDigest(inotiaClientSHA256, syntheticInotiaClient())
-	if err != nil || !enabled {
-		t.Fatalf("patch synthetic client: enabled=%t err=%v", enabled, err)
-	}
+	_, client, _ := inotiaReferenceRepair(t)
 	backend := interpreter.New()
 	t.Cleanup(func() { _ = backend.Close() })
 	check(t, backend.Map(ImageBase, uint32(len(client)+0x1000), cpu.PermissionRead|cpu.PermissionWrite|cpu.PermissionExecute))
@@ -227,19 +395,21 @@ func TestRestoreInotiaRewardHandleValidatesEverySite(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			backend := interpreter.New()
 			defer backend.Close()
-			client := syntheticInotiaClient()
+			client, _, edits := inotiaReferenceRepair(t)
 			for index, patched := range test.patched {
 				if patched {
-					patch := inotiaRewardHandlePatches[index]
-					copy(client[patch.offset:], patch.patched)
+					copy(client[edits[index].offset:], edits[index].patched)
 				}
 			}
 			if test.corrupt >= 0 {
-				client[inotiaRewardHandlePatches[test.corrupt].offset] ^= 1
+				client[edits[test.corrupt].offset] ^= 1
 			}
 			check(t, backend.Map(ImageBase, uint32(len(client)), cpu.PermissionRead|cpu.PermissionWrite|cpu.PermissionExecute))
 			check(t, backend.WriteMemory(ImageBase, client))
-			runtime := &Runtime{CPU: backend, inotiaRewardHandle: test.enabled}
+			runtime := &Runtime{CPU: backend}
+			if test.enabled {
+				runtime.inotiaRewardHandle = edits
+			}
 			err := runtime.RestoreKnownClientPatches()
 			if (err != nil) != (test.corrupt >= 0) {
 				t.Fatalf("restore error=%v", err)
@@ -252,9 +422,9 @@ func TestRestoreInotiaRewardHandleValidatesEverySite(t *testing.T) {
 				}
 				return
 			}
-			for _, patch := range inotiaRewardHandlePatches {
-				if !bytes.Equal(got[patch.offset:patch.offset+len(patch.patched)], patch.patched) {
-					t.Fatalf("snapshot reward builder at 0x%x not upgraded", patch.offset)
+			for _, edit := range edits {
+				if !bytes.Equal(got[edit.offset:edit.offset+len(edit.patched)], edit.patched) {
+					t.Fatalf("snapshot reward builder at 0x%x not upgraded", edit.offset)
 				}
 			}
 			check(t, runtime.RestoreKnownClientPatches())

@@ -141,7 +141,7 @@ type Runtime struct {
 	dataInputStreamJavaABI   bool
 	makjangCopyGuard         bool
 	astonishiaDecisionLabels bool
-	inotiaRewardHandle       bool
+	inotiaRewardHandle       []inotiaRewardEdit
 
 	// gcExtraWeakTables and gcExtraRootWalkers let a runtime that shares this
 	// Java heap (Raptor) extend the collector without this package importing
