@@ -58,6 +58,9 @@ func (r *Runtime) RestoreKnownClientPatches() error {
 	if err := r.restoreAstonishiaDecisionLabels(); err != nil {
 		return err
 	}
+	if err := r.restoreInotiaRewardHandle(); err != nil {
+		return err
+	}
 	if !r.makjangCopyGuard {
 		return nil
 	}
