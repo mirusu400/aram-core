@@ -164,6 +164,7 @@ type Runtime struct {
 	// the last collection, failed requests included.
 	javaHeapRequestedSinceGC uint64
 	javaConstructionRoots    []uint32
+	javaConstructionHolds    int
 
 	Services      *shared.Services
 	serviceConfig shared.Config

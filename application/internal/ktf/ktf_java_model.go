@@ -1046,6 +1046,7 @@ func (r *Runtime) javaArrayClass(elementType uint32) (string, uint32, error) {
 }
 
 func (r *Runtime) EnsureJavaClass(name string) (uint32, error) {
+	defer r.holdJavaConstruction()()
 	if class := r.JavaClasses[name]; class != 0 {
 		// The collector can reclaim the guest heap slot a cached class lived
 		// in while this name cache still points at it (issue #145): the
@@ -1158,6 +1159,7 @@ func (r *Runtime) EnsureJavaClass(name string) (uint32, error) {
 // execution or metadata writes. Do not replace that live check with a durable
 // "already augmented" flag: both the guest declarations and host specs can change.
 func (r *Runtime) augmentHostJavaClass(class JavaClass, name string) error {
+	defer r.holdJavaConstruction()()
 	spec, ok := HostJavaClassSpecs[name]
 	if !ok {
 		return nil

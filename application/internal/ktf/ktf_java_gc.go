@@ -85,7 +85,54 @@ const ktfGCGrowthBeforeRetry = 65536
 func (r *Runtime) pinJavaConstruction(address uint32) func() {
 	count := len(r.javaConstructionRoots)
 	r.javaConstructionRoots = append(r.javaConstructionRoots, address)
-	return func() { r.javaConstructionRoots = r.javaConstructionRoots[:count] }
+	return func() {
+		// Inside a hold the outermost hold releases everything at once.
+		if r.javaConstructionHolds == 0 {
+			r.javaConstructionRoots = r.javaConstructionRoots[:count]
+		}
+	}
+}
+
+// holdJavaConstruction keeps every block allocated from now until the returned
+// function runs. It is for a builder that makes several blocks and links them
+// only at the end - a class with its name, tables and records, a method record
+// with its name - where a collection started by the second allocation would
+// otherwise free the first. Holds nest; the outermost one releases. A held
+// stretch must not run guest code: nothing the guest allocates meanwhile could
+// be reclaimed.
+func (r *Runtime) holdJavaConstruction() func() {
+	count := len(r.javaConstructionRoots)
+	r.javaConstructionHolds++
+	return func() {
+		r.javaConstructionHolds--
+		if r.javaConstructionHolds == 0 {
+			r.javaConstructionRoots = r.javaConstructionRoots[:count]
+		}
+	}
+}
+
+// holdJavaHostCall is the hold every host handler runs under. A handler builds
+// its result in host code - a Calendar and then its TimeZone, an array and then
+// its element class - and the guest sees none of it until the handler returns,
+// so no stack, register or field refers to the first block while the next
+// allocation collects. Unlike holdJavaConstruction it releases only what its
+// own handler allocated: a handler may call back into the guest, and each host
+// call made from there holds and releases its own blocks, so guest allocation
+// under a long-running handler stays collectable.
+func (r *Runtime) holdJavaHostCall() func() {
+	count := len(r.javaConstructionRoots)
+	r.javaConstructionHolds++
+	return func() {
+		r.javaConstructionHolds--
+		r.javaConstructionRoots = r.javaConstructionRoots[:count]
+	}
+}
+
+// heldJavaAllocation records a new block for the current hold, if any.
+func (r *Runtime) heldJavaAllocation(address uint32) {
+	if address != 0 && r.javaConstructionHolds > 0 {
+		r.javaConstructionRoots = append(r.javaConstructionRoots, address)
+	}
 }
 
 // ktfGCBytesBeforeRetry is the other way a second collection earns its cost:
@@ -104,6 +151,7 @@ func (r *Runtime) allocateJavaHeapBytes(size uint32, clear bool) (uint32, error)
 		return 0, err
 	}
 	if address != 0 {
+		r.heldJavaAllocation(address)
 		return address, nil
 	}
 	// A collection costs a scan of every mapped region and every live block, so
@@ -122,7 +170,9 @@ func (r *Runtime) allocateJavaHeapBytes(size uint32, clear bool) (uint32, error)
 	if freed == 0 {
 		return 0, nil
 	}
-	return r.Heap.Allocate(size, clear)
+	address, err = r.Heap.Allocate(size, clear)
+	r.heldJavaAllocation(address)
+	return address, err
 }
 
 // requestJavaHeapCollection handles the advisory System.gc and Runtime.gc

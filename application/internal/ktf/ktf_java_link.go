@@ -175,6 +175,7 @@ func (r *Runtime) javaObjectClassHeader(
 }
 
 func (r *Runtime) ensureJavaClassBridge(class JavaClass) (uint32, error) {
+	defer r.holdJavaConstruction()()
 	if r.javaClassBridges == nil {
 		r.javaClassBridges = make(map[uint32]uint32)
 	}
@@ -232,6 +233,7 @@ func (r *Runtime) ensureJavaClassBridge(class JavaClass) (uint32, error) {
 }
 
 func (r *Runtime) rebuildHostJavaVTable(classAddress uint32) error {
+	defer r.holdJavaConstruction()()
 	class, err := r.InspectJavaClass(classAddress)
 	if err != nil {
 		return err
@@ -392,6 +394,7 @@ const (
 )
 
 func (r *Runtime) buildKnlInterface() (uint32, error) {
+	defer r.holdJavaConstruction()()
 	if r.knlInterface != 0 {
 		return r.knlInterface, nil
 	}
@@ -464,6 +467,7 @@ func (r *Runtime) buildKnlInterface() (uint32, error) {
 }
 
 func (r *Runtime) buildFastRelayInterface() (uint32, error) {
+	defer r.holdJavaConstruction()()
 	address, err := r.buildKnlInterface()
 	if err != nil {
 		return 0, err
@@ -472,6 +476,7 @@ func (r *Runtime) buildFastRelayInterface() (uint32, error) {
 }
 
 func (r *Runtime) buildJBInterface() (uint32, error) {
+	defer r.holdJavaConstruction()()
 	if r.jbInterface != 0 {
 		return r.jbInterface, nil
 	}
@@ -814,6 +819,7 @@ func (r *Runtime) ResolveJavaField(
 	name string,
 	descriptor string,
 ) (uint32, error) {
+	defer r.holdJavaConstruction()()
 	classWords, err := r.ReadWords(class.Address, 5)
 	if err != nil {
 		return 0, err
@@ -873,6 +879,7 @@ func (r *Runtime) addHostJavaField(
 	name string,
 	descriptor string,
 ) (uint32, error) {
+	defer r.holdJavaConstruction()()
 	if name == "" || descriptor == "" {
 		return 0, errors.New("host Java field name or descriptor is empty")
 	}
@@ -1318,6 +1325,7 @@ func (r *Runtime) resolveJavaMethod(
 	name string,
 	descriptor string,
 ) (uint32, error) {
+	defer r.holdJavaConstruction()()
 	if classAddress := r.javaVTableClasses[classOrVTable]; classAddress != 0 {
 		return r.resolveJavaMethod(classAddress, name, descriptor)
 	}
@@ -1448,6 +1456,7 @@ func (r *Runtime) addHostJavaMethod(
 	name string,
 	descriptor string,
 ) (uint32, error) {
+	defer r.holdJavaConstruction()()
 	stub := r.RegisterHostCall(
 		fmt.Sprintf("java.method.%s.%s%s", class.Name, name, descriptor),
 		HostJavaMethod(class.Name, name, descriptor),
@@ -1619,6 +1628,7 @@ func (r *Runtime) installHostJavaVirtualMethodForClass(
 	methodAddress uint32,
 	slot uint16,
 ) error {
+	defer r.holdJavaConstruction()()
 	classWords, err := r.ReadWords(classAddress, 5)
 	if err != nil {
 		return err

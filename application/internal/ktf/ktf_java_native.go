@@ -140,7 +140,9 @@ func (r *Runtime) invokeHostHandler(
 	if err != nil {
 		return 0, err
 	}
+	release := r.holdJavaHostCall()
 	value, callErr := host.handler(ctx, r)
+	release()
 	r.popHostCallScope(scope)
 	return value, callErr
 }

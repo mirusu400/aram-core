@@ -392,6 +392,7 @@ func (r *Runtime) sortKTFDatabase(
 			if err != nil {
 				return false, err
 			}
+			defer r.pinJavaConstruction(array)()
 			result, err := r.invokeJavaVirtual(
 				ctx,
 				filter,
@@ -428,10 +429,14 @@ func (r *Runtime) sortKTFDatabase(
 			if err != nil {
 				return 0, err
 			}
+			// Nothing refers to either array until the comparator runs, and
+			// the second allocation or resolving compare() can collect.
+			defer r.pinJavaConstruction(leftArray)()
 			rightArray, err := r.newJavaByteArray(right)
 			if err != nil {
 				return 0, err
 			}
+			defer r.pinJavaConstruction(rightArray)()
 			result, err := r.invokeJavaVirtual(
 				ctx,
 				comparator,
@@ -914,7 +919,9 @@ func ktfJavaJump(argumentCount uint32) ktfHostHandler {
 		)
 		if host, ok := runtime.hostCalls[procedure&^1]; ok {
 			runtime.TraceHostCall(host.name)
+			release := runtime.holdJavaHostCall()
 			value, err := host.handler(ctx, runtime)
+			release()
 			if err != nil {
 				return 0, fmt.Errorf(
 					"jump to Java host call %s at 0x%08x: %w",
