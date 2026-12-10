@@ -410,9 +410,11 @@ func (r *Runtime) buildKnlInterface() (uint32, error) {
 			handler = ktfKernelGetAccessLevel
 		case 14:
 			handler = ktfKernelGetProgramName
-		case 20:
-			handler = ktfKernelAllocate(false)
-		case 21:
+		// On the handset MC_knlCalloc is a branch to MC_knlAlloc, and the
+		// allocator under both clears every block it hands out (SPH-W8300).
+		// Titles read fields of a fresh MC_knlAlloc block without setting
+		// them; a recycled block must not show them its previous contents.
+		case 20, 21:
 			handler = ktfKernelAllocate(true)
 		case 22:
 			handler = ktfKernelFree
