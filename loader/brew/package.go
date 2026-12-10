@@ -204,7 +204,7 @@ func flattenSplitPackage(outer map[string][]byte) (map[string][]byte, bool, erro
 	keys := make(map[string]bool, len(outer)+len(inner))
 	var expanded uint64
 	add := func(name string, payload []byte) error {
-		key := strings.ToLower(name)
+		key := zipname.CaseKey(name)
 		if keys[key] {
 			return invalid(name, -1, "split package member collides by case")
 		}
@@ -284,7 +284,7 @@ func readZIP(data []byte) (map[string][]byte, error) {
 		if !safe {
 			return nil, invalid(entry.Name, -1, "unsafe member path")
 		}
-		key := strings.ToLower(name)
+		key := zipname.CaseKey(name)
 		if seen[key] {
 			return nil, invalid(name, -1, "duplicate member name by case")
 		}

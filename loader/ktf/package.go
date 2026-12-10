@@ -349,7 +349,7 @@ func readZIP(data []byte, label string, tolerateResourceErrors bool) (map[string
 		if !ok {
 			return nil, nil, &FormatError{Path: entry.Name, Reason: "unsafe member path"}
 		}
-		key := strings.ToLower(name)
+		key := zipname.CaseKey(name)
 		if previous, duplicate := seen[key]; duplicate {
 			if previous == name {
 				continue

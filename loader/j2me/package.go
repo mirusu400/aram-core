@@ -378,7 +378,7 @@ func readZIP(data []byte, label string, budget *uint64) (map[string][]byte, erro
 		if !ok {
 			return nil, malformed(label, off, "unsafe member name")
 		}
-		folded := strings.ToLower(name)
+		folded := zipname.CaseKey(name)
 		if seen[folded] {
 			return nil, malformed(label, off, "duplicate member name: "+name)
 		}

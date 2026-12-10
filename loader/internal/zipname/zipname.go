@@ -22,3 +22,24 @@ func SafeName(name string) (string, bool) {
 	}
 	return cleaned, cleaned == name
 }
+
+// CaseKey is the key under which two member names that differ only by letter
+// case collide. It folds ASCII letters and keeps every other byte: a ZIP made
+// on a handset-era PC stores names in a legacy code page such as CP949, and
+// strings.ToLower turns each byte that is not valid UTF-8 into the same
+// replacement character, so two different Korean names of equal length became
+// one key and the archive was refused as holding duplicates.
+func CaseKey(name string) string {
+	for index := 0; index < len(name); index++ {
+		if c := name[index]; c >= 'A' && c <= 'Z' {
+			folded := []byte(name)
+			for ; index < len(folded); index++ {
+				if c := folded[index]; c >= 'A' && c <= 'Z' {
+					folded[index] = c + 'a' - 'A'
+				}
+			}
+			return string(folded)
+		}
+	}
+	return name
+}
