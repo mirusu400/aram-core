@@ -4,6 +4,7 @@ package interpreter
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/mirusu400/aram-core/cpu"
@@ -375,5 +376,120 @@ func TestNativeTLBSurvivesACPSRWriteThatKeepsTheMode(t *testing.T) {
 	))
 	if backend.tlbHit(0x1000, cpu.PermissionRead) {
 		t.Fatal("switching the processor mode kept a cached translation")
+	}
+}
+
+func TestNativeWriteTLBFlushOnlyOnNewCodePage(t *testing.T) {
+	for _, mode := range []cpu.Mode{cpu.ModeARM, cpu.ModeThumb} {
+		b := nativeBackend(t)
+		const perms = cpu.PermissionExecute | cpu.PermissionRead | cpu.PermissionWrite
+		mustMap(t, b, 0x1000, 0x6000, perms)
+		translate := func(pc uint32) {
+			t.Helper()
+			var blk *nativeBlock
+			if mode == cpu.ModeARM {
+				check(t, b.WriteMemory(pc, []byte{1, 0x00, 0xa0, 0xe3, 0xfe, 0xff, 0xff, 0xea}))
+				blk = b.nativeARMBlockAt(pc)
+			} else {
+				check(t, b.WriteMemory(pc, []byte{1, 0x20, 0xfe, 0xe7}))
+				blk = b.nativeBlockAt(pc)
+			}
+			if blk == nil {
+				t.Fatalf("translation failed for %#x", pc)
+			}
+			if !b.hasCodePages(pc, 2) {
+				t.Fatalf("missing page at %#x", pc)
+			}
+		}
+		translate(0x1000)
+		// Simulate legitimate TLB fills. A 4 KiB code page must exclude all four 1 KiB subpages.
+		for i := uint32(0x1000); i < 0x4000; i += 1024 {
+			b.tlbNote(i, 0x1000, b.regions[0].data, perms)
+			if b.tlbHit(i, cpu.PermissionWrite) != (i >= 0x2000) {
+				t.Fatalf("wrong writable state for %#x", i)
+			}
+		}
+		translate(0x1e00)
+		if !b.tlbHit(0x3000, cpu.PermissionWrite) {
+			t.Errorf("mode %v: redundant same-page translation dropped unrelated write TLB", mode)
+		}
+		// Exercise a subsequent block crossing into a previously writable guest code page.
+		corner := uint32(0x1ffe)
+		if mode == cpu.ModeARM {
+			corner = 0x1ffc
+		}
+		translate(corner)
+		for i := uint32(0x2000); i < 0x3000; i += 1024 {
+			if b.tlbHit(i, cpu.PermissionWrite) {
+				t.Fatalf("cross-page translation left writable page %#x", i)
+			}
+			b.tlbNote(i, 0x1000, b.regions[0].data, perms)
+			if b.tlbHit(i, cpu.PermissionWrite) {
+				t.Fatalf("cross-page translation refilled writable page %#x", i)
+			}
+		}
+	}
+}
+
+func TestNativeApplicationTracksEveryTracedInstruction(t *testing.T) {
+	t.Setenv("ARAM_PC_TRACE", "1")
+
+	for _, mode := range []cpu.Mode{cpu.ModeARM, cpu.ModeThumb} {
+		b := nativeBackend(t)
+		if mode == cpu.ModeARM {
+			mapARMInstructions(t, b, 0xe2800001, 0xeafffffd)
+		} else {
+			check(t, b.Map(0x1000, 0x1000, cpu.PermissionRead|cpu.PermissionWrite|cpu.PermissionExecute))
+			check(t, b.WriteMemory(0x1000, []byte{1, 0x30, 0xfd, 0xe7}))
+		}
+		check(t, b.SetPCHistoryLimit(4))
+		check(t, b.SetPCRegisterCapture(0x1000, 2))
+		result := b.Run(t.Context(), 0x1000, mode, 4)
+		step := uint32(4)
+		if mode == cpu.ModeThumb {
+			step = 2
+		}
+		want := []uint32{0x1000, 0x1000 + step, 0x1000, 0x1000 + step}
+		history, captures, hits := b.PCHistory(), b.PCRegisterCaptures(), b.PCHits()
+		if result.Err != nil || !slices.Equal(history, want) || hits[0x1000] != 2 || hits[0x1000+step] != 2 ||
+			len(captures) != 2 || captures[0].Registers[0] != 0 || captures[1].Registers[0] != 1 {
+			t.Errorf("mode %v: result = %+v, history = %x, captures = %+v, hits = %v", mode, result, history, captures, hits)
+		}
+	}
+}
+
+func BenchmarkNativeColdBlockTranslation(b *testing.B) {
+	backend := NewNativeJIT()
+	defer backend.Close()
+	if backend.nativeBlocks == nil {
+		b.Skip("native JIT unavailable")
+	}
+	const blocks = 1024
+	const pc uint32 = 0x1000
+	const per = 8
+	code := make([]byte, 2*blocks*per)
+	for i := 0; i < blocks*per; i++ {
+		if i%per == per-1 {
+			code[i*2] = 0xff
+			code[i*2+1] = 0xe7
+		} else {
+			code[i*2] = 0x01
+			code[i*2+1] = 0x30
+		}
+	}
+	check(b, backend.Map(pc, uint32(len(code)), cpu.PermissionRead|cpu.PermissionWrite|cpu.PermissionExecute))
+	check(b, backend.WriteMemory(pc, code))
+	ctx := context.Background()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		backend.nativeInvalidate()
+		result := backend.Run(ctx, pc, cpu.ModeThumb, blocks*per)
+		if result.Err != nil || result.Reason != cpu.StopBudget || result.PC != pc+uint32(len(code)) || len(backend.nativeBlocks) != blocks {
+			b.Fatalf("result=%+v blocks=%d", result, len(backend.nativeBlocks))
+		}
+	}
+	b.StopTimer()
+	if v, err := backend.ReadRegister(cpu.RegisterR0); err != nil || v != uint32(b.N)*blocks*(per-1) {
+		b.Fatalf("r0=%d err=%v", v, err)
 	}
 }

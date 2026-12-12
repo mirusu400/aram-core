@@ -331,6 +331,16 @@ func (m *Machine) Load(context.Context, machinecore.Source) error {
 	return fmt.Errorf("load from %s: %w", m.state, guest.ErrInvalidState)
 }
 
+// GuestTime reports the guest clock used for input scheduling.
+func (m *Machine) GuestTime() time.Duration {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.services == nil || m.services.Clock == nil {
+		return 0
+	}
+	return m.services.Clock.Monotonic()
+}
+
 func (m *Machine) State() machinecore.State {
 	m.mu.Lock()
 	defer m.mu.Unlock()

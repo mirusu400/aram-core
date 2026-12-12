@@ -186,19 +186,20 @@ func (f Factory) Create(ctx context.Context, source machinecore.Source) (machine
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if machine, matched, err := f.createGNEX32Machine(ctx, source); matched || err != nil {
+	input := &applicationInput{source: source}
+	if machine, matched, err := f.createGNEX32Machine(ctx, input); matched || err != nil {
 		return machine, err
 	}
-	if machine, matched, err := f.createPXOMachine(ctx, source); matched || err != nil {
+	if machine, matched, err := f.createPXOMachine(ctx, input); matched || err != nil {
 		return machine, err
 	}
-	if machine, matched, err := f.createGVMMachine(ctx, source); matched || err != nil {
+	if machine, matched, err := f.createGVMMachine(ctx, input); matched || err != nil {
 		return machine, err
 	}
-	if machine, matched, err := f.createSKVMMachine(ctx, source); matched || err != nil {
+	if machine, matched, err := f.createSKVMMachine(ctx, input); matched || err != nil {
 		return machine, err
 	}
-	if machine, matched, err := f.createBREWMachine(ctx, source); matched || err != nil {
+	if machine, matched, err := f.createBREWMachine(ctx, input); matched || err != nil {
 		return machine, err
 	}
 	newCPU := f.NewCPU
@@ -258,7 +259,7 @@ func (f Factory) Create(ctx context.Context, source machinecore.Source) (machine
 		outputChannels:       f.OutputChannels,
 		audioGeneration:      1,
 	}
-	if err := machine.Load(ctx, source); err != nil {
+	if err := machine.load(ctx, input); err != nil {
 		_ = backend.Close()
 		return nil, err
 	}
@@ -326,6 +327,7 @@ type Machine struct {
 	socketExchange        shared.SocketExchange
 	httpRoutes            shared.HTTPRouteProvider
 	mu                    sync.Mutex
+	execution             machineExecution
 	audioMu               sync.Mutex
 	cpu                   cpu.Backend
 	wipi                  *wipirt.Runtime
@@ -397,8 +399,10 @@ func (m *Machine) State() machinecore.State {
 }
 
 func (m *Machine) Start(ctx context.Context) error {
-	m.noteWidenedStart()
-	return m.recoverWidenedFault(ctx, m.start(ctx))
+	return m.execute(func() error {
+		m.noteWidenedStart()
+		return m.recoverWidenedFault(ctx, m.start(ctx))
+	})
 }
 
 func (m *Machine) start(ctx context.Context) error {
@@ -409,7 +413,7 @@ func (m *Machine) start(ctx context.Context) error {
 	isClet := m.clet != nil
 	m.mu.Unlock()
 	if isMinigame {
-		return m.RenderFirstFrame(ctx)
+		return m.renderFirstFrame(ctx)
 	}
 	if isKTF {
 		return m.runKTFSlice(ctx, 0)
@@ -429,42 +433,20 @@ func (m *Machine) Pause() error {
 	if m.closed {
 		return cpu.ErrClosed
 	}
-	switch m.state {
-	case machinecore.StateRunning:
-		if err := m.cpu.Stop(); err != nil {
-			return err
-		}
-		if m.wipi != nil {
-			if err := m.wipi.Services.Coordinator.Transition(
-				m.wipi.ServiceOwner,
-				shared.LifecyclePaused,
-				m.wipi.Services.Clock.Monotonic(),
-				m.wipi.Services.Events,
-			); err != nil {
-				return err
-			}
-		}
-		if m.ktf != nil {
-			if err := m.ktf.Services.Coordinator.Transition(
-				m.ktf.ServiceOwner,
-				shared.LifecyclePaused,
-				m.ktf.Services.Clock.Monotonic(),
-				m.ktf.Services.Events,
-			); err != nil {
-				return err
-			}
-		}
-		m.state = machinecore.StatePaused
-		m.beginAudioGeneration(m.guestTimeLocked())
-		return nil
-	case machinecore.StatePaused:
-		return nil
-	default:
-		return fmt.Errorf("pause from %s: %w", m.state, ErrInvalidState)
+	if m.execution.active && (m.state == machinecore.StateRunning || m.state == machinecore.StatePaused) {
+		return m.interruptLocked(machinecore.StatePaused)
 	}
+	if m.state == machinecore.StatePaused {
+		return nil
+	}
+	return fmt.Errorf("pause from %s: %w", m.state, ErrInvalidState)
 }
 
 func (m *Machine) Resume() error {
+	return m.execute(m.resume)
+}
+
+func (m *Machine) resume() error {
 	m.mu.Lock()
 	isKTF := m.ktf != nil
 	isRaptor := m.raptor != nil
@@ -491,9 +473,16 @@ func (m *Machine) Stop() error {
 	if m.state == machinecore.StateEmpty {
 		return fmt.Errorf("stop from %s: %w", m.state, ErrInvalidState)
 	}
+	if m.execution.active {
+		return m.interruptLocked(machinecore.StateStopped)
+	}
 	if err := m.cpu.Stop(); err != nil {
 		return err
 	}
+	return m.stopLocked()
+}
+
+func (m *Machine) stopLocked() error {
 	if m.wipi != nil {
 		if err := m.wipi.Services.Coordinator.Transition(
 			m.wipi.ServiceOwner,
@@ -525,7 +514,7 @@ func (m *Machine) Reset(ctx context.Context) error {
 	if m.closed {
 		return cpu.ErrClosed
 	}
-	if m.state == machinecore.StateRunning {
+	if m.execution.active || m.state == machinecore.StateRunning {
 		return fmt.Errorf("reset from %s: %w", m.state, ErrInvalidState)
 	}
 	defer m.attachNetworkProviders()
@@ -721,7 +710,12 @@ func (m *Machine) Reset(ctx context.Context) error {
 }
 
 func (m *Machine) StepFrame(ctx context.Context) error {
-	return m.recoverWidenedFault(ctx, m.stepFrame(ctx))
+	return m.execute(func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return m.recoverWidenedFault(ctx, m.stepFrame(ctx))
+	})
 }
 
 func (m *Machine) stepFrame(ctx context.Context) error {
@@ -791,12 +785,12 @@ func (m *Machine) Framebuffer() image.Image {
 		// partially cleared or half-drawn screens before recordPresentation
 		// commits them. The graphics service keeps an immutable copy of the
 		// most recently submitted frame for exactly this boundary.
-		presented := m.ktf.Services.Graphics.LastFrame()
-		if presented.Sequence != 0 {
-			if centred := m.anchoredCopyLocked(presented.Image()); centred != nil {
+		presented := m.ktf.Services.Graphics.LastFrameImage()
+		if presented != nil {
+			if centred := m.anchoredCopyLocked(presented); centred != nil {
 				return centred
 			}
-			return m.presentGuestFrame(presented.Image())
+			return m.presentGuestFrame(presented)
 		}
 		blank := image.NewRGBA(m.presentationBounds())
 		draw.Draw(
@@ -843,42 +837,11 @@ func (m *Machine) DrainAudio() machinecore.AudioChunk {
 	return m.DrainPublishedAudio()
 }
 
-// closeRunWait bounds how long Close waits for a run in another goroutine to
-// leave the backend. A run stops within one slice of being asked; the bound
-// only keeps a Close made from inside that run from waiting on itself.
-const closeRunWait = 2 * time.Second
-
-// waitForRunToEnd asks the run in progress to stop and waits until it has
-// put the machine's state back. Closing the backend under it released the
-// translated code and guest memory the run was still executing in.
-func (m *Machine) waitForRunToEnd() {
-	deadline := time.Now().Add(closeRunWait)
-	for {
-		_ = m.cpu.Stop()
-		m.mu.Lock()
-		running := m.state == machinecore.StateRunning
-		m.mu.Unlock()
-		if !running || time.Now().After(deadline) {
-			return
-		}
-		time.Sleep(200 * time.Microsecond)
-	}
-}
-
-func (m *Machine) Close() error {
+// closeResources runs only after the last execution has left the backend.
+func (m *Machine) closeResources() error {
 	m.mu.Lock()
-	if m.closed {
-		m.mu.Unlock()
-		return nil
-	}
-	m.closed = true
 	m.beginAudioGeneration(m.guestTimeLocked())
-	running := m.state == machinecore.StateRunning
 	m.mu.Unlock()
-
-	if running {
-		m.waitForRunToEnd()
-	}
 	var javaErr error
 	if m.raptor != nil {
 		javaErr = m.raptor.DestroyRaptorJava()

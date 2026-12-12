@@ -61,16 +61,16 @@ type terminator struct {
 func (b *Backend) runThumbNative(limit uint64) (uint64, *cpu.StopReason, error) {
 	wholeSystem := b.systemBus != nil
 	// PC/register capture diagnostics require a Go callback per instruction.
-	// Normal whole-phone execution has none configured; keep diagnostics exact
-	// by using the oracle while they are active.
-	if wholeSystem && b.tracing() {
+	// Use the interpreter for both application and system traces.
+	if b.tracing() {
 		return b.runThumb(limit)
 	}
 	b.nativeRemain = uint32(limit)
 	for b.nativeRemain > 0 {
 		pc := b.regs[cpu.RegisterPC]
 		if wholeSystem {
-			if b.takePendingInterrupt() {
+			// MMIO falls back to Go. Its last store may have gated the clock.
+			if b.stopAfterAccess || b.takePendingInterrupt() {
 				return limit - uint64(b.nativeRemain), nil, nil
 			}
 			pc = b.regs[cpu.RegisterPC]
@@ -264,23 +264,7 @@ func (b *Backend) translateNativeBlock(pc uint32) *nativeBlock {
 	if entry == 0 {
 		return nil
 	}
-	// Grow the translated-code span so smcInvalidate can tell a real
-	// self-modifying write from the guest blitter writing pixels into the same
-	// read-write-execute image. The block covers [pc, end).
-	grew := b.markCodePages(pc, end-pc)
-	if pc < b.nativeCodeLo {
-		b.nativeCodeLo, grew = pc, true
-	}
-	if end > b.nativeCodeHi {
-		b.nativeCodeHi, grew = end, true
-	}
-	if grew {
-		// Pages that have just become translated code must leave the software
-		// TLB's write half, or a native store could modify code without ever
-		// reaching smcInvalidate. Translation only runs between block
-		// executions, so no block is holding a stale entry.
-		b.tlbClearWrite()
-	}
+	b.recordNativeCode(pc, end)
 	b.publishNativeLink(cpu.ModeThumb, pc, gate)
 	return &nativeBlock{
 		start: pc, end: end, mode: cpu.ModeThumb,

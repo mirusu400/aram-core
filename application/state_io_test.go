@@ -4,8 +4,11 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"github.com/mirusu400/aram-core/application/internal/guest"
+	"io"
+	"os"
 	"testing"
+
+	"github.com/mirusu400/aram-core/application/internal/guest"
 )
 
 // Characterization tests locking the savestate primitive codec byte layout
@@ -69,5 +72,40 @@ func TestStateDecoderRejectsNonzeroReservedAndTruncation(t *testing.T) {
 	truncated := &guest.StateDecoder{Reader: bytes.NewReader([]byte{0x01, 0x02})}
 	if truncated.U32(); truncated.Err == nil {
 		t.Fatal("u32 accepted truncated input")
+	}
+}
+
+func TestStateDecoderBytesOwnStorage(t *testing.T) {
+	src := []byte{1, 2, 3, 4}
+	decoder := guest.StateDecoder{Reader: bytes.NewReader(src)}
+	first, second := decoder.Bytes(2), decoder.Bytes(2)
+	clear(src)
+	if !bytes.Equal(first, []byte{1, 2}) || !bytes.Equal(second, []byte{3, 4}) {
+		t.Fatalf("decoded fields alias input or each other: %x, %x", first, second)
+	}
+	if got := decoder.Bytes(1); got != nil || decoder.Err == nil || decoder.Offset != 4 {
+		t.Fatalf("truncated read = %x, offset %d, error %v", got, decoder.Offset, decoder.Err)
+	}
+}
+
+func TestReadApplicationStateHonorsOffsetsAndLimits(t *testing.T) {
+	for _, limit := range []int64{3, 6, 20} {
+		data := []byte("prefixabcdef")
+		file, err := os.CreateTemp(t.TempDir(), "state")
+		check(t, err)
+		_, err = file.Write(data)
+		check(t, err)
+		_, err = file.Seek(6, io.SeekStart)
+		check(t, err)
+		inputs := []io.Reader{file, bytes.NewBuffer(data[6:]), bytes.NewReader(data[6:]), struct{ io.Reader }{bytes.NewReader(data[6:])}}
+		for _, input := range inputs {
+			got, err := readApplicationState(input, limit)
+			check(t, err)
+			want := data[6 : 6+min(6, limit)]
+			if !bytes.Equal(got, want) {
+				t.Fatalf("%T limit %d = %q, want %q", input, limit, got, want)
+			}
+		}
+		check(t, file.Close())
 	}
 }

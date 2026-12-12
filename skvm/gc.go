@@ -45,6 +45,9 @@ func (vm *VM) collectGarbageWithRoots(extraRoots []uint32) error {
 	reachable := make(map[uint32]struct{}, len(vm.heap))
 	pending := make([]uint32, 0, len(vm.heap))
 	surfaceImages := make(map[shared.ServiceID][]uint32)
+	// A suspended audio call retains only a service ID. Keep the owning
+	// Java clips alive until the waiting thread can resume.
+	audioClips := make(map[shared.ServiceID][]uint32)
 	fileReferences := make(map[*xFileState]uint32)
 	nativeAliases := make(map[any][]uint32)
 
@@ -57,6 +60,10 @@ func (vm *VM) collectGarbageWithRoots(extraRoots []uint32) error {
 			)
 		}
 		switch state := object.Native.(type) {
+		case *audioClipState:
+			if state.clip != 0 {
+				audioClips[state.clip] = append(audioClips[state.clip], reference)
+			}
 		case *imageState:
 			if state.surface != 0 {
 				surfaceImages[state.surface] = append(
@@ -192,6 +199,10 @@ func (vm *VM) collectGarbageWithRoots(extraRoots []uint32) error {
 		switch state := object.Native.(type) {
 		case *threadState:
 			markReference(state.target)
+			markReference(state.waitingOn)
+			for _, ref := range audioClips[state.blockedClip] {
+				markReference(ref)
+			}
 			for _, current := range state.continuation {
 				for _, value := range current.locals {
 					markValue(value)
@@ -200,6 +211,8 @@ func (vm *VM) collectGarbageWithRoots(extraRoots []uint32) error {
 					markValue(value)
 				}
 			}
+		case *textComponentHandlerState:
+			markReference(state.component)
 		case *inputStreamState:
 			markReference(state.connection)
 		case *inputStreamReaderState:

@@ -361,6 +361,18 @@ func (set *nativeCacheSet) store(pc uint32, gen uint64, block *nativeBlock) {
 // granularity: 2^20 pages, one bit each.
 const nativeCodePageWords = (1 << 20) / 64
 
+// recordNativeCode tracks the exact span for self-modifying writes. Write
+// TLB entries cover pages, so extending the span inside an already protected
+// page cannot make another entry stale. Only newly translated pages need a
+// write-side flush, before the block can be entered.
+func (b *Backend) recordNativeCode(pc, end uint32) {
+	b.nativeCodeLo = min(b.nativeCodeLo, pc)
+	b.nativeCodeHi = max(b.nativeCodeHi, end)
+	if b.markCodePages(pc, end-pc) {
+		b.tlbClearWrite()
+	}
+}
+
 // markCodePages records that [address, address+size) now holds translated code
 // and reports whether any page became code for the first time.
 func (b *Backend) markCodePages(address, size uint32) bool {

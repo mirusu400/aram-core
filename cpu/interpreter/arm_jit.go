@@ -27,6 +27,10 @@ outer:
 	for executed < limit && b.mode == cpu.ModeARM {
 		pc := b.regs[cpu.RegisterPC]
 		if wholeSystem {
+			// A preceding MMIO store can gate the CPU clock even without tracing.
+			if b.stopAfterAccess {
+				return executed, nil, nil
+			}
 			// Check host boundaries before a cache miss fetches/translates the
 			// instruction at PC. Translation itself must not get ahead of an IRQ
 			// or touch a trapped address.
@@ -79,6 +83,9 @@ outer:
 				// instructions still poll individually, so MMIO-raised interrupts
 				// and traps retain instruction-boundary precision.
 				if index != 0 {
+					if b.stopAfterAccess {
+						return executed, nil, nil
+					}
 					// An earlier instruction may have retired this translation,
 					// for example by evicting its I-cache line.
 					if b.jitGen != blockGeneration {

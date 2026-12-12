@@ -101,7 +101,7 @@ func (b *Backend) executeThumbMicroBlock(
 				// An earlier instruction may have retired this translation,
 				// for example by evicting its I-cache line.
 				if b.jitGen != blockGeneration ||
-					traced && b.stopped.Load() || b.takePendingInterrupt() {
+					b.stopAfterAccess || traced && b.stopped.Load() || b.takePendingInterrupt() {
 					return index, false, nil, nil
 				}
 				pc = b.regs[cpu.RegisterPC]

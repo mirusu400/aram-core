@@ -112,30 +112,31 @@ func Inspect(name string, reader io.ReaderAt, size int64) (Report, error) {
 	hash := sha256.New()
 	var (
 		first   []byte
-		carry   []byte
+		carry   int
 		offset  int64
 		markers []Marker
 	)
-	buffer := make([]byte, 1024*1024)
+	// Preserve the last three bytes in front of each new read to recognize
+	// split four-byte markers. Only new bytes contribute to the digest.
+	block := min(size, 1024*1024)
+	buffer := make([]byte, int(block)+3)
 	for offset < size {
-		want := min(int64(len(buffer)), size-offset)
-		count, readErr := reader.ReadAt(buffer[:want], offset)
+		want := min(block, size-offset)
+		payload := buffer[carry : carry+int(want)]
+		count, readErr := reader.ReadAt(payload, offset)
 		if count > 0 {
-			chunk := append(append([]byte(nil), carry...), buffer[:count]...)
-			if _, err := hash.Write(buffer[:count]); err != nil {
+			chunk := buffer[:carry+count]
+			if _, err := hash.Write(payload[:count]); err != nil {
 				return Report{}, &OffsetError{Offset: offset, Op: "hash", Err: err}
 			}
 			if len(first) < 64 {
 				needed := min(64-len(first), count)
-				first = append(first, buffer[:needed]...)
+				first = append(first, payload[:needed]...)
 			}
-			base := offset - int64(len(carry))
+			base := offset - int64(carry)
 			markers = appendMarkers(markers, chunk, base)
-			if len(chunk) > 3 {
-				carry = append(carry[:0], chunk[len(chunk)-3:]...)
-			} else {
-				carry = append(carry[:0], chunk...)
-			}
+			carry = min(3, len(chunk))
+			copy(buffer[:carry], chunk[len(chunk)-carry:])
 			offset += int64(count)
 		}
 		if readErr != nil {

@@ -58,24 +58,28 @@ func (m *Machine) runKTFSlice(ctx context.Context, elapsed time.Duration) error 
 		return err
 	}
 	m.state = machinecore.StateRunning
+	m.execution.initializing = !started
 	m.mu.Unlock()
 
 	if !started {
-		if err := runtime.StartMainClass(ctx); err != nil {
-			_ = runtime.Services.Coordinator.Fault(
-				runtime.ServiceOwner,
-				err.Error(),
-				runtime.Services.Clock.Monotonic(),
-				runtime.Services.Events,
-			)
-			m.mu.Lock()
+		err := runtime.StartMainClass(ctx)
+		m.mu.Lock()
+		m.execution.initializing = false
+		if err != nil && !m.requestedStopLocked(err) {
+			_ = runtime.Services.Coordinator.Fault(runtime.ServiceOwner, err.Error(), runtime.Services.Clock.Monotonic(), runtime.Services.Events)
 			m.state = machinecore.StateFaulted
 			m.lastResult = cpu.Result{Reason: cpu.StopFault, Err: err}
 			m.mu.Unlock()
 			return err
 		}
-		m.mu.Lock()
-		m.ktfStarted = true
+		m.ktfStarted = err == nil
+		if m.execution.target != machinecore.StateEmpty {
+			m.state = m.execution.target
+			m.lastResult = cpu.Result{Reason: cpu.StopRequested}
+			err = m.finishKTFExecutionLocked(m.lastResult)
+			m.mu.Unlock()
+			return err
+		}
 		m.mu.Unlock()
 	}
 	// The quantum is handed to the guest in as few pieces as the title's own
@@ -306,9 +310,17 @@ taskLoop:
 		}
 	case cpu.StopRequested:
 		m.state = machinecore.StatePaused
+		if m.execution.target == machinecore.StateStopped {
+			m.state = machinecore.StateStopped
+		}
 	default:
 		m.state = machinecore.StateFaulted
 	}
+	return m.finishKTFExecutionLocked(result)
+}
+
+func (m *Machine) finishKTFExecutionLocked(result cpu.Result) error {
+	runtime := m.ktf
 	if m.state == machinecore.StateFaulted {
 		message := "KTF guest execution fault"
 		if result.Err != nil {

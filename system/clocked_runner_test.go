@@ -156,3 +156,87 @@ func writeClockedRunnerARM(
 	}
 	check(t, backend.WriteMemory(address, code))
 }
+
+type stopBetweenQuantaDevice struct {
+	r *ClockedRunner
+	b cpu.Backend
+	n int
+}
+
+func (d *stopBetweenQuantaDevice) Advance(n uint64) error {
+	d.n++
+	if d.n == 1 {
+		// Exactly Machine.Stop, between quantum 1 and 2.
+		d.r.RequestStop()
+		return d.b.Stop()
+	}
+	return nil
+}
+
+func TestClockedRunnerHonorsStopBetweenActiveQuanta(t *testing.T) {
+	b := interpreter.New()
+	defer b.Close()
+	check(t, b.Map(0x1000, 0x1000, cpu.PermissionRead|cpu.PermissionWrite|cpu.PermissionExecute))
+	writeClockedRunnerARM(t, b, 0x1000, []uint32{0xeafffffe})
+	d := &stopBetweenQuantaDevice{b: b}
+	r, err := NewClockedRunner(b, b, 16, d)
+	check(t, err)
+	d.r = r
+	x := r.Run(context.Background(), 0x1000, cpu.ModeARM, 1024)
+	if x.Instructions != 16 || x.Reason != cpu.StopRequested || !errors.Is(x.Err, cpu.ErrStopped) || d.n != 1 {
+		t.Fatalf("device advances = %d, result = %+v", d.n, x)
+	}
+}
+
+type clockGateDevice struct{ h *CPUHaltLine }
+
+func (*clockGateDevice) Reset() error                             { return nil }
+func (*clockGateDevice) Read(off uint32, w Width) (uint32, error) { return 0, nil }
+func (d *clockGateDevice) Write(off uint32, w Width, v uint32) error {
+	if v == 1 {
+		d.h.Request()
+	}
+	return nil
+}
+
+func TestClockGateStopsBeforeSuccessor(t *testing.T) {
+	t.Run("interpreter", func(t *testing.T) { checkClockGate(t, interpreter.New) })
+	t.Run("jit", func(t *testing.T) { checkClockGate(t, interpreter.NewJIT) })
+	t.Run("accelerated", func(t *testing.T) {
+		checkClockGate(t, func() *interpreter.Backend {
+			return interpreter.NewJITWithOptions(interpreter.JITOptions{LoopAcceleration: true})
+		})
+	})
+}
+
+func checkClockGate(t *testing.T, newBackend func() *interpreter.Backend) {
+	t.Helper()
+	for _, mode := range []cpu.Mode{cpu.ModeARM, cpu.ModeThumb} {
+		b := newBackend()
+		t.Cleanup(func() { _ = b.Close() })
+		h := NewCPUHaltLine(b, b.Stop)
+		bus := NewBus()
+		check(t, bus.MapRAM("code", 0x1000, 0x1000))
+		check(t, bus.MapMMIO("processor-clock", 0x80000000, 0x1000, &clockGateDevice{h: h}))
+		check(t, b.AttachSystemBus(bus))
+		// STR r0, [r1] gates the clock. The following ADD r2, #1 cannot retire.
+		nextPC := uint32(0x1004)
+		if mode == cpu.ModeARM {
+			writeClockedRunnerARM(t, b, 0x1000, []uint32{0xe5810000, 0xe2822001, 0xeafffffd})
+		} else {
+			nextPC = 0x1002
+			check(t, b.WriteMemory(0x1000, []byte{0x08, 0x60, 0x01, 0x32, 0xfd, 0xe7}))
+		}
+		check(t, b.WriteRegister(cpu.RegisterR0, 1))
+		check(t, b.WriteRegister(cpu.RegisterR1, 0x80000000))
+		r, err := NewClockedRunner(b, b, 64)
+		check(t, err)
+		r.SetCPUHalt(h)
+		result := r.Run(t.Context(), 0x1000, mode, 128)
+		value, err := b.ReadRegister(cpu.RegisterR2)
+		check(t, err)
+		if result.Err != nil || value != 0 || !r.halted || result.PC != nextPC {
+			t.Errorf("mode %v: result = %+v, r2 = %d, halted = %t", mode, result, value, r.halted)
+		}
+	}
+}

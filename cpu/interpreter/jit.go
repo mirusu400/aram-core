@@ -463,7 +463,7 @@ func (b *Backend) runThumbJIT(limit uint64) (uint64, *cpu.StopReason, error) {
 	chainApplications := !wholeSystem && !traced && !b.physicalAccess
 outer:
 	for executed < limit {
-		if traced && b.stopped.Load() {
+		if wholeSystem && b.stopAfterAccess || traced && b.stopped.Load() {
 			return executed, nil, nil
 		}
 		pc := b.regs[cpu.RegisterPC]

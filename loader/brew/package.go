@@ -115,7 +115,7 @@ func inspectFiles(files map[string][]byte) (Package, error) {
 	known := false
 	for name, payload := range files {
 		names = append(names, name)
-		nameKeys[strings.ToLower(name)] = true
+		nameKeys[zipname.CaseKey(name)] = true
 		if strings.EqualFold(path.Ext(name), ".mif") && len(payload) >= 4 && binary.LittleEndian.Uint32(payload) == MIFTag {
 			known = true
 		}
@@ -139,7 +139,7 @@ func inspectFiles(files map[string][]byte) (Package, error) {
 				return Package{}, invalid(name, 0, "empty MOD member")
 			}
 			sig := strings.TrimSuffix(name, path.Ext(name)) + ".sig"
-			present := nameKeys[strings.ToLower(sig)]
+			present := nameKeys[zipname.CaseKey(sig)]
 			pkg.Modules = append(pkg.Modules, Module{Name: name, Size: uint64(len(payload)), Format: FormatOpaqueNative, SignaturePresent: present})
 		}
 	}
@@ -188,14 +188,14 @@ func flattenSplitPackage(outer map[string][]byte) (map[string][]byte, bool, erro
 			innerModules++
 		}
 		if ext == ".sig" {
-			innerSignatures[strings.ToLower(strings.TrimSuffix(name, path.Ext(name)))] = true
+			innerSignatures[zipname.CaseKey(strings.TrimSuffix(name, path.Ext(name)))] = true
 		}
 	}
 	if innerModules != 1 {
 		return nil, false, nil
 	}
 	for name := range inner {
-		if strings.EqualFold(path.Ext(name), ".mod") && !innerSignatures[strings.ToLower(strings.TrimSuffix(name, path.Ext(name)))] {
+		if strings.EqualFold(path.Ext(name), ".mod") && !innerSignatures[zipname.CaseKey(strings.TrimSuffix(name, path.Ext(name)))] {
 			return nil, false, nil
 		}
 	}

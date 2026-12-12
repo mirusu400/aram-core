@@ -7,6 +7,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/mirusu400/aram-core/loader/internal/zipname"
 	skloader "github.com/mirusu400/aram-core/loader/skvm"
 )
 
@@ -26,7 +27,7 @@ func inspectExternalRecordStores(files map[string][]byte) ([]skloader.RecordStor
 			names = append(names, name)
 		}
 	}
-	sort.Slice(names, func(i, j int) bool { return strings.ToLower(names[i]) < strings.ToLower(names[j]) })
+	sort.Slice(names, func(i, j int) bool { return zipname.CaseKey(names[i]) < zipname.CaseKey(names[j]) })
 	stores := make([]skloader.RecordStore, 0, len(names))
 	seen := make(map[string]bool, len(names))
 	for _, name := range names {

@@ -196,10 +196,18 @@ func (b *Backend) readSystemBus(address uint32, destination []byte, permission c
 		}
 		return nil
 	}
+	var err error
 	if b.contextBus != nil {
-		return b.contextBus.ReadContext(b.accessAttribution(), address, destination, permission)
+		err = b.contextBus.ReadContext(b.accessAttribution(), address, destination, permission)
+	} else {
+		err = b.systemBus.Read(address, destination, permission)
 	}
-	return b.systemBus.Read(address, destination, permission)
+	// Block translation can fetch instructions ahead of the PC. Only an
+	// actual data access can stall the CPU at this instruction boundary.
+	if permission&cpu.PermissionExecute == 0 {
+		b.stopAfterAccess = b.stopped.Load()
+	}
+	return err
 }
 
 func (b *Backend) writeSystemBus(address uint32, source []byte, permission cpu.Permissions) error {
@@ -213,10 +221,14 @@ func (b *Backend) writeSystemBus(address uint32, source []byte, permission cpu.P
 		}
 		return nil
 	}
+	var err error
 	if b.contextBus != nil {
-		return b.contextBus.WriteContext(b.accessAttribution(), address, source, permission)
+		err = b.contextBus.WriteContext(b.accessAttribution(), address, source, permission)
+	} else {
+		err = b.systemBus.Write(address, source, permission)
 	}
-	return b.systemBus.Write(address, source, permission)
+	b.stopAfterAccess = b.stopped.Load()
+	return err
 }
 
 // dataHit returns the cached data-region slice and the offset of a size-byte

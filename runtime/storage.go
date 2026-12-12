@@ -1021,10 +1021,7 @@ func (s *Storage) checkRecordResize(store *recordStore, oldSize, newSize uint64)
 	if newSize > s.limits.MaxRecordBytes {
 		return fmt.Errorf("%w: record exceeds byte quota", ErrLimitExceeded)
 	}
-	var used uint64
-	for _, data := range store.records {
-		used += uint64(len(data))
-	}
+	used := store.byteSize()
 	if used < oldSize || used-oldSize > s.limits.MaxRecordBytes-newSize {
 		return fmt.Errorf("%w: record store byte quota exceeded", ErrLimitExceeded)
 	}

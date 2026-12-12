@@ -3,16 +3,12 @@ package application
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"image"
-	"io"
 	"slices"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -416,35 +412,19 @@ type gvmMachine struct {
 	closed                 bool
 }
 
-func (f Factory) createGVMMachine(ctx context.Context, source machinecore.Source) (machinecore.Machine, bool, error) {
+func (f Factory) createGVMMachine(ctx context.Context, input *applicationInput) (machinecore.Machine, bool, error) {
+	source := input.source
 	explicit := source.ProfileID == GVMKernelProfileID || source.ProfileID == GVMOperationalProfileID
 	automatic := source.ProfileID == "" &&
 		(source.Format == string(loader.KindGNEX) || source.Format == string(loader.KindJava))
 	if !explicit && !automatic {
 		return nil, false, nil
 	}
-	if err := ctx.Err(); err != nil {
+	if err := input.read(ctx); err != nil {
 		return nil, true, err
 	}
-	if err := source.Validate(); err != nil {
-		return nil, true, err
-	}
-	if source.Size > maxApplicationSize {
-		return nil, true, fmt.Errorf("load %q: source size %d exceeds limit", source.Name, source.Size)
-	}
-	data, err := io.ReadAll(io.NewSectionReader(source.ReaderAt, 0, source.Size))
-	if err != nil {
-		return nil, true, fmt.Errorf("read GVM application: %w", err)
-	}
-	if int64(len(data)) != source.Size {
-		return nil, true, fmt.Errorf("read GVM application: %w", io.ErrUnexpectedEOF)
-	}
-	digest := sha256.Sum256(data)
-	actualSHA256 := hex.EncodeToString(digest[:])
-	if source.SHA256 != "" && !strings.EqualFold(source.SHA256, actualSHA256) {
-		return nil, true, fmt.Errorf("load %q: SHA-256 mismatch: expected %s, got %s", source.Name, source.SHA256, actualSHA256)
-	}
-	source.SHA256 = actualSHA256
+	source, data := input.source, input.data
+	actualSHA256 := source.SHA256
 	config, qualified := gvmOperationalCorpora[actualSHA256]
 	if automatic && !qualified {
 		return nil, false, nil
@@ -694,6 +674,16 @@ func (m *gvmMachine) resetVMLocked() error {
 
 func (m *gvmMachine) Load(context.Context, machinecore.Source) error {
 	return fmt.Errorf("load from %s: %w", m.State(), ErrInvalidState)
+}
+
+// GuestTime reports the guest clock used for input scheduling.
+func (m *gvmMachine) GuestTime() time.Duration {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.clock == nil {
+		return 0
+	}
+	return m.clock.Monotonic()
 }
 
 func (m *gvmMachine) State() machinecore.State {

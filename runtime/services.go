@@ -366,6 +366,9 @@ func (s *Services) Advance(owner OwnerID, delta time.Duration) error {
 	s.rbInput.pendingSaved = false
 	s.rbTimers.timers = s.rbTimers.timers[:0]
 	s.Media.captureAdvance(&s.rbMedia)
+	// Rollback references are only valid for this transaction. The storage
+	// can be reused without retaining clips destroyed between ticks.
+	defer clear(s.rbMedia.clips)
 	s.Device.captureAdvance(&s.rbDevice)
 	s.Replay.captureAdvance(&s.rbReplay)
 	if s.Replay.Mode() == ReplayPlayback {

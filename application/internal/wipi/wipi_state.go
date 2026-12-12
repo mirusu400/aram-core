@@ -792,7 +792,7 @@ func readWIPIFiles(decoder *guest.StateDecoder) map[string][]byte {
 			decoder.Err = decoder.Fail("duplicate public WIPI file")
 			return result
 		}
-		result[name] = append([]byte(nil), decoder.Bytes(int(size))...)
+		result[name] = decoder.Bytes(int(size))
 	}
 	return result
 }

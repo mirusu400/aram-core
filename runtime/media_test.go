@@ -149,6 +149,8 @@ func TestDirectMediaAdvanceQueueFailureIsAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	mediaBefore, busBefore := media.Snapshot(), bus.Snapshot()
+	revision, dropped := media.OutputRevision(), media.DroppedSamples()
+	originalClip := media.clips[clip]
 	if err := media.Advance(
 		0,
 		500*time.Microsecond,
@@ -159,6 +161,12 @@ func TestDirectMediaAdvanceQueueFailureIsAtomic(t *testing.T) {
 	if !reflect.DeepEqual(media.Snapshot(), mediaBefore) ||
 		!reflect.DeepEqual(bus.Snapshot(), busBefore) {
 		t.Fatal("failed direct media advance was not atomic")
+	}
+	if media.OutputRevision() != revision || media.DroppedSamples() != dropped || media.clips[clip] != originalClip {
+		t.Fatal("rollback changed host output state or replaced a live clip")
+	}
+	if len(media.queuedAudioSpans) != 0 || media.untimedSamples != 0 {
+		t.Fatal("rolled-back audio retained timing data")
 	}
 }
 
@@ -224,5 +232,36 @@ func TestMediaAdvanceLongerThanRetentionKeepsOnlyTheTail(t *testing.T) {
 	}
 	if media.DroppedSamples() != 4 {
 		t.Fatalf("dropped samples = %d, want 4", media.DroppedSamples())
+	}
+}
+
+func TestMediaAdvanceReleasesTemporaryClipReferences(t *testing.T) {
+	services, err := NewServices(DefaultConfig())
+	check(t, err)
+	media := services.Media
+	var ids []ServiceID
+	for range 8 {
+		id, err := media.CreateClip(3, "audio/wav", 0)
+		check(t, err)
+		_, err = media.Append(3, id, pcmWave(44100, 1, []int16{1, 2, 3, 4}))
+		check(t, err)
+		check(t, media.Play(3, id, 1))
+		ids = append(ids, id)
+	}
+	check(t, services.Advance(3, 16*time.Millisecond))
+	for _, id := range ids {
+		check(t, media.DestroyClip(3, id, services.Events))
+	}
+	// There may never be another tick after shutdown.
+	for _, clip := range media.voiceScratch[:cap(media.voiceScratch)] {
+		if clip != nil {
+			t.Fatal("mixer retained a destroyed clip")
+		}
+	}
+	rollback := services.rbMedia.clips
+	for _, record := range rollback[:cap(rollback)] {
+		if record.clip != nil {
+			t.Fatal("rollback retained a destroyed clip")
+		}
 	}
 }

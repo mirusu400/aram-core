@@ -266,3 +266,14 @@ func FuzzMIFEnvelope(f *testing.F) {
 		}
 	})
 }
+
+func TestInspectKeepsLegacySignatureNamesDistinct(t *testing.T) {
+	data := archive(t, []string{"app.mif", "\xbf\xc0\xc7\xc2.mod", "\xba\xed\xb7\xa2.sig"}, [][]byte{syntheticMIF(), {1}, {2}})
+	pkg, err := Inspect(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pkg.Modules) != 1 || pkg.Modules[0].SignaturePresent {
+		t.Fatalf("modules = %+v", pkg.Modules)
+	}
+}

@@ -212,6 +212,16 @@ func (s *Session) LoadState(path string) error {
 	if err := s.machine.LoadState(input); err != nil {
 		return fmt.Errorf("load state %q: %w", path, err)
 	}
+	// Save files belong to the machine. Recover the input timeline without
+	// wrapping its format or depending on which session wrote the file.
+	s.elapsed = 0
+	switch machine := s.machine.(type) {
+	case machinecore.GuestClockMachine:
+		s.elapsed = max(0, machine.GuestTime())
+	case machinecore.VideoPresentationMachine:
+		s.elapsed = max(0, time.Duration(machine.VideoPresentation().GuestNS))
+	}
+	s.frame = uint64(s.elapsed / s.frameDuration)
 	return nil
 }
 
@@ -259,17 +269,36 @@ func writeFile(path string, write func(io.Writer) error) error {
 	if err := os.MkdirAll(parent, 0o755); err != nil {
 		return fmt.Errorf("create output directory %q: %w", parent, err)
 	}
-	output, err := os.Create(path)
+	// A failing encoder can have written a partial state. Publish a completed
+	// file from the same directory only after all writes and the close succeed.
+	output, err := os.CreateTemp(parent, ".aram-output-*")
 	if err != nil {
-		return fmt.Errorf("create %q: %w", path, err)
+		return fmt.Errorf("create temporary file for %q: %w", path, err)
 	}
-	writeErr := write(output)
-	closeErr := output.Close()
-	if writeErr != nil {
-		return writeErr
+	tmp := output.Name()
+	defer func() {
+		if tmp != "" {
+			_ = output.Close()
+			_ = os.Remove(tmp)
+		}
+	}()
+	if err := write(output); err != nil {
+		return err
 	}
-	if closeErr != nil {
-		return fmt.Errorf("close %q: %w", path, closeErr)
+	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o200 != 0 {
+		if err := output.Chmod(info.Mode().Perm()); err != nil {
+			return fmt.Errorf("preserve mode of %q: %w", path, err)
+		}
 	}
+	if err := output.Sync(); err != nil {
+		return fmt.Errorf("sync %q: %w", path, err)
+	}
+	if err := output.Close(); err != nil {
+		return fmt.Errorf("close %q: %w", path, err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return fmt.Errorf("replace %q: %w", path, err)
+	}
+	tmp = ""
 	return nil
 }

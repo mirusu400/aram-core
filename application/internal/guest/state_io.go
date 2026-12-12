@@ -78,6 +78,8 @@ type StateDecoder struct {
 	Err    error
 }
 
+// Bytes reads an owned buffer. Decoded state can keep or modify it without
+// retaining the input or affecting subsequent reads.
 func (d *StateDecoder) Bytes(size int) []byte {
 	if d.Err != nil {
 		return nil

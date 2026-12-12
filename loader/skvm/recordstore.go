@@ -6,6 +6,8 @@ import (
 	"path"
 	"sort"
 	"strings"
+
+	"github.com/mirusu400/aram-core/loader/internal/zipname"
 )
 
 func inspectRecordStores(files map[string][]byte) ([]RecordStore, error) {
@@ -17,7 +19,7 @@ func inspectRecordStores(files map[string][]byte) ([]RecordStore, error) {
 		}
 	}
 	sort.Slice(metadataNames, func(i, j int) bool {
-		return strings.ToLower(metadataNames[i]) < strings.ToLower(metadataNames[j])
+		return zipname.CaseKey(metadataNames[i]) < zipname.CaseKey(metadataNames[j])
 	})
 	stores := make([]RecordStore, 0, len(metadataNames))
 	seen := make(map[string]bool, len(metadataNames))
@@ -26,7 +28,7 @@ func inspectRecordStores(files map[string][]byte) ([]RecordStore, error) {
 			metadataName,
 			path.Ext(metadataName),
 		) + ".db"
-		matchedName, ok := findCaseInsensitive(files, databaseName)
+		matchedName, ok := zipname.Find(files, databaseName)
 		if !ok {
 			return nil, formatError(metadataName, -1, "record store data file is missing")
 		}

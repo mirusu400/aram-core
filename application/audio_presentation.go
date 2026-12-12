@@ -210,13 +210,20 @@ func (m *Machine) beginAudioGeneration(epoch time.Duration) {
 	m.nextAudioGenerationLocked(epoch)
 }
 
-func (m *Machine) setAudioGenerationEpoch(epoch time.Duration) {
+// A restore already started a new generation. Acknowledge the matching
+// media revision here so the next publish does not start another one.
+func (m *Machine) restoreAudioEpochLocked() {
+	epoch := m.guestTimeLocked()
+	services := m.guestServicesLocked()
 	if epoch < 0 {
 		epoch = 0
 	}
 	m.audioMu.Lock()
 	defer m.audioMu.Unlock()
 	m.ensureAudioGenerationLocked()
+	if services != nil && services.Media != nil {
+		m.mediaOutputRevision = services.Media.OutputRevision()
+	}
 	m.audioEpochGuestNS = int64(epoch)
 	m.audioCursorSample = 0
 	m.audioCursorValid = false
@@ -261,6 +268,16 @@ func sampleCursor(elapsed time.Duration, sampleRate int) uint64 {
 	remainder := uint64(elapsed % time.Second)
 	return seconds*uint64(sampleRate) +
 		remainder*uint64(sampleRate)/uint64(time.Second)
+}
+
+// GuestTime reports the guest clock used for input scheduling.
+func (m *Machine) GuestTime() time.Duration {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.execution.active {
+		return m.execution.startedAt
+	}
+	return m.guestTimeLocked()
 }
 
 // guestTimeLocked returns the current deterministic guest clock. Callers hold

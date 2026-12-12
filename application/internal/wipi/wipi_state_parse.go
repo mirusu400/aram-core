@@ -306,7 +306,7 @@ func ParseState(r *Runtime, decoder *guest.StateDecoder) (*SavedState, error) {
 			if _, duplicate := database.Records[recordID]; duplicate {
 				return nil, decoder.Fail("duplicate public WIPI record identifier")
 			}
-			record := append([]byte(nil), decoder.Bytes(int(database.RecordSize))...)
+			record := decoder.Bytes(int(database.RecordSize))
 			database.Records[recordID] = record
 			totalDatabaseBytes += uint64(len(record))
 			highestRecord = max(highestRecord, recordID)
@@ -708,8 +708,8 @@ func ParseState(r *Runtime, decoder *guest.StateDecoder) (*SavedState, error) {
 		}
 	}
 
-	saved.systemMemory = append([]byte(nil), decoder.Bytes(int(wipicatalog.SystemSize))...)
-	saved.heapMemory = append([]byte(nil), decoder.Bytes(int(guest.HeapSize))...)
+	saved.systemMemory = decoder.Bytes(int(wipicatalog.SystemSize))
+	saved.heapMemory = decoder.Bytes(int(guest.HeapSize))
 	saved.ServiceOwner = shared.OwnerID(decoder.U32())
 	saved.serviceName = string(readWIPIBytes(decoder))
 	serviceSize := decoder.U64()
@@ -718,7 +718,7 @@ func ParseState(r *Runtime, decoder *guest.StateDecoder) (*SavedState, error) {
 		serviceSize > uint64(^uint(0)>>1) {
 		return nil, decoder.Fail("invalid public WIPI shared-service state size")
 	}
-	saved.Services = append([]byte(nil), decoder.Bytes(int(serviceSize))...)
+	saved.Services = decoder.Bytes(int(serviceSize))
 	saved.surfaceServices = readWIPIUint32ServiceMap(decoder)
 	saved.assetServices = readWIPIUint32ServiceMap(decoder)
 	saved.TimerServices = readWIPIUint32ServiceMap(decoder)

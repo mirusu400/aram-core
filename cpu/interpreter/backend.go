@@ -134,6 +134,10 @@ type Backend struct {
 	mode    cpu.Mode
 	stopped atomic.Bool
 	closed  bool
+	// The execution goroutine latches a stop observed on return from a bus
+	// data transfer. The device may have gated the processor clock. Pure
+	// computation still observes host cancellation at normal batch boundaries.
+	stopAfterAccess bool
 	// physicalAccess is the one-byte summary of "this machine does not resolve
 	// memory through its own private mappings" - a bus is attached, or CP15 has
 	// turned on the MMU or the instruction cache. Every guest load, store, and
@@ -885,6 +889,7 @@ func (b *Backend) Run(ctx context.Context, address uint32, mode cpu.Mode, budget
 	b.setModeFlag()
 	b.regs[cpu.RegisterPC] = address
 	b.stopped.Store(false)
+	b.stopAfterAccess = false
 
 	var executed uint64
 	schedulerBatches := cooperativeSchedulerBatchInterval

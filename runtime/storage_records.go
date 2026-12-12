@@ -70,6 +70,36 @@ func (s *Storage) DeleteRecordStoreNamed(owner OwnerID, name string) error {
 	return s.DeleteRecordStore(owner, id)
 }
 
+// RecordStoreNames returns the owner's store names in lexical order.
+func (s *Storage) RecordStoreNames(owner OwnerID) []string {
+	var names []string
+	for _, store := range s.recordStores {
+		if store.owner == owner {
+			names = append(names, store.name)
+		}
+	}
+	sort.Strings(names)
+	return names
+}
+
+func (store *recordStore) byteSize() uint64 {
+	var size uint64
+	for _, data := range store.records {
+		size += uint64(len(data))
+	}
+	return size
+}
+
+// RecordUsage returns the payload bytes in one store and its byte quota.
+// Metadata queries never clone the store or unrelated filesystem data.
+func (s *Storage) RecordUsage(owner OwnerID, id ServiceID) (used, limit uint64, err error) {
+	store, err := s.recordStore(owner, id)
+	if err != nil {
+		return 0, 0, err
+	}
+	return store.byteSize(), s.limits.MaxRecordBytes, nil
+}
+
 func (s *Storage) RecordCount(owner OwnerID, id ServiceID) (uint32, error) {
 	store, err := s.recordStore(owner, id)
 	if err != nil {
@@ -108,6 +138,17 @@ func (s *Storage) AddRecord(owner OwnerID, id ServiceID, data []byte) (uint32, e
 }
 
 func (s *Storage) Record(owner OwnerID, id ServiceID, recordID uint32) ([]byte, error) {
+	data, err := s.recordData(owner, id, recordID)
+	return bytes.Clone(data), err
+}
+
+// RecordSize returns the payload size without copying its contents.
+func (s *Storage) RecordSize(owner OwnerID, id ServiceID, recordID uint32) (int, error) {
+	data, err := s.recordData(owner, id, recordID)
+	return len(data), err
+}
+
+func (s *Storage) recordData(owner OwnerID, id ServiceID, recordID uint32) ([]byte, error) {
 	store, err := s.recordStore(owner, id)
 	if err != nil {
 		return nil, err
@@ -116,7 +157,7 @@ func (s *Storage) Record(owner OwnerID, id ServiceID, recordID uint32) ([]byte, 
 	if !ok {
 		return nil, fmt.Errorf("%w: record %d", ErrNotFound, recordID)
 	}
-	return bytes.Clone(data), nil
+	return data, nil
 }
 
 func (s *Storage) SetRecord(owner OwnerID, id ServiceID, recordID uint32, data []byte) error {

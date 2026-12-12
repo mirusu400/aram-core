@@ -165,9 +165,9 @@ func TestBREWExecutionBoundaryPausesMachine(t *testing.T) {
 }
 
 func TestBREWFactoryRejectsOversizeBeforeReading(t *testing.T) {
-	_, matched, err := NewFactory().createBREWMachine(context.Background(), machinecore.Source{
+	_, matched, err := NewFactory().createBREWMachine(context.Background(), &applicationInput{source: machinecore.Source{
 		Name: "oversized.zip", ReaderAt: panicReaderAt{}, Size: maxBREWArchiveSize + 1,
-	})
+	}})
 	if err != nil || matched {
 		t.Fatalf("oversize source matched=%v err=%v", matched, err)
 	}
@@ -177,12 +177,12 @@ func TestBREWFactoryRejectsOversizeBeforeReading(t *testing.T) {
 func TestBREWFactoryRequiresExplicitOptInForUnverifiedPackage(t *testing.T) {
 	data := genericBREWArchiveForTest(t)
 	source := machinecore.Source{Name: "generic.zip", ReaderAt: bytes.NewReader(data), Size: int64(len(data))}
-	if _, matched, err := NewFactory().createBREWMachine(context.Background(), source); err != nil || matched {
+	if _, matched, err := NewFactory().createBREWMachine(context.Background(), &applicationInput{source: source}); err != nil || matched {
 		t.Fatalf("default generic BREW matched=%v err=%v", matched, err)
 	}
 	factory := NewFactory()
 	factory.AllowUntrustedBREW = true
-	machine, matched, err := factory.createBREWMachine(context.Background(), source)
+	machine, matched, err := factory.createBREWMachine(context.Background(), &applicationInput{source: source})
 	if err != nil || !matched || machine == nil {
 		t.Fatalf("opted-in generic BREW machine=%T matched=%v err=%v", machine, matched, err)
 	}
@@ -193,7 +193,7 @@ func TestBREWFaultDebugBundleHasCPUAndMemory(t *testing.T) {
 	source := machinecore.Source{Name: "generic.zip", ReaderAt: bytes.NewReader(data), Size: int64(len(data))}
 	factory := NewFactory()
 	factory.AllowUntrustedBREW = true
-	created, matched, err := factory.createBREWMachine(context.Background(), source)
+	created, matched, err := factory.createBREWMachine(context.Background(), &applicationInput{source: source})
 	if err != nil || !matched {
 		t.Fatalf("create BREW machine: matched=%t err=%v", matched, err)
 	}

@@ -12,7 +12,6 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
-	"io"
 	"sort"
 	"strings"
 
@@ -33,6 +32,10 @@ import (
 )
 
 func (m *Machine) Load(ctx context.Context, source machinecore.Source) error {
+	return m.load(ctx, &applicationInput{source: source})
+}
+
+func (m *Machine) load(ctx context.Context, input *applicationInput) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 
@@ -43,34 +46,11 @@ func (m *Machine) Load(ctx context.Context, source machinecore.Source) error {
 		return fmt.Errorf("load from %s: %w", m.state, ErrInvalidState)
 	}
 	defer m.attachNetworkProviders()
-	if err := ctx.Err(); err != nil {
+	if err := input.read(ctx); err != nil {
 		return err
 	}
-	if err := source.Validate(); err != nil {
-		return fmt.Errorf("load application: %w", err)
-	}
-	if source.Size > maxApplicationSize {
-		return fmt.Errorf("load %q: source size %d exceeds limit", source.Name, source.Size)
-	}
-
-	data, err := io.ReadAll(io.NewSectionReader(source.ReaderAt, 0, source.Size))
-	if err != nil {
-		return fmt.Errorf("read application at offset 0x0: %w", err)
-	}
-	if int64(len(data)) != source.Size {
-		return fmt.Errorf("read application at offset 0x%x: %w", len(data), io.ErrUnexpectedEOF)
-	}
-	digest := sha256.Sum256(data)
-	actualSHA256 := hex.EncodeToString(digest[:])
-	if source.SHA256 != "" && !strings.EqualFold(source.SHA256, actualSHA256) {
-		return fmt.Errorf(
-			"load %q: SHA-256 mismatch: expected %s, got %s",
-			source.Name,
-			source.SHA256,
-			actualSHA256,
-		)
-	}
-	source.SHA256 = actualSHA256
+	source, data := input.source, input.data
+	actualSHA256 := source.SHA256
 	m.keepApplicationForWidthFallback(data)
 	if profile, ok := quirkdb.LookupKTFBareJARProfile(actualSHA256); ok {
 		ktfPackage, inspectErr := ktf.InspectBareJAR(data, ktf.Descriptor{
@@ -85,7 +65,7 @@ func (m *Machine) Load(ctx context.Context, source machinecore.Source) error {
 		}
 		return m.loadKTF(ctx, source, ktfPackage)
 	}
-	ktfPackage, ktfErr := ktf.Inspect(data)
+	ktfPackage, ktfErr := input.ktf.inspect(data, ktf.Inspect)
 	if ktfErr == nil {
 		return m.loadKTF(ctx, source, ktfPackage)
 	}
@@ -104,7 +84,7 @@ func (m *Machine) Load(ctx context.Context, source machinecore.Source) error {
 			return fmt.Errorf("inspect KTF WIPI package: %w", ktfErr)
 		}
 	}
-	raptorPackage, raptorErr := raptor.Inspect(data)
+	raptorPackage, raptorErr := input.raptor.inspect(data, raptor.Inspect)
 	if raptorErr == nil {
 		return m.loadRaptor(ctx, source, raptorPackage)
 	}
@@ -123,14 +103,14 @@ func (m *Machine) Load(ctx context.Context, source machinecore.Source) error {
 	if !errors.Is(dafErr, daf.ErrNotPackage) {
 		return fmt.Errorf("inspect SKT WIPI-C package: %w", dafErr)
 	}
-	container, err := loader.InspectContainer(data)
+	container, err := input.container.inspect(data, loader.InspectContainer)
 	if err != nil || len(container.Images) == 0 {
 		// An SKT GNEX (SinjiSoft GVM) title is a ZIP too, and its .SGS
 		// payload has no ABHS/EADS records for InspectContainer to find, so
 		// it also lands here. The factory starts exact-hash GVM 1/2
 		// titles earlier; other packages, including GNEX version 4,
 		// reach this recognition-only fallback.
-		gnexPackage, gnexErr := gnex.Inspect(data)
+		gnexPackage, gnexErr := input.gnex.inspect(data, gnex.Inspect)
 		if gnexErr == nil {
 			if gnexPackage.Header.FormatVersion == 4 {
 				image, decodeErr := gnex.DecodeGNEX32Image(gnexPackage.SGS)

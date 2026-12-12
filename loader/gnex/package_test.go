@@ -260,3 +260,26 @@ func TestInspectRejectsMultipleCandidates(t *testing.T) {
 		t.Fatalf("error = %v (%T), want *FormatError", err, err)
 	}
 }
+
+func TestInspectMatchesCP949ManifestByStoredBasename(t *testing.T) {
+	const a, b = "\xbf\xc0\xc7\xc2", "\xba\xed\xb7\xa2"
+	files := map[string][]byte{
+		a + ".sgs": validSGS(t, "demo"), b + ".mod": []byte("unrelated"),
+		"\x81A.png": {1}, "\x81a.png": {2},
+	}
+	pkg, err := Inspect(buildZIP(t, files))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pkg.ManifestKind != ManifestNone {
+		t.Fatalf("unrelated manifest selected: %q", pkg.ManifestName)
+	}
+	files[a+".MOD"] = []byte("matching")
+	pkg, err = Inspect(buildZIP(t, files))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pkg.ManifestName != a+".MOD" {
+		t.Fatalf("manifest = %q", pkg.ManifestName)
+	}
+}

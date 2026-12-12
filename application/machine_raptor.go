@@ -34,6 +34,7 @@ func (m *Machine) runRaptorStart(ctx context.Context) error {
 		m.mu.Unlock()
 		return err
 	}
+	m.execution.initializing = true
 	m.mu.Unlock()
 
 	var (
@@ -112,7 +113,7 @@ func (m *Machine) startRaptor(ctx context.Context) error {
 			return nil
 		}
 		m.mu.Lock()
-		stopped := m.state == machinecore.StateStopped
+		stopped := m.state == machinecore.StateStopped || m.execution.target != machinecore.StateEmpty
 		m.mu.Unlock()
 		if stopped {
 			return nil
@@ -158,6 +159,10 @@ func (m *Machine) stepRaptorFrame(ctx context.Context) error {
 		}
 	}
 	m.mu.Lock()
+	if m.execution.target != machinecore.StateEmpty {
+		m.mu.Unlock()
+		return nil
+	}
 	if m.raptor != nil {
 		if err := m.raptor.ServiceAuthCompletion(); err != nil {
 			m.mu.Unlock()
@@ -632,8 +637,11 @@ func (m *Machine) finishRaptorCall(
 ) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.execution.initializing = false
 	m.lastResult = result
 	switch {
+	case result.Reason == cpu.StopRequested && m.requestedStopLocked(err):
+		m.state = machinecore.StateStopped
 	case err != nil:
 		m.state = machinecore.StateFaulted
 	case result.Reason == cpu.StopExited:

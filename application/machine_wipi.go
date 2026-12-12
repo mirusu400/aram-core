@@ -30,6 +30,10 @@ func (m *Machine) runSlice(ctx context.Context, frame bool) error {
 		m.mu.Unlock()
 		return fmt.Errorf("execute from %s: %w", state, ErrInvalidState)
 	}
+	if m.execution.target != machinecore.StateEmpty {
+		m.mu.Unlock()
+		return nil
+	}
 	pc, err := m.cpu.ReadRegister(cpu.RegisterPC)
 	if err != nil {
 		m.state = machinecore.StateFaulted
@@ -64,7 +68,7 @@ func (m *Machine) runSlice(ctx context.Context, frame bool) error {
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	requestedState := m.state
+	requestedState := m.execution.target
 	if result.Err == nil {
 		switch {
 		case result.PC == 0:
@@ -282,6 +286,14 @@ func (m *Machine) pumpWIPICallbacks(
 			ErrInvalidState,
 		)
 	}
+	if err := ctx.Err(); err != nil {
+		m.mu.Unlock()
+		return cpu.Result{}, false, err
+	}
+	if m.execution.target != machinecore.StateEmpty {
+		m.mu.Unlock()
+		return cpu.Result{}, true, nil
+	}
 	previousState := m.state
 	m.state = machinecore.StateRunning
 	if err := m.wipi.BeginServiceExecution(); err != nil {
@@ -483,14 +495,41 @@ func (m *Machine) pumpWIPICallbacks(
 
 	var callbackResult cpu.Result
 	var callbackErr error
-	for _, callback := range callbacks {
+	var remaining []wipirt.GuestCallback
+	for i, callback := range callbacks {
+		if err := ctx.Err(); err != nil {
+			callbackErr = err
+			callbackResult.Reason, callbackResult.Err = cpu.StopRequested, err
+			remaining = callbacks[i:]
+			break
+		}
+		// Stop can arrive between callbacks, before the next Run resets its
+		// backend stop flag. Leave that callback and the rest of the batch queued.
+		m.mu.Lock()
+		interrupted := m.execution.target != machinecore.StateEmpty
+		m.mu.Unlock()
+		if interrupted {
+			callbackErr = cpu.ErrStopped
+			callbackResult.Reason, callbackResult.Err = cpu.StopRequested, callbackErr
+			remaining = callbacks[i:]
+			break
+		}
 		result, _, err := m.invokeWIPICallback(ctx, callback)
 		callbackResult.Instructions += result.Instructions
 		callbackResult.PC = result.PC
 		callbackResult.Reason = result.Reason
 		callbackResult.Err = result.Err
 		callbackErr = err
-		if callbackErr != nil || result.Reason == cpu.StopExited {
+		if callbackErr != nil {
+			// Never replay a partially executed callback. A CPU interrupted
+			// before its first instruction has made no guest changes.
+			if result.Instructions != 0 {
+				i++
+			}
+			remaining = callbacks[i:]
+			break
+		}
+		if result.Reason == cpu.StopExited {
 			break
 		}
 	}
@@ -499,9 +538,15 @@ func (m *Machine) pumpWIPICallbacks(
 	defer m.mu.Unlock()
 	if callbackErr != nil {
 		m.lastResult = callbackResult
-		if errors.Is(callbackErr, cpu.ErrStopped) ||
+		if callbackResult.Reason == cpu.StopRequested && (errors.Is(callbackErr, cpu.ErrStopped) ||
 			errors.Is(callbackErr, context.Canceled) ||
-			errors.Is(callbackErr, context.DeadlineExceeded) {
+			errors.Is(callbackErr, context.DeadlineExceeded)) {
+			// The interrupted CPU context has been restored. Report cancellation
+			// to this caller without poisoning subsequent saves of the paused guest.
+			m.lastResult.Err = nil
+			if len(remaining) > 0 {
+				m.wipi.PendingCallbacks = append(remaining, m.wipi.PendingCallbacks...)
+			}
 			m.state = machinecore.StatePaused
 		} else {
 			m.state = machinecore.StateFaulted
@@ -549,7 +594,7 @@ func (m *Machine) pumpWIPICallbacks(
 		m.state = machinecore.StateFaulted
 		return callbackResult, false, err
 	}
-	return callbackResult, m.state == machinecore.StateStopped, nil
+	return callbackResult, m.execution.target != machinecore.StateEmpty || m.state == machinecore.StateStopped, nil
 }
 
 func (m *Machine) invokeWIPICallback(
@@ -569,10 +614,12 @@ func (m *Machine) invokeWIPICallback(
 		if returnedErr != nil && result.Reason == cpu.StopFault {
 			return
 		}
-		if restoreErr := savedContext.Restore(m.cpu); restoreErr != nil && returnedErr == nil {
-			result = cpu.Result{Reason: cpu.StopFault, Err: restoreErr}
+		if restoreErr := savedContext.Restore(m.cpu); restoreErr != nil {
+			// A failed restore takes precedence over the interruption: continuing
+			// would run with the callback's registers in the caller's context.
+			returnedErr = fmt.Errorf("restore WIPI callback CPU context: %w", restoreErr)
+			result.Reason, result.Err = cpu.StopFault, returnedErr
 			returnValue = 0
-			returnedErr = restoreErr
 		}
 	}()
 

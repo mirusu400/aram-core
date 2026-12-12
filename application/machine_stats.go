@@ -137,6 +137,10 @@ func (m *Machine) WIPIObservedAPIs() []string {
 // RenderFirstFrame executes the recovered bootstrap, setup, start, preload,
 // and first visible frame event sequence for MinigameQVGAOEM.
 func (m *Machine) RenderFirstFrame(ctx context.Context) error {
+	return m.execute(func() error { return m.renderFirstFrame(ctx) })
+}
+
+func (m *Machine) renderFirstFrame(ctx context.Context) error {
 	m.mu.Lock()
 	if m.closed {
 		m.mu.Unlock()

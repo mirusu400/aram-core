@@ -196,3 +196,29 @@ func TestJ2MEFallbackPreservesExistingDetectionPriority(t *testing.T) {
 		t.Fatal("J2ME stole SKVM package")
 	}
 }
+
+func TestJ2MEFactoryAcceptsVerifiedLegacyDescriptor(t *testing.T) {
+	jar := syntheticSKVMZIP(t, syntheticJ2MEFiles(t))
+	// Drop the last data descriptor without moving any local member headers.
+	descriptor := bytes.LastIndex(jar, []byte("PK\x07\x08"))
+	central := bytes.Index(jar, []byte("PK\x01\x02"))
+	if descriptor < 0 || descriptor+16 != central {
+		t.Fatal("unexpected ZIP layout")
+	}
+	jar = append(jar[:descriptor], jar[central:]...)
+	end := bytes.LastIndex(jar, []byte("PK\x05\x06"))
+	binary.LittleEndian.PutUint32(jar[end+16:], uint32(descriptor))
+	src := machinecore.Source{Name: "legacy.jar", ReaderAt: bytes.NewReader(jar), Size: int64(len(jar))}
+	machine, err := NewFactory().Create(t.Context(), src)
+	check(t, err)
+	check(t, machine.Close())
+
+	// The central CRC is the remaining check for this legacy member.
+	last := bytes.LastIndex(jar, []byte("PK\x01\x02"))
+	jar[last+16] ^= 1
+	src.ReaderAt = bytes.NewReader(jar)
+	if machine, err := NewFactory().Create(t.Context(), src); err == nil {
+		machine.Close()
+		t.Fatal("accepted a missing descriptor with a corrupt central CRC")
+	}
+}

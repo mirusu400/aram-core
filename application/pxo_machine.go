@@ -2,8 +2,6 @@ package application
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"image"
 	"image/color"
@@ -11,7 +9,6 @@ import (
 	"io"
 	"slices"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -68,31 +65,15 @@ type pxoMachine struct {
 	closed          bool
 }
 
-func (f Factory) createPXOMachine(ctx context.Context, source machinecore.Source) (machinecore.Machine, bool, error) {
+func (f Factory) createPXOMachine(ctx context.Context, input *applicationInput) (machinecore.Machine, bool, error) {
+	source := input.source
 	if source.Format != string(loader.KindPXO) {
 		return nil, false, nil
 	}
-	if err := ctx.Err(); err != nil {
+	if err := input.read(ctx); err != nil {
 		return nil, true, err
 	}
-	if err := source.Validate(); err != nil {
-		return nil, true, err
-	}
-	if source.Size > maxApplicationSize {
-		return nil, true, fmt.Errorf("load %q: source size %d exceeds limit", source.Name, source.Size)
-	}
-	data, err := io.ReadAll(io.NewSectionReader(source.ReaderAt, 0, source.Size))
-	if err != nil {
-		return nil, true, err
-	}
-	if int64(len(data)) != source.Size {
-		return nil, true, io.ErrUnexpectedEOF
-	}
-	digest := sha256.Sum256(data)
-	actual := hex.EncodeToString(digest[:])
-	if source.SHA256 != "" && !strings.EqualFold(source.SHA256, actual) {
-		return nil, true, fmt.Errorf("load %q: SHA-256 mismatch: expected %s, got %s", source.Name, source.SHA256, actual)
-	}
+	source, data := input.source, input.data
 	pkg, err := pxoloader.Inspect(data)
 	if err != nil {
 		return nil, true, err
@@ -105,7 +86,6 @@ func (f Factory) createPXOMachine(ctx context.Context, source machinecore.Source
 	if err != nil {
 		return nil, true, err
 	}
-	source.SHA256 = actual
 	source.Format = string(loader.KindPXO)
 	budget := f.PXOFrameRunBudget
 	if budget == 0 {

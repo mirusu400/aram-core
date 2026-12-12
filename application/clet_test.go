@@ -4,12 +4,17 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"image/color"
+	"io"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/mirusu400/aram-core/application/internal/guest"
 	machinecore "github.com/mirusu400/aram-core/core"
+	"github.com/mirusu400/aram-core/cpu"
+	"github.com/mirusu400/aram-core/debugkit"
 	"github.com/mirusu400/aram-core/loader"
 	"github.com/mirusu400/aram-core/loader/daf"
 	"github.com/mirusu400/aram-core/loader/daf/daftest"
@@ -230,5 +235,116 @@ func TestCletInputResetAndSavedState(t *testing.T) {
 	stepClet(t, machine, 8)
 	if got := cletWord(t, machine, 0x10); got != 7 {
 		t.Fatalf("timer did not fire after reset: %d", got)
+	}
+}
+
+func TestCletCanceledFramePreservesTimerAndKey(t *testing.T) {
+	m := newSyntheticClet(t)
+	check(t, m.Start(t.Context()))
+	stepClet(t, m, 2)
+	before := m.GuestTime()
+	check(t, m.QueueInput(machinecore.InputEvent{Control: "ok", Pressed: true}))
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := m.StepFrame(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("step = %v", err)
+	}
+	if got := m.GuestTime(); got != before {
+		t.Fatalf("clock advanced from %v to %v", before, got)
+	}
+	stepClet(t, m, 1)
+	if got := cletWord(t, m, 0x14); got != cletKeyPressEvent {
+		t.Fatalf("missing key press, event = %d", got)
+	}
+	stepClet(t, m, 7)
+	if got := cletWord(t, m, 0x10); got != 7 {
+		t.Fatalf("timer parameter = %d", got)
+	}
+}
+
+type cancelCallbackBackend struct {
+	cpu.Backend
+	cancel       context.CancelFunc
+	instructions uint64
+	restoreErr   error
+}
+
+func (b *cancelCallbackBackend) RestoreContext(saved []byte) error {
+	if b.restoreErr != nil {
+		return b.restoreErr
+	}
+	return b.Backend.RestoreContext(saved)
+}
+
+func (b *cancelCallbackBackend) Run(ctx context.Context, pc uint32, _ cpu.Mode, _ uint64) cpu.Result {
+	b.cancel()
+	return cpu.Result{Reason: cpu.StopRequested, PC: pc, Err: ctx.Err(), Instructions: b.instructions}
+}
+
+func TestCletInterruptedBatchPreservesUnstartedCallbacks(t *testing.T) {
+	for _, executed := range []uint64{0, 1} {
+		m := newSyntheticClet(t)
+		check(t, m.Start(t.Context()))
+		press, _ := m.clet.inputCallback(machinecore.InputEvent{Control: "ok", Pressed: true})
+		release, _ := m.clet.inputCallback(machinecore.InputEvent{Control: "ok"})
+		m.wipi.PendingCallbacks = append(m.wipi.PendingCallbacks, press, release)
+		ctx, cancel := context.WithCancel(t.Context())
+		original := m.cpu
+		m.cpu = &cancelCallbackBackend{Backend: original, cancel: cancel, instructions: executed}
+		err := m.StepFrame(ctx)
+		cancel()
+		m.cpu = original
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("interrupted step = %v", err)
+		}
+		pending := m.wipi.PendingCallbacks
+		if len(pending) != 2-int(executed) || pending[len(pending)-1] != release || (executed == 0 && pending[0] != press) {
+			t.Fatalf("after %d instructions: pending = %+v", executed, pending)
+		}
+		stepClet(t, m, 1)
+		if got := cletWord(t, m, 0x14); got != cletKeyReleaseEvent {
+			t.Fatalf("last event = %d", got)
+		}
+		check(t, m.SaveState(io.Discard))
+	}
+}
+
+func TestCletRestoreResumesInputAndAudioAtSavedTime(t *testing.T) {
+	m := newSyntheticClet(t)
+	session, err := debugkit.New(m, debugkit.Options{})
+	check(t, err)
+	check(t, session.Start(t.Context()))
+	check(t, session.Step(t.Context(), 2))
+	slot := filepath.Join(t.TempDir(), "slot.state")
+	check(t, session.SaveState(slot))
+	check(t, session.Step(t.Context(), 20))
+	check(t, session.LoadState(slot))
+	marker := m.DrainAudio()
+	if marker.Generation == 0 || marker.Generation != m.VideoPresentation().Generation {
+		t.Fatalf("restored audio marker = %+v", marker)
+	}
+	check(t, session.KeyDown("ok"))
+	check(t, session.Step(t.Context(), 1))
+	if got := cletWord(t, m, 0x14); got != cletKeyPressEvent {
+		t.Fatalf("first input after restore = %d", got)
+	}
+	if next := m.DrainAudio(); next.Generation != 0 && next.Generation != marker.Generation {
+		t.Fatalf("silent frame changed generation from %d to %d", marker.Generation, next.Generation)
+	}
+}
+
+func TestCletInterruptedCallbackCannotHideFailedRestore(t *testing.T) {
+	m := newSyntheticClet(t)
+	check(t, m.Start(t.Context()))
+	check(t, m.QueueInput(machinecore.InputEvent{Control: "ok", Pressed: true}))
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	failure := errors.New("failed to restore CPU registers")
+	m.cpu = &cancelCallbackBackend{Backend: m.cpu, cancel: cancel, restoreErr: failure}
+	if err := m.StepFrame(ctx); !errors.Is(err, failure) || m.State() != machinecore.StateFaulted {
+		t.Fatalf("step = %v, state = %s", err, m.State())
+	}
+	if err := m.SaveState(io.Discard); err == nil {
+		t.Fatal("saved a faulted guest")
 	}
 }

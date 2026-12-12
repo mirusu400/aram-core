@@ -179,7 +179,7 @@ func ParseState(r *Runtime,
 		}
 		state.sections[index] = raptorSectionState{
 			address: address,
-			data:    append([]byte(nil), decoder.Bytes(int(size))...),
+			data:    decoder.Bytes(int(size)),
 		}
 	}
 	importCount := decoder.U32()
@@ -231,7 +231,7 @@ func ParseState(r *Runtime,
 			if task.Callback.Procedure == 0 || contextSize > guest.MaxStateContext {
 				return nil, decoder.Fail("invalid Raptor callback task")
 			}
-			task.Context = append([]byte(nil), decoder.Bytes(int(contextSize))...)
+			task.Context = decoder.Bytes(int(contextSize))
 			state.CallbackTasks[index] = task
 		}
 	}

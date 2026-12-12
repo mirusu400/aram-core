@@ -2,8 +2,6 @@ package application
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"image"
@@ -11,7 +9,6 @@ import (
 	"image/draw"
 	"io"
 	"sort"
-	"strings"
 	"sync"
 	"time"
 
@@ -88,20 +85,18 @@ type brewHeldKey struct {
 	pressOrder uint64
 }
 
-func (f Factory) createBREWMachine(ctx context.Context, source machinecore.Source) (machinecore.Machine, bool, error) {
+func (f Factory) createBREWMachine(ctx context.Context, input *applicationInput) (machinecore.Machine, bool, error) {
+	source := input.source
 	if err := ctx.Err(); err != nil {
 		return nil, false, err
 	}
-	if err := source.Validate(); err != nil || source.Size <= 0 || source.Size > maxBREWArchiveSize {
+	if source.Size > maxBREWArchiveSize {
 		return nil, false, nil
 	}
-	data, err := io.ReadAll(io.NewSectionReader(source.ReaderAt, 0, source.Size))
-	if err != nil {
+	if err := input.read(ctx); err != nil {
 		return nil, false, nil
 	}
-	if int64(len(data)) != source.Size {
-		return nil, false, nil
-	}
+	source, data := input.source, input.data
 	pkg, matched, err := brewrt.Match(data)
 	if !matched || err != nil {
 		return nil, matched, err
@@ -109,14 +104,8 @@ func (f Factory) createBREWMachine(ctx context.Context, source machinecore.Sourc
 	if !pkg.Authenticated && !f.AllowUntrustedBREW {
 		return nil, false, nil
 	}
-	digest := sha256.Sum256(data)
-	actualSHA := hex.EncodeToString(digest[:])
-	if source.SHA256 != "" && !strings.EqualFold(source.SHA256, actualSHA) {
-		return nil, true, fmt.Errorf("load %q: SHA-256 mismatch: expected %s, got %s", source.Name, source.SHA256, actualSHA)
-	}
-	source.SHA256 = actualSHA
 	if pkg.NativeCanvas == (image.Point{}) && !pkg.Authenticated {
-		pkg.NativeCanvas = brewProbedCanvas(source, pkg, actualSHA, f.FallbackFont)
+		pkg.NativeCanvas = brewProbedCanvas(source, pkg, source.SHA256, f.FallbackFont)
 	}
 	machine := newBREWMachine(source, pkg)
 	machine.fallbackFont = f.FallbackFont

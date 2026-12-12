@@ -105,13 +105,7 @@ func (vm *VM) installRecordStoreOpenNatives() {
 		return Value{}, false, nil
 	})
 	vm.RegisterNative("javax/microedition/rms/RecordStore", "listRecordStores", "()[Ljava/lang/String;", func(_ context.Context, vm *VM, _ uint32, _ []Value) (Value, bool, error) {
-		names := make([]string, 0)
-		for _, store := range vm.services.Storage.Snapshot().RecordStores {
-			if store.Owner == vm.serviceOwner {
-				names = append(names, store.Name)
-			}
-		}
-		sort.Strings(names)
+		names := vm.services.Storage.RecordStoreNames(vm.serviceOwner)
 		if len(names) == 0 {
 			return ReferenceValue(0), true, nil
 		}
@@ -192,12 +186,11 @@ func (vm *VM) installRecordStoreMetadataNatives() {
 			if err != nil {
 				return Value{}, false, err
 			}
-			size, err := vm.recordStoreSize(state.id)
+			size, limit, err := vm.services.Storage.RecordUsage(vm.serviceOwner, state.id)
 			if err != nil {
 				return Value{}, false, vm.rmsThrowable(err)
 			}
 			if method.available {
-				limit := vm.services.Storage.Snapshot().Limits.MaxRecordBytes
 				if size < limit {
 					size = limit - size
 				} else {
@@ -213,11 +206,14 @@ func (vm *VM) installRecordStoreMetadataNatives() {
 			return Value{}, false, err
 		}
 		id, _ := intArgument(args, 0)
-		data, err := vm.rmsRecord(state.id, id)
-		if err != nil {
-			return Value{}, false, err
+		if id <= 0 {
+			return Value{}, false, vm.newThrowable("javax/microedition/rms/InvalidRecordIDException", "invalid record ID")
 		}
-		return IntValue(int32(len(data))), true, nil
+		size, err := vm.services.Storage.RecordSize(vm.serviceOwner, state.id, uint32(id))
+		if err != nil {
+			return Value{}, false, vm.rmsRecordThrowable(err)
+		}
+		return IntValue(int32(size)), true, nil
 	})
 	vm.RegisterNative("javax/microedition/rms/RecordStore", "getRecord", "(I)[B", func(_ context.Context, vm *VM, receiver uint32, args []Value) (Value, bool, error) {
 		state, err := vm.recordStore(receiver)
@@ -284,22 +280,6 @@ func (vm *VM) installRecordStoreMetadataNatives() {
 			return Value{}, false, nil
 		})
 	}
-}
-
-func (vm *VM) recordStoreSize(id shared.ServiceID) (uint64, error) {
-	ids, err := vm.services.Storage.RecordIDs(vm.serviceOwner, id)
-	if err != nil {
-		return 0, err
-	}
-	var size uint64
-	for _, recordID := range ids {
-		data, err := vm.services.Storage.Record(vm.serviceOwner, id, recordID)
-		if err != nil {
-			return 0, err
-		}
-		size += uint64(len(data))
-	}
-	return size, nil
 }
 
 func (vm *VM) rmsRecord(store shared.ServiceID, id int32) ([]byte, error) {

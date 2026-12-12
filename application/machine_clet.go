@@ -189,7 +189,7 @@ func (m *Machine) startClet(ctx context.Context) error {
 	}
 	for range cletStartupFrameLimit {
 		m.mu.Lock()
-		done := m.state != machinecore.StatePaused || m.wipi.Stats.PresentCount != 0
+		done := m.execution.target != machinecore.StateEmpty || m.state != machinecore.StatePaused || m.wipi.Stats.PresentCount != 0
 		m.mu.Unlock()
 		if done {
 			return nil
@@ -234,14 +234,18 @@ func (m *Machine) runCletStart(ctx context.Context) error {
 		m.mu.Unlock()
 		return err
 	}
+	m.execution.initializing = true
 	m.mu.Unlock()
 
 	result, _, err := m.invokeWIPICallback(ctx, wipirt.GuestCallback{Procedure: procedure})
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	m.execution.initializing = false
 	m.lastResult = result
 	switch {
+	case result.Reason == cpu.StopRequested && m.requestedStopLocked(err):
+		m.state = machinecore.StateStopped
 	case err != nil:
 		m.state = machinecore.StateFaulted
 	case result.Reason == cpu.StopExited:

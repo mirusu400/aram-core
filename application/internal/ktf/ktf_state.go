@@ -921,7 +921,7 @@ func parseState(r *Runtime,
 	if err != nil || adapter.Name != name {
 		return nil, decoder.Fail("KTF coordinator adapter mismatch")
 	}
-	hostMemory := append([]byte(nil), decoder.Bytes(int(HostSize))...)
+	hostMemory := decoder.Bytes(int(HostSize))
 	heapAllocations, err := guest.ReadHeapAllocations(
 		decoder,
 		guest.HeapBase,
@@ -930,7 +930,7 @@ func parseState(r *Runtime,
 	if err != nil {
 		return nil, err
 	}
-	heapMemory := append([]byte(nil), decoder.Bytes(int(guest.HeapSize))...)
+	heapMemory := decoder.Bytes(int(guest.HeapSize))
 	incrementalCount := decoder.U32()
 	if incrementalCount > maxKTFStateEntries {
 		return nil, decoder.Fail("KTF incremental heap count exceeds limit")

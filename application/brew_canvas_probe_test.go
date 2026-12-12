@@ -19,9 +19,9 @@ func TestBREWCanvasIgnoresPackageName(t *testing.T) {
 	for _, name := range []string{"[KTF BREW] 신시티.zip", "[KTF BREW] 드래곤판타지(작화).zip", "generic.zip"} {
 		factory := NewFactory()
 		factory.AllowUntrustedBREW = true
-		created, matched, err := factory.createBREWMachine(context.Background(), machinecore.Source{
+		created, matched, err := factory.createBREWMachine(context.Background(), &applicationInput{source: machinecore.Source{
 			Name: name, ReaderAt: bytes.NewReader(data), Size: int64(len(data)),
-		})
+		}})
 		if err != nil || !matched {
 			t.Fatalf("%s: matched=%v err=%v", name, matched, err)
 		}

@@ -127,11 +127,11 @@ func Inspect(data []byte) (Package, error) {
 			continue
 		}
 		base := strings.TrimSuffix(name, ext)
-		if modName, ok := findCaseInsensitive(files, base+".mod"); ok {
+		if modName, ok := zipname.Find(files, base+".mod"); ok {
 			found = append(found, candidate{base, name, modName, ManifestMOD})
 			continue
 		}
-		if infName, ok := findCaseInsensitive(files, base+".inf"); ok {
+		if infName, ok := zipname.Find(files, base+".inf"); ok {
 			found = append(found, candidate{base, name, infName, ManifestINF})
 			continue
 		}
@@ -217,15 +217,6 @@ func readZIP(data []byte, label string) (map[string][]byte, error) {
 		files[name] = payload
 	}
 	return files, nil
-}
-
-func findCaseInsensitive(files map[string][]byte, requested string) (string, bool) {
-	for name := range files {
-		if strings.EqualFold(name, requested) {
-			return name, true
-		}
-	}
-	return "", false
 }
 
 func hasZIPMagic(data []byte) bool {

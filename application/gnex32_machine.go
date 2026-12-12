@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	"io"
 	"strings"
 	"sync"
 	"time"
@@ -117,33 +116,17 @@ type gnex32Machine struct {
 	presentationCount      uint64
 }
 
-func (f Factory) createGNEX32Machine(ctx context.Context, source machinecore.Source) (machinecore.Machine, bool, error) {
+func (f Factory) createGNEX32Machine(ctx context.Context, input *applicationInput) (machinecore.Machine, bool, error) {
+	source := input.source
 	_, hashQualified := gnex32CompatibilityProfiles.Lookup(source.SHA256)
 	if source.Format != string(loader.KindGNEX) && !hashQualified {
 		return nil, false, nil
 	}
-	if err := ctx.Err(); err != nil {
+	if err := input.read(ctx); err != nil {
 		return nil, true, err
 	}
-	if err := source.Validate(); err != nil {
-		return nil, true, err
-	}
-	if source.Size > maxApplicationSize {
-		return nil, true, fmt.Errorf("load %q: source size %d exceeds limit", source.Name, source.Size)
-	}
-	data, err := io.ReadAll(io.NewSectionReader(source.ReaderAt, 0, source.Size))
-	if err != nil {
-		return nil, true, err
-	}
-	if int64(len(data)) != source.Size {
-		return nil, true, io.ErrUnexpectedEOF
-	}
-	digest := sha256.Sum256(data)
-	actual := hex.EncodeToString(digest[:])
-	if source.SHA256 != "" && !strings.EqualFold(source.SHA256, actual) {
-		return nil, true, fmt.Errorf("load %q: SHA-256 mismatch: expected %s, got %s", source.Name, source.SHA256, actual)
-	}
-	compatibility, qualified := gnex32CompatibilityProfiles.Lookup(actual)
+	source, data := input.source, input.data
+	compatibility, qualified := gnex32CompatibilityProfiles.Lookup(source.SHA256)
 	if !qualified {
 		return nil, false, nil
 	}
@@ -180,7 +163,6 @@ func (f Factory) createGNEX32Machine(ctx context.Context, source machinecore.Sou
 	if hasInitialUserNV {
 		runtime.RestoreUserNV(initialUserNV)
 	}
-	source.SHA256 = actual
 	source.Format = string(loader.KindGNEX)
 	source.ProfileID = compatibility.Device.ID
 	budget := f.FrameRunBudget
@@ -203,6 +185,16 @@ func (f Factory) createGNEX32Machine(ctx context.Context, source machinecore.Sou
 
 func (m *gnex32Machine) Load(context.Context, machinecore.Source) error {
 	return fmt.Errorf("load from %s: %w", m.State(), ErrInvalidState)
+}
+
+// GuestTime reports the guest clock used for input scheduling.
+func (m *gnex32Machine) GuestTime() time.Duration {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.runtime == nil {
+		return 0
+	}
+	return m.runtime.AudioTime()
 }
 
 func (m *gnex32Machine) State() machinecore.State {

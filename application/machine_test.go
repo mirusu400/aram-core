@@ -1228,6 +1228,12 @@ func TestPausePreservesPausedStateDuringActiveRun(t *testing.T) {
 	if machine.State() != machinecore.StatePaused {
 		t.Fatalf("state after Pause = %s, want paused", machine.State())
 	}
+	var slot bytes.Buffer
+	check(t, machine.SaveState(&slot))
+	check(t, machine.LoadState(&slot))
+	if machine.State() != machinecore.StatePaused || machine.LastResult().Err != nil {
+		t.Fatalf("restored pause = %s, %+v", machine.State(), machine.LastResult())
+	}
 }
 
 func TestMagicholeReferenceEADSEntryPoint(t *testing.T) {

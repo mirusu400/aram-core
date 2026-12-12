@@ -9,14 +9,15 @@ import "github.com/mirusu400/aram-core/cpu"
 // fallback, so adding emitter coverage never creates a second semantic path.
 func (b *Backend) runARMNative(limit uint64) (uint64, *cpu.StopReason, error) {
 	wholeSystem := b.systemBus != nil
-	if wholeSystem && b.tracing() {
+	if b.tracing() {
 		return b.runARMJIT(limit)
 	}
 	b.nativeRemain = uint32(limit)
 	for b.nativeRemain > 0 {
 		pc := b.regs[cpu.RegisterPC]
 		if wholeSystem {
-			if b.takePendingInterrupt() {
+			// MMIO falls back to Go. Its last store may have gated the clock.
+			if b.stopAfterAccess || b.takePendingInterrupt() {
 				return limit - uint64(b.nativeRemain), nil, nil
 			}
 			pc = b.regs[cpu.RegisterPC]
@@ -193,16 +194,7 @@ func (b *Backend) translateNativeARMBlock(pc uint32) *nativeBlock {
 	if entry == 0 {
 		return nil
 	}
-	grew := b.markCodePages(pc, end-pc)
-	if pc < b.nativeCodeLo {
-		b.nativeCodeLo, grew = pc, true
-	}
-	if end > b.nativeCodeHi {
-		b.nativeCodeHi, grew = end, true
-	}
-	if grew {
-		b.tlbClearWrite()
-	}
+	b.recordNativeCode(pc, end)
 	b.publishNativeLink(cpu.ModeARM, pc, gate)
 	return &nativeBlock{
 		start: pc, end: end, mode: cpu.ModeARM,

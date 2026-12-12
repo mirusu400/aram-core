@@ -103,7 +103,7 @@ func Inspect(data []byte) (Package, error) {
 	}
 	sort.Strings(jars)
 	sort.Strings(jads)
-	manifestName := find(files, "META-INF/MANIFEST.MF")
+	manifestName, _ := zipname.Find(files, "META-INF/MANIFEST.MF")
 	// A class-bearing archive is a standalone JAR. Nested JAR resources do not
 	// turn it into a distribution. A MIDlet declaration is still required.
 	standalone := manifestName != ""
@@ -172,7 +172,7 @@ func Inspect(data []byte) (Package, error) {
 		if err != nil {
 			return Package{}, err
 		}
-		manifestName = find(files, "META-INF/MANIFEST.MF")
+		manifestName, _ = zipname.Find(files, "META-INF/MANIFEST.MF")
 		manifest = map[string]string{}
 		if manifestName != "" {
 			manifest, err = parseProperties(manifestName, files[manifestName], true)
@@ -346,14 +346,6 @@ func parseProperties(name string, data []byte, manifest bool) (map[string]string
 		previous = k
 	}
 	return result, nil
-}
-func find(files map[string][]byte, name string) string {
-	for n := range files {
-		if strings.EqualFold(n, name) {
-			return n
-		}
-	}
-	return ""
 }
 func readZIP(data []byte, label string, budget *uint64) (map[string][]byte, error) {
 	if len(data) > MaxArchiveSize {

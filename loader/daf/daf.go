@@ -18,6 +18,8 @@ import (
 	"io"
 	"path"
 	"strings"
+
+	"github.com/mirusu400/aram-core/loader/internal/zipname"
 )
 
 const (
@@ -130,12 +132,7 @@ func Inspect(data []byte) (Package, error) {
 	}
 	dafName := found[0]
 	base := strings.TrimSuffix(dafName, path.Ext(dafName))
-	modName := ""
-	for name := range files {
-		if strings.EqualFold(name, base+".mod") {
-			modName = name
-		}
-	}
+	modName, _ := zipname.Find(files, base+".mod")
 	if modName == "" {
 		return Package{}, &FormatError{Path: dafName, Reason: "no matching .mod installer record"}
 	}

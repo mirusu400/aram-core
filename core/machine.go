@@ -183,6 +183,12 @@ func (c AudioChunk) Validate() error {
 	return nil
 }
 
+// GuestClockMachine exposes the current monotonic input timeline. A successful
+// LoadState may move it backwards, independently of host time.
+type GuestClockMachine interface {
+	GuestTime() time.Duration
+}
+
 // VideoPresentation is an immutable guest frame anchored to the same timeline
 // generation used by AudioChunk.
 type VideoPresentation struct {

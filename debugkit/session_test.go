@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"image"
 	"image/color"
 	"image/png"
@@ -346,4 +347,64 @@ func TestProtocolReportsErrorsInBandAndContinues(t *testing.T) {
 func quoteLua(value string) string {
 	data, _ := json.Marshal(value)
 	return string(data)
+}
+
+func TestWriteFilePreservesPreviousSlotOnFailure(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "slot")
+	check(t, os.WriteFile(path, []byte("previous"), 0o600))
+	failure := errors.New("could not finish save")
+	err := writeFile(path, func(w io.Writer) error {
+		if _, err := io.WriteString(w, "partial"); err != nil {
+			return err
+		}
+		return failure
+	})
+	if !errors.Is(err, failure) {
+		t.Fatalf("save error = %v", err)
+	}
+	assertSlot := func(want string) {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		check(t, err)
+		if string(data) != want {
+			t.Fatalf("slot = %q, want %q", data, want)
+		}
+		contents, err := os.ReadDir(dir)
+		check(t, err)
+		if len(contents) != 1 {
+			t.Fatalf("unexpected temporary files: %v", contents)
+		}
+	}
+	assertSlot("previous")
+	check(t, writeFile(path, func(w io.Writer) error {
+		_, err := io.WriteString(w, "new")
+		return err
+	}))
+	assertSlot("new")
+}
+
+type timedSessionMachine struct{ *fakeMachine }
+
+func (m timedSessionMachine) GuestTime() time.Duration {
+	return time.Duration(m.steps) * DefaultFrameDuration
+}
+
+func TestSessionRestoresInputTimelineFromMachine(t *testing.T) {
+	machine := timedSessionMachine{newFakeMachine()}
+	session, err := New(machine, Options{})
+	check(t, err)
+	slot := filepath.Join(t.TempDir(), "slot")
+	check(t, session.Step(t.Context(), 2))
+	check(t, session.SaveState(slot))
+	check(t, session.Step(t.Context(), 20))
+	check(t, session.LoadState(slot))
+	status := session.Status()
+	if status.Frame != 2 || status.ElapsedMS != 32 {
+		t.Fatalf("restored status = %+v", status)
+	}
+	check(t, session.KeyDown("ok"))
+	if got := machine.inputs[0].At; got != 32*time.Millisecond {
+		t.Fatalf("input timestamp = %v", got)
+	}
 }

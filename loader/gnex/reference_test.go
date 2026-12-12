@@ -11,6 +11,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/mirusu400/aram-core/loader/internal/zipname"
 )
 
 // TestReferencePackages validates real GNEX archives without making them
@@ -72,13 +74,13 @@ func TestReferencePackages(t *testing.T) {
 				t.Errorf("%s: INF key %q does not match %q", path, descriptor.ApplicationKey, pkg.BaseName)
 			}
 		}
-		if name, ok := findCaseInsensitive(pkg.Files, pkg.BaseName+".res"); ok {
+		if name, ok := zipname.Find(pkg.Files, pkg.BaseName+".res"); ok {
 			icon, decodeErr := DecodeRESIcon(pkg.Files[name])
 			if decodeErr != nil || len(icon.Payload) == 0 {
 				return fmt.Errorf("%s: decode RES: %w", path, decodeErr)
 			}
 		}
-		if name, ok := findCaseInsensitive(pkg.Files, pkg.BaseName+".wmr"); ok {
+		if name, ok := zipname.Find(pkg.Files, pkg.BaseName+".wmr"); ok {
 			bundle, decodeErr := DecodeWMRBundle(pkg.Files[name])
 			if decodeErr != nil {
 				return fmt.Errorf("%s: decode WMR: %w", path, decodeErr)

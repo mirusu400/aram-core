@@ -140,6 +140,11 @@ func (r *ClockedRunner) Run(
 ) cpu.Result {
 	var total uint64
 	for budget == 0 || total < budget {
+		// Backend.Run clears its own stop flag on entry. A device can request
+		// a stop between two active quanta, as well as during a gated wait.
+		if r.stop.Load() {
+			return cpu.Result{Reason: cpu.StopRequested, Instructions: total, PC: address, Err: cpu.ErrStopped}
+		}
 		slice := r.quantum
 		if budget != 0 && budget-total < slice {
 			slice = budget - total
@@ -159,11 +164,6 @@ func (r *ClockedRunner) Run(
 				r.halt.requested.Store(false)
 			}
 			waiting = waiting || r.halted
-		}
-		if waiting && r.stop.Load() {
-			// The clock is gated, so no instruction will run to notice the
-			// request; with no budget this loop only ended at an interrupt.
-			return cpu.Result{Reason: cpu.StopRequested, Instructions: total, PC: address, Err: cpu.ErrStopped}
 		}
 		if waiting && ctx.Err() == nil {
 			total += slice

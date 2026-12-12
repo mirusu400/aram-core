@@ -11,6 +11,7 @@ import (
 	wipirt "github.com/mirusu400/aram-core/application/internal/wipi"
 	"io"
 	"math"
+	"os"
 	"time"
 
 	"github.com/mirusu400/aram-core/application/internal/guest"
@@ -45,6 +46,9 @@ func (m *Machine) SaveState(output io.Writer) error {
 
 	if m.closed {
 		return cpu.ErrClosed
+	}
+	if m.execution.active {
+		return fmt.Errorf("save during execution: %w", ErrInvalidState)
 	}
 	switch m.state {
 	case machinecore.StateReady, machinecore.StatePaused, machinecore.StateStopped:
@@ -160,19 +164,12 @@ func (m *Machine) LoadState(input io.Reader) error {
 	if m.closed {
 		return cpu.ErrClosed
 	}
-	if m.state == machinecore.StateRunning || m.state == machinecore.StateEmpty {
+	if m.execution.active || m.state == machinecore.StateRunning || m.state == machinecore.StateEmpty {
 		return fmt.Errorf("load from %s: %w", m.state, ErrInvalidState)
 	}
-	maximum := m.memoryLimit + uint64(len(m.frame.Pix)) + stateOverheadLimit
-	if maximum <= math.MaxUint64-shared.MaxServicesStateBytes {
-		maximum += shared.MaxServicesStateBytes
-	} else {
-		maximum = math.MaxUint64
-	}
-	if maximum > math.MaxInt64-1 {
-		maximum = math.MaxInt64 - 1
-	}
-	data, err := io.ReadAll(io.LimitReader(input, int64(maximum)+1))
+	overhead := uint64(len(m.frame.Pix)) + stateOverheadLimit + shared.MaxServicesStateBytes
+	maximum := min(m.memoryLimit, uint64(math.MaxInt64-1)-overhead) + overhead
+	data, err := readApplicationState(input, int64(maximum)+1)
 	if err != nil {
 		return fmt.Errorf("read state: %w", err)
 	}
@@ -246,9 +243,38 @@ func (m *Machine) LoadState(input io.Reader) error {
 	// was written; re-apply the current preference so a toggle since then wins.
 	m.applyAudioMixMode()
 	m.attachNetworkProviders()
-	m.setAudioGenerationEpoch(m.guestTimeLocked())
+	m.restoreAudioEpochLocked()
 	m.requestIDs.nextSession()
 	return nil
+}
+
+// readApplicationState sizes the read buffer once for ordinary save files
+// and memory slots. The size is only a hint: the reader may still be a stream,
+// start at a nonzero offset, or change size. Always enforce the caller's limit
+// (including the extra byte used to detect an oversized save).
+func readApplicationState(input io.Reader, limit int64) ([]byte, error) {
+	var size int64
+	switch r := input.(type) {
+	case *bytes.Buffer:
+		// parseState owns all decoded fields and never writes into this slice.
+		return r.Next(int(min(int64(r.Len()), limit))), nil
+	case *bytes.Reader:
+		size = int64(r.Len())
+	case *os.File:
+		if info, err := r.Stat(); err == nil && info.Mode().IsRegular() {
+			if pos, err := r.Seek(0, io.SeekCurrent); err == nil {
+				size = info.Size() - pos
+			}
+		}
+	}
+	bounded := io.LimitReader(input, limit)
+	if size <= 0 || size > limit || size > math.MaxInt-bytes.MinRead {
+		return io.ReadAll(bounded)
+	}
+	// ReadFrom reserves MinRead bytes even for its final EOF check.
+	buf := bytes.NewBuffer(make([]byte, 0, int(size)+bytes.MinRead))
+	_, err := buf.ReadFrom(bounded)
+	return buf.Bytes(), err
 }
 
 type parsedState struct {
@@ -354,10 +380,10 @@ func (m *Machine) parseState(data []byte) (parsedState, error) {
 		))
 	}
 
-	contextData := append([]byte(nil), decoder.Bytes(int(contextSize))...)
-	text := append([]byte(nil), decoder.Bytes(int(textSize))...)
-	bss := append([]byte(nil), decoder.Bytes(int(bssSize))...)
-	stack := append([]byte(nil), decoder.Bytes(int(stackSize))...)
+	contextData := decoder.Bytes(int(contextSize))
+	text := decoder.Bytes(int(textSize))
+	bss := decoder.Bytes(int(bssSize))
+	stack := decoder.Bytes(int(stackSize))
 	frameWidth, frameHeight := decoder.U32(), decoder.U32()
 	frameSize := decoder.U32()
 	if frameWidth != uint32(m.frame.Bounds().Dx()) ||
@@ -365,7 +391,7 @@ func (m *Machine) parseState(data []byte) (parsedState, error) {
 		uint64(frameSize) != uint64(len(m.frame.Pix)) {
 		return parsedState{}, decoder.Fail("framebuffer geometry mismatch")
 	}
-	frame := append([]byte(nil), decoder.Bytes(int(frameSize))...)
+	frame := decoder.Bytes(int(frameSize))
 	inputCount := decoder.U32()
 	if inputCount > maxStateInputs {
 		return parsedState{}, decoder.Fail(fmt.Sprintf(

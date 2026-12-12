@@ -724,8 +724,8 @@ func (m *Media) Advance(start, end time.Duration, bus *EventBus) error {
 	if start < 0 || end < start || bus == nil {
 		return fmt.Errorf("%w: invalid media advance", ErrInvalidArgument)
 	}
-	playing := false
-	for _, clip := range m.playbackVoices() {
+	playing := m.bgmVoice != nil && m.bgmVoice.state == ClipPlaying
+	for _, clip := range m.clips {
 		if clip.state == ClipPlaying {
 			playing = true
 			break
@@ -738,23 +738,17 @@ func (m *Media) Advance(start, end time.Duration, bus *EventBus) error {
 		// for that copy through all the silence of a session.
 		return m.advanceLocked(start, end, bus)
 	}
-	mediaBefore := m.Snapshot()
-	busBefore := bus.Snapshot()
+	// As in Services.Advance, only playback cursors and the output queue
+	// can change. In particular, immutable encoded and decoded clips stay put.
+	var mediaBefore mediaAdvanceState
+	m.captureAdvance(&mediaBefore)
+	var busBefore EventBusState
+	bus.SnapshotInto(&busBefore)
 	droppedBefore := m.dropped
-	revisionBefore := m.outputRevision
-	spansBefore := append([]mediaAudioSpan(nil), m.queuedAudioSpans...)
-	untimedBefore := m.untimedSamples
 	if err := m.advanceLocked(start, end, bus); err != nil {
-		_ = m.Restore(mediaBefore)
+		m.restoreAdvance(&mediaBefore)
 		_ = bus.Restore(busBefore)
 		m.dropped = droppedBefore
-		// A fully undone advance published nothing, so it is not a
-		// discontinuity. Restore raises the revision because loading a save
-		// state is one; a rollback must not make the host tear down its audio
-		// generation for a tick that never happened.
-		m.outputRevision = revisionBefore
-		m.queuedAudioSpans = spansBefore
-		m.untimedSamples = untimedBefore
 		return err
 	}
 	return nil
@@ -773,6 +767,8 @@ func (m *Media) advanceLocked(start, end time.Duration, bus *EventBus) error {
 	}
 	delta := end - start
 	voices := m.playbackVoices()
+	// Release clip pointers even if the next tick has fewer voices or never runs.
+	defer clear(voices)
 	activeDecoded := false
 	audible := false
 	for _, clip := range voices {
@@ -952,6 +948,9 @@ func (m *Media) captureAdvance(destination *mediaAdvanceState) {
 	destination.untimedSamples = m.untimedSamples
 	destination.clips = destination.clips[:0]
 	for _, clip := range m.clips {
+		if clip.state != ClipPlaying {
+			continue
+		}
 		destination.clips = append(destination.clips, mediaClipAdvanceState{
 			clip:           clip,
 			position:       clip.position,
@@ -959,7 +958,7 @@ func (m *Media) captureAdvance(destination *mediaAdvanceState) {
 			remainingPlays: clip.remainingPlays,
 		})
 	}
-	if m.bgmVoice != nil {
+	if m.bgmVoice != nil && m.bgmVoice.state == ClipPlaying {
 		destination.clips = append(destination.clips, mediaClipAdvanceState{
 			clip:           m.bgmVoice,
 			position:       m.bgmVoice.position,
