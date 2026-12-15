@@ -391,7 +391,7 @@ func readZIP(data []byte, label string, budget *uint64) (map[string][]byte, erro
 		if e != nil {
 			return nil, malformed(label, off, "open member: "+e.Error())
 		}
-		payload, e := io.ReadAll(io.LimitReader(r, int64(f.UncompressedSize64)+1))
+		payload, e := readMemberPayload(r, f.UncompressedSize64)
 		closeErr := r.Close()
 		// Some handset JAR tools set the data-descriptor flag but omit the
 		// descriptor. The central directory still contains the real CRC and
@@ -414,6 +414,22 @@ func readZIP(data []byte, label string, budget *uint64) (map[string][]byte, erro
 		files[name] = payload
 	}
 	return files, nil
+}
+
+// readMemberPayload reads one byte beyond the declared size so archive/zip
+// checks the trailer and CRC even when the payload fills the buffer exactly.
+// Size has already passed the member and aggregate limits. Cap speculative
+// allocation for a large or truncated entry and let small entries grow normally.
+func readMemberPayload(r io.Reader, size uint64) ([]byte, error) {
+	const maxInitialSize = 4 << 20
+	limited := io.LimitReader(r, int64(size)+1)
+	if size < 32<<10 || size > maxInitialSize {
+		return io.ReadAll(limited)
+	}
+	// Buffer.ReadFrom needs MinRead bytes of free space for its final read.
+	buf := bytes.NewBuffer(make([]byte, 0, int(size)+1+bytes.MinRead))
+	_, err := buf.ReadFrom(limited)
+	return buf.Bytes(), err
 }
 
 func legacyNextHeader(data []byte, off int64, compressed uint64) bool {
@@ -441,7 +457,7 @@ func readLegacyMember(f *zip.File) ([]byte, error) {
 	} else if f.Method != zip.Store {
 		return nil, zip.ErrAlgorithm
 	}
-	payload, err := io.ReadAll(io.LimitReader(reader, int64(f.UncompressedSize64)+1))
+	payload, err := readMemberPayload(reader, f.UncompressedSize64)
 	if err != nil {
 		return nil, err
 	}

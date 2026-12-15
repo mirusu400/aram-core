@@ -25,7 +25,9 @@ const (
 	gvmMachineStateMagic = "ARAMGVM\x00"
 	// Version 2 dropped the fixed-timer flag (opcode94 is vibration) and
 	// added the palette blink phase. Version 3 adds pending key presses.
-	gvmMachineStateVersion  = uint32(3)
+	// Version 4 also carries an interrupted dispatch and unsent host requests.
+	gvmMachineStateVersion  = uint32(4)
+	gvmMachineStateVersion3 = uint32(3)
 	gvmMachineStateVersion2 = uint32(2)
 	gvmMachineStateVersion1 = uint32(1)
 	maxGVMMachineStateBytes = shared.MaxServicesStateBytes
@@ -232,6 +234,14 @@ type gvmStateWithKeys struct {
 	PendingKeys []gvmScheduledKey
 }
 
+type gvmSavedState struct {
+	Machine      gvmVolatileState
+	PendingKeys  []gvmScheduledKey
+	Progress     gvmProgress
+	Requests     []shared.ExternalRequest
+	ClosePending bool
+}
+
 func (m *gvmMachine) SaveState(output io.Writer) error {
 	if output == nil {
 		return fmt.Errorf("save GVM state: writer is nil")
@@ -276,11 +286,18 @@ func (m *gvmMachine) SaveState(output io.Writer) error {
 		AudioGeneration: m.audioGeneration,
 		InputDispatches: m.inputDispatches, LastInputCode: m.lastInputCode,
 	}
-	// Keep the v2 layout when there are no future keys to preserve.
+	// Use the oldest layout that can describe this state.
 	version := gvmMachineStateVersion2
 	var snapshot any = state
-	if len(m.pendingKeys) != 0 {
+	requests := m.hostRequests.device.Requests()
+	if m.progress != (gvmProgress{}) || len(requests) != 0 || m.hostRequests.close {
 		version = gvmMachineStateVersion
+		snapshot = gvmSavedState{
+			Machine: state, PendingKeys: m.pendingKeys, Progress: m.progress,
+			Requests: requests, ClosePending: m.hostRequests.close,
+		}
+	} else if len(m.pendingKeys) != 0 {
+		version = gvmMachineStateVersion3
 		snapshot = gvmStateWithKeys{Machine: state, PendingKeys: m.pendingKeys}
 	}
 	payload, err := shared.MarshalStateComponent(snapshot)
@@ -319,7 +336,7 @@ func (m *gvmMachine) LoadState(input io.Reader) error {
 	if m.state == machinecore.StateEmpty {
 		return fmt.Errorf("load GVM state from %s: %w", m.state, ErrInvalidState)
 	}
-	data, err := io.ReadAll(io.LimitReader(input, int64(maxGVMMachineStateBytes)+1))
+	data, err := guest.ReadBoundedState(input, int64(maxGVMMachineStateBytes)+1)
 	if err != nil {
 		return fmt.Errorf("read GVM state: %w", err)
 	}
@@ -353,9 +370,32 @@ func (m *gvmMachine) LoadState(input io.Reader) error {
 	if err := candidate.vm.Restore(state.VM); err != nil {
 		return fmt.Errorf("load GVM VM: %w", err)
 	}
-	if err := candidate.frames.restoreState(state.Frame, candidate.width, candidate.height); err != nil {
+	// The drawing surfaces stay in guest coordinates. Only the published
+	// frame swaps axes for titles using the alternate orientation.
+	width, height := candidate.width, candidate.height
+	if candidate.orientation == gvmhost.DisplayOrientationAlternate {
+		width, height = height, width
+	}
+	if err := candidate.frames.restoreState(state.Frame, width, height); err != nil {
 		return fmt.Errorf("load GVM frame: %w", err)
 	}
+
+	if len(saved.Requests) != 0 {
+		device := candidate.hostRequests.device
+		pending := device.Snapshot()
+		pending.Requests = saved.Requests
+		for _, request := range pending.Requests {
+			if request.Owner != gvmRequestOwner || request.Kind != shared.RequestBrowser ||
+				len(request.Data) != 0 || request.AtNS > state.Clock.MonotonicNanos {
+				return fmt.Errorf("load GVM state: invalid browser request")
+			}
+			pending.NextRequest = request.Sequence + 1
+		}
+		if err := device.Restore(pending); err != nil {
+			return fmt.Errorf("load GVM requests: %w", err)
+		}
+	}
+	candidate.hostRequests.close = saved.ClosePending
 
 	m.vm, m.timer = candidate.vm, candidate.timer
 	m.clock, m.random = candidate.clock, candidate.random
@@ -364,96 +404,131 @@ func (m *gvmMachine) LoadState(input io.Reader) error {
 	m.requestIDs.nextSession()
 	m.state = state.Lifecycle
 	m.pendingKeys = saved.PendingKeys
+	m.progress = saved.Progress
 	m.inputDispatches, m.lastInputCode = state.InputDispatches, state.LastInputCode
 	m.lastResult, m.lastInputResult = cpu.Result{}, cpu.Result{}
-	m.audioGeneration = state.AudioGeneration
+	// The host generation must advance even when reloading the same save.
 	m.mediaOutputRevision = m.mediaServices.revision
 	m.nextGVMAudioGenerationLocked(m.clock.Monotonic())
 	return nil
 }
 
-func (m *gvmMachine) parseGVMState(data []byte) (gvmStateWithKeys, error) {
+func (m *gvmMachine) parseGVMState(data []byte) (gvmSavedState, error) {
 	minimum := len(gvmMachineStateMagic) + 4 + sha256.Size + 8 + sha256.Size
 	if len(data) < minimum {
-		return gvmStateWithKeys{}, fmt.Errorf("load GVM state: truncated header")
+		return gvmSavedState{}, fmt.Errorf("load GVM state: truncated header")
 	}
 	payloadWithHeader := data[:len(data)-sha256.Size]
 	wantChecksum := data[len(payloadWithHeader):]
 	checksum := sha256.Sum256(payloadWithHeader)
 	if subtle.ConstantTimeCompare(wantChecksum, checksum[:]) != 1 {
-		return gvmStateWithKeys{}, fmt.Errorf("load GVM state: checksum mismatch")
+		return gvmSavedState{}, fmt.Errorf("load GVM state: checksum mismatch")
 	}
 	reader := bytes.NewReader(payloadWithHeader)
 	magic := make([]byte, len(gvmMachineStateMagic))
 	if _, err := io.ReadFull(reader, magic); err != nil || string(magic) != gvmMachineStateMagic {
-		return gvmStateWithKeys{}, fmt.Errorf("load GVM state: magic mismatch")
+		return gvmSavedState{}, fmt.Errorf("load GVM state: magic mismatch")
 	}
 	var scalar [8]byte
 	if _, err := io.ReadFull(reader, scalar[:4]); err != nil {
-		return gvmStateWithKeys{}, fmt.Errorf("load GVM state: unsupported version")
+		return gvmSavedState{}, fmt.Errorf("load GVM state: unsupported version")
 	}
 	version := binary.LittleEndian.Uint32(scalar[:4])
 	if version < gvmMachineStateVersion1 || version > gvmMachineStateVersion {
-		return gvmStateWithKeys{}, fmt.Errorf("load GVM state: unsupported version")
+		return gvmSavedState{}, fmt.Errorf("load GVM state: unsupported version")
 	}
 	sourceDigest := make([]byte, sha256.Size)
 	if _, err := io.ReadFull(reader, sourceDigest); err != nil {
-		return gvmStateWithKeys{}, fmt.Errorf("load GVM state: truncated source digest")
+		return gvmSavedState{}, fmt.Errorf("load GVM state: truncated source digest")
 	}
 	wantDigest, err := hex.DecodeString(m.source.SHA256)
 	if err != nil || subtle.ConstantTimeCompare(sourceDigest, wantDigest) != 1 {
-		return gvmStateWithKeys{}, fmt.Errorf("load GVM state: source SHA-256 mismatch")
+		return gvmSavedState{}, fmt.Errorf("load GVM state: source SHA-256 mismatch")
 	}
 	if _, err := io.ReadFull(reader, scalar[:]); err != nil {
-		return gvmStateWithKeys{}, fmt.Errorf("load GVM state: truncated payload size")
+		return gvmSavedState{}, fmt.Errorf("load GVM state: truncated payload size")
 	}
 	payloadSize := binary.LittleEndian.Uint64(scalar[:])
-	if payloadSize > uint64(reader.Len()) || payloadSize != uint64(reader.Len()) {
-		return gvmStateWithKeys{}, fmt.Errorf("load GVM state: invalid payload size")
+	if payloadSize != uint64(reader.Len()) {
+		return gvmSavedState{}, fmt.Errorf("load GVM state: invalid payload size")
 	}
-	payload := make([]byte, int(payloadSize))
-	if _, err := io.ReadFull(reader, payload); err != nil {
-		return gvmStateWithKeys{}, fmt.Errorf("load GVM state: truncated payload")
-	}
-	var saved gvmStateWithKeys
+	payload := payloadWithHeader[len(payloadWithHeader)-reader.Len():]
+	var saved gvmSavedState
 	switch version {
 	case gvmMachineStateVersion1:
 		var legacy gvmVolatileStateV1
 		if err := shared.UnmarshalStateComponent(payload, &legacy); err != nil {
-			return gvmStateWithKeys{}, fmt.Errorf("decode GVM state: %w", err)
+			return gvmSavedState{}, fmt.Errorf("decode GVM state: %w", err)
 		}
 		saved.Machine = legacy.upgrade()
 	case gvmMachineStateVersion2:
 		if err := shared.UnmarshalStateComponent(payload, &saved.Machine); err != nil {
-			return gvmStateWithKeys{}, fmt.Errorf("decode GVM state: %w", err)
+			return gvmSavedState{}, fmt.Errorf("decode GVM state: %w", err)
 		}
+	case gvmMachineStateVersion3:
+		var v3 gvmStateWithKeys
+		if err := shared.UnmarshalStateComponent(payload, &v3); err != nil {
+			return gvmSavedState{}, fmt.Errorf("decode GVM state: %w", err)
+		}
+		saved.Machine, saved.PendingKeys = v3.Machine, v3.PendingKeys
 	case gvmMachineStateVersion:
 		if err := shared.UnmarshalStateComponent(payload, &saved); err != nil {
-			return gvmStateWithKeys{}, fmt.Errorf("decode GVM state: %w", err)
+			return gvmSavedState{}, fmt.Errorf("decode GVM state: %w", err)
 		}
 	}
 	state := saved.Machine
+	if err := m.validateGVMProgress(saved); err != nil {
+		return gvmSavedState{}, err
+	}
 	if len(saved.PendingKeys) > maxGVMPendingKeys {
-		return gvmStateWithKeys{}, fmt.Errorf("load GVM state: too many pending keys")
+		return gvmSavedState{}, fmt.Errorf("load GVM state: too many pending keys")
 	}
 	now := time.Duration(state.Clock.MonotonicNanos)
 	last := now
 	for _, event := range saved.PendingKeys {
 		_, supported := gvmhost.SKTGuestCode(event.Key)
-		if event.At < last || event.At <= now || (!supported && event.Key != profile.KeyEnd) {
-			return gvmStateWithKeys{}, fmt.Errorf("load GVM state: invalid pending key")
+		if event.At < last || (event.At == now && saved.Progress.SlotsDone == 0) || (!supported && event.Key != profile.KeyEnd) {
+			return gvmSavedState{}, fmt.Errorf("load GVM state: invalid pending key")
 		}
 		last = event.At
 	}
 	switch state.Lifecycle {
 	case machinecore.StateReady, machinecore.StateRunning, machinecore.StatePaused, machinecore.StateStopped:
 	default:
-		return gvmStateWithKeys{}, fmt.Errorf("load GVM state: invalid lifecycle %s", state.Lifecycle)
+		return gvmSavedState{}, fmt.Errorf("load GVM state: invalid lifecycle %s", state.Lifecycle)
 	}
 	if state.AudioGeneration == 0 {
-		return gvmStateWithKeys{}, fmt.Errorf("load GVM state: invalid audio state")
+		return gvmSavedState{}, fmt.Errorf("load GVM state: invalid audio state")
 	}
 	return saved, nil
+}
+
+func (m *gvmMachine) validateGVMProgress(saved gvmSavedState) error {
+	p := saved.Progress
+	if p == (gvmProgress{}) && !saved.ClosePending {
+		return nil
+	}
+	state := saved.Machine
+	slots := uint8(len(state.Timer.Slots))
+	if state.VM.Halted || p.Instructions >= m.budget || p.SlotsDone > slots ||
+		p.Remaining < 0 || p.Remaining > gvmFrameDuration {
+		return fmt.Errorf("load GVM state: invalid dispatch progress")
+	}
+	if p.SlotsDone == 0 {
+		if state.Lifecycle != machinecore.StateReady || p.Remaining != 0 || p.InputCode != 0 {
+			return fmt.Errorf("load GVM state: invalid startup progress")
+		}
+		return nil
+	}
+	if state.Lifecycle != machinecore.StateRunning && state.Lifecycle != machinecore.StatePaused {
+		return fmt.Errorf("load GVM state: invalid frame lifecycle")
+	}
+	// Keys follow all three timers. END (15) dispatches the separate end entry.
+	if (p.SlotsDone < slots && (p.Remaining != gvmFrameDuration || p.InputCode != 0)) ||
+		p.InputCode == 15 || p.InputCode > 20 {
+		return fmt.Errorf("load GVM state: invalid frame progress")
+	}
+	return nil
 }
 
 func (m *gvmMachine) newGVMStateCandidateLocked() (*gvmMachine, error) {
@@ -463,7 +538,8 @@ func (m *gvmMachine) newGVMStateCandidateLocked() (*gvmMachine, error) {
 		operational: true, endEntry: m.endEntry,
 		eventEntry: m.eventEntry, inputEntry: m.inputEntry,
 		persistent: m.persistent,
-		width:      m.width, height: m.height,
+		width:      m.width, height: m.height, orientation: m.orientation,
+		fallbackFont: m.fallbackFont, wallEpochMillis: m.wallEpochMillis,
 		northMediaSuffix: m.northMediaSuffix, nomMediaTail: m.nomMediaTail,
 	}
 	if err := candidate.resetVMLocked(); err != nil {

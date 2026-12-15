@@ -92,9 +92,8 @@ type Replay struct {
 	entries      []ReplayEntry
 }
 
-// replayAdvanceState is enough to undo Consume or RecordAdvance. Frame
-// advancement never edits an existing replay entry or changes replay mode and
-// profile identity, so cloning the entire log each tick is unnecessary.
+// Input and clock operations only consume or append entries. A checkpoint
+// restores the cursor and trims new entries without copying the existing log.
 type replayAdvanceState struct {
 	nextSequence uint64
 	cursor       uint32
@@ -155,10 +154,11 @@ func (r *Replay) Record(entry ReplayEntry) (uint64, error) {
 		r.nextSequence == 0 || r.nextSequence == math.MaxUint64 {
 		return 0, fmt.Errorf("%w: replay log exhausted", ErrLimitExceeded)
 	}
-	used := replayDataBytes(r.entries)
-	if used > uint64(r.limits.MaxData) ||
-		uint64(len(entry.Data)) > uint64(r.limits.MaxData)-used {
-		return 0, fmt.Errorf("%w: replay data exceeds %d bytes", ErrLimitExceeded, r.limits.MaxData)
+	if len(entry.Data) != 0 {
+		used := replayDataBytes(r.entries)
+		if used > uint64(r.limits.MaxData) || uint64(len(entry.Data)) > uint64(r.limits.MaxData)-used {
+			return 0, fmt.Errorf("%w: replay data exceeds %d bytes", ErrLimitExceeded, r.limits.MaxData)
+		}
 	}
 	entry.Sequence = r.nextSequence
 	r.nextSequence++

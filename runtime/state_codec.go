@@ -6,7 +6,6 @@ import (
 	"crypto/subtle"
 	"encoding/binary"
 	"fmt"
-	"io"
 )
 
 const (
@@ -58,8 +57,8 @@ func (s *Services) MarshalBinary() ([]byte, error) {
 	if s == nil {
 		return nil, fmt.Errorf("%w: services are nil", ErrInvalidArgument)
 	}
-	state := s.Snapshot()
-	if _, err := servicesFromState(state); err != nil {
+	state := s.snapshot(reusePackageData)
+	if err := validateServicesState(state); err != nil {
 		return nil, fmt.Errorf("validate service state before encoding: %w", err)
 	}
 	components := []stateComponent{
@@ -80,11 +79,12 @@ func (s *Services) MarshalBinary() ([]byte, error) {
 		{"coordinator", state.Coordinator},
 		{"text", state.Text},
 	}
-	var output bytes.Buffer
+	var encoder typedStateEncoder
+	output := &encoder.output
 	output.WriteString(servicesStateMagic)
-	writeBinaryU32(&output, servicesContainerVersion)
-	writeBinaryU32(&output, ServicesSchemaVersion)
-	writeBinaryU32(&output, uint32(len(components)))
+	writeBinaryU32(output, servicesContainerVersion)
+	writeBinaryU32(output, ServicesSchemaVersion)
+	writeBinaryU32(output, uint32(len(components)))
 	for index, component := range components {
 		spec := requiredServiceComponents[index]
 		if component.id != spec.id {
@@ -93,21 +93,26 @@ func (s *Services) MarshalBinary() ([]byte, error) {
 				ErrInvalidState,
 			)
 		}
-		payload, err := encodeStateValue(component.value)
+		if len(component.id) > maxComponentIDBytes {
+			return nil, fmt.Errorf("%w: service component ID exceeds byte limit", ErrLimitExceeded)
+		}
+		start := output.Len()
+		writeBinaryU16(output, uint16(len(component.id)))
+		output.WriteString(component.id)
+		writeBinaryU32(output, spec.schema)
+		// Reserve the size field and fill it after encoding. A package resource
+		// can make a single storage component several MiB.
+		sizeOffset := output.Len()
+		writeBinaryU64(output, 0)
+		payload, err := encoder.appendValue(component.value)
 		if err != nil {
 			return nil, fmt.Errorf("encode service component %q: %w", component.id, err)
 		}
 		payloadSize := uint64(len(payload))
-		if len(component.id) > maxComponentIDBytes ||
-			payloadSize > MaxServicesStateBytes-64 ||
-			uint64(output.Len()) > MaxServicesStateBytes-payloadSize-64 {
+		if payloadSize > MaxServicesStateBytes-64 || uint64(start) > MaxServicesStateBytes-payloadSize-64 {
 			return nil, fmt.Errorf("%w: service state exceeds byte limit", ErrLimitExceeded)
 		}
-		writeBinaryU16(&output, uint16(len(component.id)))
-		output.WriteString(component.id)
-		writeBinaryU32(&output, spec.schema)
-		writeBinaryU64(&output, uint64(len(payload)))
-		output.Write(payload)
+		binary.LittleEndian.PutUint64(output.Bytes()[sizeOffset:], payloadSize)
 		digest := sha256.Sum256(payload)
 		output.Write(digest[:])
 	}
@@ -129,6 +134,19 @@ func (s *Services) UnmarshalBinary(data []byte) error {
 // UnmarshalBinaryWithNetworkSchema also returns the wire version of the
 // network component. KTF uses it to distinguish two historical save layouts.
 func (s *Services) UnmarshalBinaryWithNetworkSchema(data []byte) (uint32, error) {
+	return s.unmarshalBinary(data, nil)
+}
+
+// UnmarshalBinaryChecked runs check against the fully restored candidate
+// before committing any services. A VM can validate its references and adjust
+// runtime settings through service methods in this transaction. The callback
+// must not retain the candidate or its component pointers.
+func (s *Services) UnmarshalBinaryChecked(data []byte, check func(*Services) error) error {
+	_, err := s.unmarshalBinary(data, check)
+	return err
+}
+
+func (s *Services) unmarshalBinary(data []byte, check func(*Services) error) (uint32, error) {
 	if s == nil {
 		return 0, fmt.Errorf("%w: services are nil", ErrInvalidArgument)
 	}
@@ -137,16 +155,27 @@ func (s *Services) UnmarshalBinaryWithNetworkSchema(data []byte) (uint32, error)
 	if err != nil {
 		return 0, err
 	}
-	if err := s.Restore(state); err != nil {
+	// The decoder has already detached every byte slice from data. No
+	// caller retains state, so the candidate can take its package files.
+	if err := s.restore(state, reusePackageData, check); err != nil {
 		return 0, err
 	}
 	return networkSchema, nil
 }
 
 func DecodeServicesState(data []byte) (ServicesState, error) {
-	return decodeServicesState(data, nil)
+	state, err := decodeServicesState(data, nil)
+	if err != nil {
+		return ServicesState{}, err
+	}
+	if err := validateServicesState(state); err != nil {
+		return ServicesState{}, err
+	}
+	return state, nil
 }
 
+// decodeServicesState checks the envelope and decodes components. Callers
+// must build the service graph once to validate limits and cross-references.
 func decodeServicesState(data []byte, networkSchema *uint32) (ServicesState, error) {
 	if uint64(len(data)) > MaxServicesStateBytes {
 		return ServicesState{}, fmt.Errorf("%w: service state exceeds byte limit", ErrLimitExceeded)
@@ -161,7 +190,7 @@ func decodeServicesState(data []byte, networkSchema *uint32) (ServicesState, err
 	if subtle.ConstantTimeCompare(expected, actual[:]) != 1 {
 		return ServicesState{}, fmt.Errorf("%w: service state checksum mismatch", ErrInvalidState)
 	}
-	decoder := binaryStateDecoder{reader: bytes.NewReader(payload)}
+	decoder := binaryStateDecoder{reader: bytes.NewBuffer(payload)}
 	if magic := decoder.bytes(len(servicesStateMagic)); string(magic) != servicesStateMagic {
 		return ServicesState{}, decoder.fail("magic mismatch")
 	}
@@ -304,20 +333,17 @@ func decodeServicesState(data []byte, networkSchema *uint32) (ServicesState, err
 			fmt.Sprintf("%d trailing payload bytes", decoder.reader.Len()),
 		)
 	}
-	// Constructing a candidate performs limits, cross-reference, ownership,
-	// and object-graph validation without touching a caller's live services.
-	if _, err := servicesFromState(state); err != nil {
-		return ServicesState{}, err
-	}
 	return state, nil
 }
 
 type binaryStateDecoder struct {
-	reader *bytes.Reader
+	reader *bytes.Buffer
 	offset uint64
 	err    error
 }
 
+// bytes borrows the input during decoding. Copy any retained byte slices
+// when building the decoded value.
 func (d *binaryStateDecoder) bytes(size int) []byte {
 	if d.err != nil || size < 0 || size > d.reader.Len() {
 		if d.err == nil {
@@ -325,13 +351,8 @@ func (d *binaryStateDecoder) bytes(size int) []byte {
 		}
 		return nil
 	}
-	result := make([]byte, size)
-	if _, err := io.ReadFull(d.reader, result); err != nil {
-		d.err = d.fail(err.Error())
-		return nil
-	}
 	d.offset += uint64(size)
-	return result
+	return d.reader.Next(size)[:size:size]
 }
 
 func (d *binaryStateDecoder) u16() uint16 {

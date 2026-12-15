@@ -2,6 +2,7 @@ package skvm
 
 import (
 	"bytes"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -165,5 +166,62 @@ func TestVMStateRejectsDifferentClassCorpusBeforeMutation(t *testing.T) {
 	check(t, err)
 	if !bytes.Equal(after, before) {
 		t.Fatal("rejected foreign class state mutated the VM")
+	}
+}
+
+func TestFreshVMStateHasStableObjectIDs(t *testing.T) {
+	var first []byte
+	for i := range 8 {
+		vm, err := New(nil)
+		check(t, err)
+		data, err := vm.MarshalBinary()
+		check(t, err)
+		if i == 0 {
+			first = data
+		} else if !bytes.Equal(first, data) {
+			t.Fatalf("fresh VM %d serialized differently from the first VM", i)
+		}
+	}
+}
+
+func TestVMStateHostValidationIsAtomic(t *testing.T) {
+	vm, err := New(nil)
+	check(t, err)
+	saved, err := vm.MarshalBinary()
+	check(t, err)
+	live := vm.NewString("current timeline")
+	check(t, vm.Advance(t.Context(), 3*time.Millisecond, nil))
+	services, clock, media := vm.Services(), vm.Services().Clock, vm.Services().Media
+	before, err := vm.MarshalBinary()
+	check(t, err)
+	revision := media.OutputRevision()
+	reject := errors.New("host rejected this candidate")
+	calls := 0
+	err = vm.UnmarshalBinaryChecked(saved, func(candidate *VM) error {
+		calls++
+		if candidate == vm || candidate.Services() == services || candidate.Services().Clock == clock || candidate.Services().Clock.Monotonic() != 0 {
+			t.Fatal("validator did not receive the isolated saved timeline")
+		}
+		if _, exists := candidate.Object(live); exists {
+			t.Fatal("candidate inherited live objects")
+		}
+		check(t, candidate.Services().Advance(candidate.serviceOwner, time.Second))
+		return reject
+	})
+	if !errors.Is(err, reject) || calls != 1 {
+		t.Fatalf("validation calls=%d, err=%v", calls, err)
+	}
+	after, err := vm.MarshalBinary()
+	check(t, err)
+	if !bytes.Equal(before, after) || media.OutputRevision() != revision {
+		t.Fatal("failed load changed the live VM or its services")
+	}
+	check(t, vm.UnmarshalBinary(saved))
+	clear(saved)
+	if vm.Services() != services || vm.Services().Clock != clock || vm.Services().Media != media || clock.Monotonic() != 0 || media.OutputRevision() == revision {
+		t.Fatal("successful restore lost host bindings or retained the old timeline")
+	}
+	if _, err := vm.MarshalBinary(); err != nil {
+		t.Fatal(err)
 	}
 }

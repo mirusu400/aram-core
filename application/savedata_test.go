@@ -3,6 +3,7 @@ package application
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/gob"
 	"testing"
 
@@ -14,7 +15,29 @@ import (
 
 func newSyntheticKTFMachine(t *testing.T) *Machine {
 	t.Helper()
-	client := syntheticKTFClient()
+	// Give this machine a runnable GameMain so both starting it and retrying
+	// a canceled start exercise class loading, construction and startApp.
+	client := append(syntheticKTFClient(), make([]byte, 0x100)...)
+	const base = ktfrt.ImageBase
+	word := func(offset int, value uint32) { binary.LittleEndian.PutUint32(client[offset:], value) }
+	word(0x170, base+0x31)                              // GetClass
+	copy(client[0x30:], []byte{0x00, 0x48, 0x70, 0x47}) // ldr r0,[pc]; bx lr
+	word(0x34, base+0x200)
+	word(0x208, base+0x220) // descriptor
+	word(0x20c, base+0x250) // vtable
+	word(0x220, base+0x2a0)
+	word(0x22c, base+0x248)
+	word(0x238, 2)
+	word(0x248, base+0x260)
+	word(0x24c, base+0x280)
+	for i, offset := range []int{0x260, 0x280} {
+		word(offset, base+0x21) // empty method
+		word(offset+4, base+0x200)
+		word(offset+12, base+0x2b0+uint32(i)*0x10)
+	}
+	copy(client[0x2a0:], "GameMain")
+	copy(client[0x2b1:], "()V+<init>")
+	copy(client[0x2c1:], "([Ljava/lang/String;)V+startApp")
 	jar := testZIP(t, map[string][]byte{"client.bin4096": client})
 	archive := testZIP(t, map[string][]byte{
 		"01020304.jar": jar,

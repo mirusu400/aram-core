@@ -311,3 +311,16 @@ func TestServicesRejectsDeviceScreenOutsideGraphicsLimits(t *testing.T) {
 		t.Fatalf("NewServices oversized device screen error = %v", err)
 	}
 }
+
+func TestServicesRestoreAlwaysChangesOutputRevision(t *testing.T) {
+	s, err := NewServices(DefaultConfig())
+	check(t, err)
+	snapshot := s.Snapshot()
+	check(t, s.Restore(snapshot))
+	first := s.Media.OutputRevision()
+	check(t, s.Restore(snapshot))
+	after := s.Media.OutputRevision()
+	if first == after {
+		t.Errorf("same revision for independent restores: %d to %d", first, after)
+	}
+}

@@ -102,10 +102,17 @@ func (r *ClockedRunner) SetCPUHalt(halt *CPUHaltLine) {
 	r.halted = false
 }
 
-// RestartCPUClock abandons a stop in progress. A machine calls it after a
-// reset or a restored snapshot, which begin with the clock running.
-func (r *ClockedRunner) RestartCPUClock() {
-	r.halted = false
+// CPUClockHalted reports whether execution is suspended until an interrupt.
+// Like restoring the clock, this is only valid between Run calls.
+func (r *ClockedRunner) CPUClockHalted() bool { return r.halted }
+
+// RestartCPUClock clears the processor gate and any pending bus wait on reset.
+func (r *ClockedRunner) RestartCPUClock() { r.RestoreCPUClock(false) }
+
+// RestoreCPUClock restores the guest gate independently of host stop requests.
+// Run checks the restored interrupt lines before the next instruction.
+func (r *ClockedRunner) RestoreCPUClock(halted bool) {
+	r.halted = halted && r.halt != nil
 	if r.halt != nil {
 		r.halt.requested.Store(false)
 		r.halt.busWait = nil

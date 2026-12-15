@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"github.com/mirusu400/aram-core/internal/ime"
-	"io"
 	"math"
 	"reflect"
 	"sort"
@@ -166,6 +165,7 @@ func (vm *VM) MarshalBinary() ([]byte, error) {
 	}
 
 	var output bytes.Buffer
+	output.Grow(len(metadataPayload) + len(servicePayload) + 128)
 	output.WriteString(vmStateMagic)
 	if vm.halted {
 		writeVMU32(&output, vmStateVersionHalted)
@@ -191,38 +191,44 @@ func (vm *VM) MarshalBinary() ([]byte, error) {
 // UnmarshalBinary validates a complete candidate VM and service graph before
 // committing either one to the live interpreter.
 func (vm *VM) UnmarshalBinary(data []byte) error {
+	return vm.UnmarshalBinaryChecked(data, nil)
+}
+
+// UnmarshalBinaryChecked lets the host validate machine-specific references
+// and adjust the candidate's service settings before committing a loaded VM.
+// The callback must not retain the candidate or change shared class data or
+// native registrations. Returning an error leaves the live VM and services intact.
+func (vm *VM) UnmarshalBinaryChecked(data []byte, check func(*VM) error) error {
 	if vm == nil || vm.services == nil {
 		return fmt.Errorf("load SKVM state: VM is not initialized")
 	}
-	metadata, serviceState, halted, err := decodeVMState(data)
+	metadata, servicePayload, halted, err := decodeVMState(data)
 	if err != nil {
 		return err
 	}
-	if !reflect.DeepEqual(serviceState.Config, vm.services.Config) {
-		return fmt.Errorf("load SKVM state: shared service configuration mismatch")
-	}
-	candidateServices, err := shared.NewServices(serviceState.Config)
+	var candidate *VM
+	err = vm.services.UnmarshalBinaryChecked(servicePayload, func(services *shared.Services) error {
+		if !reflect.DeepEqual(services.Config, vm.services.Config) {
+			return fmt.Errorf("shared service configuration mismatch")
+		}
+		restored, err := vm.buildCandidate(metadata, services)
+		if err != nil {
+			return err
+		}
+		restored.halted = halted
+		if check != nil {
+			if err := check(restored); err != nil {
+				return err
+			}
+		}
+		candidate = restored
+		return nil
+	})
 	if err != nil {
-		return fmt.Errorf("load SKVM state: create candidate services: %w", err)
+		return fmt.Errorf("load SKVM state: %w", err)
 	}
-	if err := candidateServices.Restore(serviceState); err != nil {
-		return fmt.Errorf("load SKVM state: restore candidate services: %w", err)
-	}
-	candidate, err := vm.buildCandidate(metadata, candidateServices)
-	if err != nil {
-		return err
-	}
-
-	// Restore is itself validation-before-mutation. It cannot fail after the
-	// identical candidate graph above succeeded, but retain the error boundary.
-	if err := vm.services.Restore(serviceState); err != nil {
-		return fmt.Errorf("load SKVM state: commit services: %w", err)
-	}
+	// Restore preserves the existing service bindings held by host adapters.
 	candidate.services = vm.services
-	// The state decides whether the title has ended. Keeping this VM's own
-	// flag left a title that exited unable to run after an earlier state
-	// was loaded, and one saved after its exit running on in a new process.
-	candidate.halted = halted
 	*vm = *candidate
 	return nil
 }
@@ -525,88 +531,83 @@ func snapshotNative(
 	}
 }
 
-func decodeVMState(data []byte) (vmMetadataState, shared.ServicesState, bool, error) {
+func decodeVMState(data []byte) (vmMetadataState, []byte, bool, error) {
 	if uint64(len(data)) > maxVMStateBytes {
-		return vmMetadataState{}, shared.ServicesState{}, false,
+		return vmMetadataState{}, nil, false,
 			fmt.Errorf("load SKVM state: size exceeds limit")
 	}
 	minimum := len(vmStateMagic) + 4 + 8 + sha256.Size + 8 +
 		sha256.Size + sha256.Size
 	if len(data) < minimum {
-		return vmMetadataState{}, shared.ServicesState{}, false,
+		return vmMetadataState{}, nil, false,
 			fmt.Errorf("load SKVM state: truncated header")
 	}
 	payload := data[:len(data)-sha256.Size]
 	expected := data[len(payload):]
 	actual := sha256.Sum256(payload)
 	if subtle.ConstantTimeCompare(expected, actual[:]) != 1 {
-		return vmMetadataState{}, shared.ServicesState{}, false,
+		return vmMetadataState{}, nil, false,
 			fmt.Errorf("load SKVM state: checksum mismatch")
 	}
-	decoder := vmStateDecoder{reader: bytes.NewReader(payload)}
+	decoder := vmStateDecoder{reader: bytes.NewBuffer(payload)}
 	if magic := decoder.bytes(len(vmStateMagic)); string(magic) != vmStateMagic {
-		return vmMetadataState{}, shared.ServicesState{}, false, decoder.fail("magic mismatch")
+		return vmMetadataState{}, nil, false, decoder.fail("magic mismatch")
 	}
 	version := decoder.u32()
 	if version != vmStateVersion && version != vmStateVersionHalted {
-		return vmMetadataState{}, shared.ServicesState{}, false,
+		return vmMetadataState{}, nil, false,
 			decoder.fail(fmt.Sprintf("unsupported version %d", version))
 	}
 	metadataSize := decoder.u64()
 	if metadataSize > maxVMMetadataBytes ||
 		metadataSize > uint64(decoder.reader.Len()) ||
 		metadataSize > uint64(MaxHostInt()) {
-		return vmMetadataState{}, shared.ServicesState{}, false,
+		return vmMetadataState{}, nil, false,
 			decoder.fail("invalid metadata size")
 	}
 	metadataPayload := decoder.bytes(int(metadataSize))
 	metadataChecksum := decoder.bytes(sha256.Size)
 	digest := sha256.Sum256(metadataPayload)
 	if subtle.ConstantTimeCompare(metadataChecksum, digest[:]) != 1 {
-		return vmMetadataState{}, shared.ServicesState{}, false,
+		return vmMetadataState{}, nil, false,
 			decoder.fail("metadata checksum mismatch")
 	}
 	serviceSize := decoder.u64()
 	if serviceSize > shared.MaxServicesStateBytes ||
 		serviceSize > uint64(decoder.reader.Len()) ||
 		serviceSize > uint64(MaxHostInt()) {
-		return vmMetadataState{}, shared.ServicesState{}, false,
+		return vmMetadataState{}, nil, false,
 			decoder.fail("invalid service state size")
 	}
 	servicePayload := decoder.bytes(int(serviceSize))
 	serviceChecksum := decoder.bytes(sha256.Size)
 	digest = sha256.Sum256(servicePayload)
 	if subtle.ConstantTimeCompare(serviceChecksum, digest[:]) != 1 {
-		return vmMetadataState{}, shared.ServicesState{}, false,
+		return vmMetadataState{}, nil, false,
 			decoder.fail("service checksum mismatch")
 	}
 	halted := false
 	if version == vmStateVersionHalted {
 		flag := decoder.bytes(1)
 		if decoder.err == nil && flag[0] != 1 {
-			return vmMetadataState{}, shared.ServicesState{}, false,
+			return vmMetadataState{}, nil, false,
 				decoder.fail("invalid halted flag")
 		}
 		halted = true
 	}
 	if decoder.err != nil {
-		return vmMetadataState{}, shared.ServicesState{}, false, decoder.err
+		return vmMetadataState{}, nil, false, decoder.err
 	}
 	if decoder.reader.Len() != 0 {
-		return vmMetadataState{}, shared.ServicesState{}, false,
+		return vmMetadataState{}, nil, false,
 			decoder.fail(fmt.Sprintf("%d trailing bytes", decoder.reader.Len()))
 	}
 	var metadata vmMetadataState
 	if err := shared.UnmarshalStateComponent(metadataPayload, &metadata); err != nil {
-		return vmMetadataState{}, shared.ServicesState{}, false,
+		return vmMetadataState{}, nil, false,
 			fmt.Errorf("load SKVM state: decode metadata: %w", err)
 	}
-	serviceState, err := shared.DecodeServicesState(servicePayload)
-	if err != nil {
-		return vmMetadataState{}, shared.ServicesState{}, false,
-			fmt.Errorf("load SKVM state: decode services: %w", err)
-	}
-	return metadata, serviceState, halted, nil
+	return metadata, servicePayload, halted, nil
 }
 
 func (vm *VM) buildCandidate(
@@ -1780,7 +1781,7 @@ func (kind ValueKind) valid() bool {
 }
 
 type vmStateDecoder struct {
-	reader *bytes.Reader
+	reader *bytes.Buffer
 	offset uint64
 	err    error
 }
@@ -1792,13 +1793,10 @@ func (d *vmStateDecoder) bytes(size int) []byte {
 		}
 		return nil
 	}
-	result := make([]byte, size)
-	if _, err := io.ReadFull(d.reader, result); err != nil {
-		d.err = d.fail(err.Error())
-		return nil
-	}
+	// This envelope is consumed synchronously. The inner decoder owns all
+	// fields that outlive the load.
 	d.offset += uint64(size)
-	return result
+	return d.reader.Next(size)[:size:size]
 }
 
 func (d *vmStateDecoder) u32() uint32 {

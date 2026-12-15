@@ -40,17 +40,36 @@ func InspectScreen(frame image.Image) ScreenReport {
 	_, _ = digest.Write(geometry[:])
 
 	var nonBlack, visible uint64
-	var rgba [4]byte
-	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
-		for x := bounds.Min.X; x < bounds.Max.X; x++ {
-			pixel := pixelAt(frame, x, y)
-			rgba = [4]byte{pixel.R, pixel.G, pixel.B, pixel.A}
-			_, _ = digest.Write(rgba[:])
-			if pixel.R != 0 || pixel.G != 0 || pixel.B != 0 {
-				nonBlack++
+	if pixels, ok := frame.(*image.RGBA); ok {
+		// Hash visible rows only. A subimage shares its parent's stride and
+		// can have a nonzero origin and padding outside the reported bounds.
+		for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+			start := pixels.PixOffset(bounds.Min.X, y)
+			row := pixels.Pix[start : start+4*bounds.Dx()]
+			_, _ = digest.Write(row)
+			for len(row) >= 4 {
+				if row[0]|row[1]|row[2] != 0 {
+					nonBlack++
+				}
+				if row[3] != 0 {
+					visible++
+				}
+				row = row[4:]
 			}
-			if pixel.A != 0 {
-				visible++
+		}
+	} else {
+		var rgba [4]byte
+		for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+			for x := bounds.Min.X; x < bounds.Max.X; x++ {
+				pixel := pixelAt(frame, x, y)
+				rgba = [4]byte{pixel.R, pixel.G, pixel.B, pixel.A}
+				_, _ = digest.Write(rgba[:])
+				if pixel.R != 0 || pixel.G != 0 || pixel.B != 0 {
+					nonBlack++
+				}
+				if pixel.A != 0 {
+					visible++
+				}
 			}
 		}
 	}

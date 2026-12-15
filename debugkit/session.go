@@ -23,6 +23,8 @@ const (
 )
 
 type Options struct {
+	// FrameDuration overrides the debugger timeline. Zero follows the guest
+	// clock and uses the machine's frame quantum, falling back to 16 ms.
 	FrameDuration time.Duration
 	// Diagnostics exposes immutable runtime-specific information without
 	// coupling debugkit to a concrete machine implementation.
@@ -32,6 +34,7 @@ type Options struct {
 type Session struct {
 	mu            sync.Mutex
 	machine       machinecore.Machine
+	clock         machinecore.GuestClockMachine
 	frameDuration time.Duration
 	diagnostics   func() map[string]any
 	frame         uint64
@@ -47,19 +50,31 @@ type Status struct {
 	Runtime   map[string]any `json:"runtime,omitempty"`
 }
 
+func machineFrameDuration(machine machinecore.Machine, fallback time.Duration) time.Duration {
+	if timed, ok := machine.(interface{ FrameQuantum() time.Duration }); ok {
+		if quantum := timed.FrameQuantum(); quantum > 0 {
+			return quantum
+		}
+	}
+	return fallback
+}
+
 func New(machine machinecore.Machine, options Options) (*Session, error) {
 	if machine == nil {
 		return nil, fmt.Errorf("debug session machine is nil")
 	}
 	frameDuration := options.FrameDuration
+	var clock machinecore.GuestClockMachine
 	if frameDuration == 0 {
-		frameDuration = DefaultFrameDuration
+		clock, _ = machine.(machinecore.GuestClockMachine)
+		frameDuration = machineFrameDuration(machine, DefaultFrameDuration)
 	}
 	if frameDuration < 0 {
 		return nil, fmt.Errorf("debug frame duration %s is negative", frameDuration)
 	}
 	return &Session{
 		machine:       machine,
+		clock:         clock,
 		frameDuration: frameDuration,
 		diagnostics:   options.Diagnostics,
 	}, nil
@@ -68,7 +83,17 @@ func New(machine machinecore.Machine, options Options) (*Session, error) {
 func (s *Session) Start(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.machine.Start(ctx)
+	if err := s.machine.Start(ctx); err != nil {
+		return err
+	}
+	s.syncClockLocked()
+	return nil
+}
+
+func (s *Session) syncClockLocked() {
+	if s.clock != nil {
+		s.elapsed = max(0, s.clock.GuestTime())
+	}
 }
 
 func (s *Session) Step(ctx context.Context, count int) error {
@@ -81,6 +106,9 @@ func (s *Session) stepLocked(ctx context.Context, count int) error {
 	if count < 0 || count > MaxStepFrames {
 		return fmt.Errorf("step frame count %d is outside 0..%d", count, MaxStepFrames)
 	}
+	// One guest call may include a sleep or stop partway through a frame.
+	// Sample the clock even on cancellation, and count only completed steps.
+	defer s.syncClockLocked()
 	for index := 0; index < count; index++ {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -89,7 +117,9 @@ func (s *Session) stepLocked(ctx context.Context, count int) error {
 			return fmt.Errorf("step frame %d: %w", s.frame+1, err)
 		}
 		s.frame++
-		s.elapsed += s.frameDuration
+		if s.clock == nil {
+			s.elapsed += s.frameDuration
+		}
 	}
 	return nil
 }
@@ -109,6 +139,7 @@ func (s *Session) queueKey(control string, pressed bool) error {
 }
 
 func (s *Session) queueKeyLocked(control string, pressed bool) error {
+	s.syncClockLocked()
 	event := machinecore.InputEvent{
 		Control: control,
 		Pressed: pressed,
@@ -214,6 +245,8 @@ func (s *Session) LoadState(path string) error {
 	}
 	// Save files belong to the machine. Recover the input timeline without
 	// wrapping its format or depending on which session wrote the file.
+	// For a variable-step machine only elapsed time survives in the guest
+	// state. Its frame count here is an estimate from the nominal quantum.
 	s.elapsed = 0
 	switch machine := s.machine.(type) {
 	case machinecore.GuestClockMachine:
@@ -221,7 +254,13 @@ func (s *Session) LoadState(path string) error {
 	case machinecore.VideoPresentationMachine:
 		s.elapsed = max(0, time.Duration(machine.VideoPresentation().GuestNS))
 	}
-	s.frame = uint64(s.elapsed / s.frameDuration)
+	quantum := machineFrameDuration(s.machine, s.frameDuration)
+	s.frame = uint64(s.elapsed / quantum)
+	if s.clock == nil && quantum != s.frameDuration {
+		// The file records guest time even when the user selected a different
+		// debugger step. Recover the step count before applying that override.
+		s.elapsed = time.Duration(s.frame) * s.frameDuration
+	}
 	return nil
 }
 

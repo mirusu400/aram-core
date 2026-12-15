@@ -8,14 +8,32 @@ import (
 	"time"
 )
 
+// Package files are immutable. The synchronous encoder and its temporary
+// validation graph can read them in place. A private decoder can also give
+// its owned file bytes to the restored storage. Public snapshots and restores
+// always copy the caller-visible slices.
+type packageDataMode uint8
+
+const (
+	copyPackageData packageDataMode = iota
+	reusePackageData
+)
+
+func (mode packageDataMode) fileBytes(namespace Namespace, data []byte) []byte {
+	if mode == reusePackageData && namespace == NamespacePackage && len(data) != 0 {
+		return data
+	}
+	return cloneBytes(data)
+}
+
 func (s *Storage) Snapshot() StorageState {
-	return s.snapshotOf(nil)
+	return s.snapshotOf(nil, copyPackageData)
 }
 
 // snapshotOf snapshots the directories and files of the namespaces keep
 // accepts, or of every namespace when keep is nil. Record stores and handles
 // are always included.
-func (s *Storage) snapshotOf(keep func(Namespace) bool) StorageState {
+func (s *Storage) snapshotOf(keep func(Namespace) bool, mode packageDataMode) StorageState {
 	state := StorageState{Limits: s.limits}
 	directoryKeys := make([]string, 0, len(s.directories))
 	for key := range s.directories {
@@ -47,7 +65,7 @@ func (s *Storage) snapshotOf(keep func(Namespace) bool) StorageState {
 		state.Files = append(state.Files, FileState{
 			Namespace: current.namespace,
 			Path:      current.path,
-			Data:      cloneBytes(current.data),
+			Data:      mode.fileBytes(current.namespace, current.data),
 			Modified:  int64(current.modified),
 			ReadOnly:  current.readOnly,
 		})
@@ -98,6 +116,10 @@ func (s *Storage) snapshotOf(keep func(Namespace) bool) StorageState {
 }
 
 func (s *Storage) Restore(state StorageState) error {
+	return s.restore(state, copyPackageData)
+}
+
+func (s *Storage) restore(state StorageState, mode packageDataMode) error {
 	if err := state.Limits.Validate(); err != nil ||
 		uint64(len(state.Directories)) > uint64(state.Limits.MaxFiles) ||
 		uint64(len(state.Files)) > uint64(state.Limits.MaxFiles) ||
@@ -154,7 +176,7 @@ func (s *Storage) Restore(state StorageState) error {
 		candidate.files[key] = &storageFile{
 			namespace: saved.Namespace,
 			path:      saved.Path,
-			data:      cloneBytes(saved.Data),
+			data:      mode.fileBytes(saved.Namespace, saved.Data),
 			modified:  time.Duration(saved.Modified),
 			readOnly:  saved.ReadOnly,
 		}

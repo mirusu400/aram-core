@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"math"
+	"slices"
 	"testing"
 	"time"
 
@@ -140,5 +141,102 @@ func TestMIDPPlayerSeekClampsToDecodedDuration(t *testing.T) {
 	check(t, err)
 	if restarted != 0 {
 		t.Fatalf("starting at the end resumed at %d instead of rewinding", restarted)
+	}
+}
+
+func TestMIDPCollectingPlayerPreservesMixedAudio(t *testing.T) {
+	vm, err := New(nil)
+	check(t, err)
+	const class = "javax/microedition/media/Player"
+	makePlayer := func() uint32 {
+		p, _, err := vm.newMIDPPlayer("audio/wav", synthesizeToneWAV(69, 250, 45))
+		check(t, err)
+		ref := mustReference(t, p)
+		invokeTestNative(t, vm, class, "start", "()V", ref)
+		return ref
+	}
+	bgm := makePlayer()
+	vm.RegisterStaticField("javax/microedition/media/Manager", "rootBGM", "Ljavax/microedition/media/Player;", ReferenceValue(bgm))
+	effect := makePlayer()
+	check(t, vm.Advance(context.Background(), 20*time.Millisecond, nil))
+	before := vm.services.Media.Snapshot().QueuedPCM16
+	rev := vm.services.Media.OutputRevision()
+	invokeTestNative(t, vm, "java/lang/System", "gc", "()V", 0)
+	if _, ok := vm.Object(effect); ok {
+		t.Error("dead effect not collected")
+	}
+	_, c, err := vm.player(bgm)
+	check(t, err)
+	info, err := vm.services.Media.Info(vm.serviceOwner, c.clip)
+	check(t, err)
+	after, _ := vm.services.Media.DrainTimed()
+	if len(before) == 0 || !slices.Equal(after.PCM16, before) || rev != vm.services.Media.OutputRevision() || info.State != shared.ClipPlaying {
+		t.Errorf("live player state=%v, queued samples=%d -> %d, revision=%d -> %d", info.State, len(before), len(after.PCM16), rev, vm.services.Media.OutputRevision())
+	}
+}
+
+func TestMIDPPlayerCompletionBeforeNextMethod(t *testing.T) {
+	for _, method := range []string{"stop", "start", "deallocate", "getState", "setMediaTime"} {
+		t.Run(method, func(t *testing.T) {
+			vm, err := New(nil)
+			check(t, err)
+			const class = "javax/microedition/media/Player"
+			p, _, err := vm.newMIDPPlayer("audio/wav", synthesizeToneWAV(69, 50, 80))
+			check(t, err)
+			ref := mustReference(t, p)
+			var updates []string
+			vm.classes["Listener"] = &runtimeClass{class: &Class{
+				Name: "Listener", SuperName: "java/lang/Object",
+				Methods: []Method{{Name: "playerUpdate", Descriptor: "(Ljavax/microedition/media/Player;Ljava/lang/String;Ljava/lang/Object;)V", MaxLocals: 4, Code: []byte{0xb1}}},
+			}}
+			listener := vm.NewObject("Listener", nil)
+			vm.SetTraceHook(func(trace TraceEvent) error {
+				if trace.Method != "playerUpdate" {
+					return nil
+				}
+				frame := vm.frames[len(vm.frames)-1]
+				event := mustStringValue(t, vm, frame.locals[2])
+				updates = append(updates, event)
+				if event == "endOfMedia" {
+					got := mustInt(t, invokeTestNative(t, vm, class, "getState", "()I", ref))
+					if got != playerPrefetched {
+						t.Fatalf("end listener saw state %d", got)
+					}
+				}
+				return nil
+			})
+			invokeTestNative(t, vm, class, "addPlayerListener", "(Ljavax/microedition/media/PlayerListener;)V", ref, ReferenceValue(listener))
+			invokeTestNative(t, vm, class, "start", "()V", ref)
+			_, err = vm.services.Events.Enqueue(shared.Event{Kind: shared.EventApplication, Owner: vm.serviceOwner, Name: "unrelated"})
+			check(t, err)
+			invokeTestNative(t, vm, "java/lang/Thread", "sleep", "(J)V", 0, LongValue(100))
+			switch method {
+			case "getState":
+				if got := mustInt(t, invokeTestNative(t, vm, class, method, "()I", ref)); got != playerPrefetched {
+					t.Fatalf("state after sleep=%d", got)
+				}
+			case "setMediaTime":
+				invokeTestNative(t, vm, class, method, "(J)J", ref, LongValue(0))
+			case "deallocate", "stop":
+				invokeTestNative(t, vm, class, method, "()V", ref)
+			}
+			invokeTestNative(t, vm, class, "start", "()V", ref)
+			if !slices.Equal(updates, []string{"started", "endOfMedia", "started"}) {
+				t.Fatalf("callbacks = %v", updates)
+			}
+			var other []string
+			check(t, vm.Advance(context.Background(), time.Millisecond, func(e shared.Event) error { other = append(other, e.Name); return nil }))
+			if !slices.Equal(other, []string{"unrelated"}) || len(updates) != 3 {
+				t.Fatalf("remaining events %v, callbacks %v", other, updates)
+			}
+			_, clip, err := vm.player(ref)
+			check(t, err)
+			info, err := vm.services.Media.Info(vm.serviceOwner, clip.clip)
+			check(t, err)
+			state := mustInt(t, invokeTestNative(t, vm, class, "getState", "()I", ref))
+			if state != playerStarted || info.State != shared.ClipPlaying {
+				t.Fatalf("restarted player=%d, clip=%v", state, info.State)
+			}
+		})
 	}
 }

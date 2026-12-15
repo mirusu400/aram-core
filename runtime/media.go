@@ -772,28 +772,30 @@ func (m *Media) advanceLocked(start, end time.Duration, bus *EventBus) error {
 	activeDecoded := false
 	audible := false
 	for _, clip := range voices {
-		if clip.state == ClipPlaying && clip.decoded != nil &&
-			clip.decoded.duration > 0 {
-			activeDecoded = true
-			if !clip.muted && !m.globalMute &&
-				clip.volume != 0 && m.globalVolume != 0 {
-				audible = true
+		if clip.state != ClipPlaying {
+			continue
+		}
+		if clip.decoded == nil || clip.decoded.duration <= 0 {
+			if clip.waitingForData {
+				continue
 			}
+			return fmt.Errorf("%w: playing clip has no decoder", ErrMediaUnsupported)
+		}
+		activeDecoded = true
+		if !clip.muted && !m.globalMute && clip.volume != 0 && m.globalVolume != 0 {
+			audible = true
 		}
 	}
 	if !activeDecoded {
 		m.outputRemainder = 0
+		return nil
 	}
-	var frameCount, remainder uint64
-	if activeDecoded {
-		rate := uint64(m.limits.OutputSampleRate)
-		if uint64(delta) > (math.MaxUint64-m.outputRemainder)/rate {
-			return fmt.Errorf("%w: media output frame count overflow", ErrLimitExceeded)
-		}
-		numerator := m.outputRemainder + uint64(delta)*rate
-		frameCount = numerator / uint64(time.Second)
-		remainder = numerator % uint64(time.Second)
+	rate := uint64(m.limits.OutputSampleRate)
+	if uint64(delta) > (math.MaxUint64-m.outputRemainder)/rate {
+		return fmt.Errorf("%w: media output frame count overflow", ErrLimitExceeded)
 	}
+	numerator := m.outputRemainder + uint64(delta)*rate
+	frameCount := numerator / uint64(time.Second)
 	if frameCount > uint64(math.MaxInt) {
 		return fmt.Errorf("%w: media advance exceeds host limits", ErrLimitExceeded)
 	}
@@ -815,6 +817,17 @@ func (m *Media) advanceLocked(start, end time.Duration, bus *EventBus) error {
 		m.mixScratch = m.mixScratch[:int(sampleCount)]
 		clear(m.mixScratch)
 	}
+	// outputRemainder measures the fraction of a frame already elapsed at
+	// start. Recover the preceding sample boundary (rounded down to whole
+	// nanoseconds) and its fractional nanosecond. Use that same origin both
+	// to sample the clip and to move its cursor. Then splitting a block cannot
+	// round its duration down again at each boundary or shift completion times.
+	pendingNS := (m.outputRemainder + rate - 1) / rate
+	phase := pendingNS*rate - m.outputRemainder
+	timelineStart := max(time.Duration(0), start-time.Duration(pendingNS))
+	frameOffset := func(frame uint64) time.Duration {
+		return time.Duration((frame*uint64(time.Second) + phase) / rate)
+	}
 	mixed := m.mixScratch
 	for _, clip := range voices {
 		if clip.state != ClipPlaying || clip.decoded == nil ||
@@ -822,9 +835,21 @@ func (m *Media) advanceLocked(start, end time.Duration, bus *EventBus) error {
 			clip.volume == 0 || m.globalVolume == 0 {
 			continue
 		}
+		// Native-rate voices already use output frame indices. Convert the
+		// saved position and loop length just once per block.
+		native := clip.decoded.sampleRate == m.limits.OutputSampleRate
+		var base, length uint64
+		if native {
+			base, length = clip.pcmFrames()
+		}
 		for frame := firstFrame; frame < frameCount; frame++ {
-			offset := durationForFrame(frame, m.limits.OutputSampleRate)
-			left, right, ok := m.clipSampleAt(clip, offset)
+			var left, right int16
+			var ok bool
+			if native {
+				left, right, ok = clip.pcmSampleAt(base+frame, length)
+			} else {
+				left, right, ok = m.clipSampleAt(clip, frameOffset(frame))
+			}
 			if !ok {
 				continue
 			}
@@ -845,36 +870,12 @@ func (m *Media) advanceLocked(start, end time.Duration, bus *EventBus) error {
 	}
 	m.dropped += firstFrame * uint64(m.limits.OutputChannels)
 	m.queueOutput(mixed, start, end, firstFrame, audible)
-	if activeDecoded {
-		m.outputRemainder = remainder
-	}
-
+	m.outputRemainder = numerator % uint64(time.Second)
 	for _, clip := range voices {
-		if clip.state != ClipPlaying {
+		if clip.state != ClipPlaying || clip.decoded == nil || clip.decoded.duration <= 0 {
 			continue
 		}
-		if clip.decoded == nil || clip.decoded.duration <= 0 {
-			if clip.waitingForData {
-				continue
-			}
-			return fmt.Errorf("%w: playing clip has no decoder", ErrMediaUnsupported)
-		}
-		// A decoded clip advances by the audio actually rendered for it, not
-		// by the wall time the frame covered. The two differ by a fraction of
-		// a frame, and the mixer used to spend that fraction twice: the frame
-		// count came from an exact carrying accumulator while the read cursor
-		// was recomputed from the clip's nanosecond position, so the two
-		// disagreed by a sample at most block boundaries. At a 16 ms frame
-		// that put a repeated or skipped sample into the stream about sixty
-		// times a second, and the comb it left sat only 19 dB below the music
-		// it was riding on. Stepping the position by the rendered frames keeps
-		// the next block's cursor exactly where this one stopped.
-		if err := m.advanceClipTimeline(
-			clip,
-			clipFrameStep(clip.position, frameCount, m.limits.OutputSampleRate),
-			start,
-			bus,
-		); err != nil {
+		if err := m.advanceClipTimeline(clip, frameCount, frameOffset, timelineStart, bus); err != nil {
 			return err
 		}
 	}
@@ -1223,85 +1224,65 @@ func (m *Media) evictOldestSMAFDecode() {
 	delete(m.smafCache, oldest)
 }
 
-// clipFrameStep reports how far a clip's position moves when the mixer has
-// rendered the given number of output frames for it. The result names the frame
-// after the last one rendered, so that reading the position back - which
-// clipSampleAt does by rounding it into a frame index - lands exactly there.
-func clipFrameStep(
-	position time.Duration,
-	frames uint64,
-	rate uint32,
-) time.Duration {
-	if position < 0 {
-		return 0
-	}
-	second := uint64(time.Second)
-	played := (uint64(position)*uint64(rate) + second/2) / second
-	target := (played + frames) * second / uint64(rate)
-	if target <= uint64(position) {
-		return 0
-	}
-	return time.Duration(target - uint64(position))
-}
-
 func durationForFrame(frame uint64, rate uint32) time.Duration {
 	return time.Duration(frame * uint64(time.Second) / uint64(rate))
 }
 
+// nearestPCMFrame recovers an exact frame number from its integer nanosecond
+// timestamp. Split the seconds out so long advances cannot overflow the product.
+func nearestPCMFrame(at time.Duration, rate uint32) uint64 {
+	seconds, rest := uint64(at/time.Second), uint64(at%time.Second)
+	return seconds*uint64(rate) + (rest*uint64(rate)+uint64(time.Second)/2)/uint64(time.Second)
+}
+
+func (clip *mediaClip) pcmFrames() (position, length uint64) {
+	rate := clip.decoded.sampleRate
+	return nearestPCMFrame(clip.position, rate), nearestPCMFrame(clip.decoded.duration, rate)
+}
+
+// Wrap in whole samples. Repeatedly subtracting a loop duration rounded
+// to nanoseconds shifts even a two-sample waveform out of phase.
+func (clip *mediaClip) pcmSampleAt(frame, total uint64) (int16, int16, bool) {
+	if total == 0 {
+		return 0, 0, false
+	}
+	if frame >= total {
+		if clip.remainingPlays != -1 && frame/total >= uint64(clip.remainingPlays) {
+			return 0, 0, false
+		}
+		frame %= total
+	}
+	clip.decoded.ensureFrame(frame)
+	frames := uint64(len(clip.decoded.samples)) / uint64(clip.decoded.channels)
+	if frame >= frames {
+		return 0, 0, false
+	}
+	if clip.decoded.channels == 1 {
+		value := clip.decoded.samples[frame]
+		return value, value, true
+	}
+	return clip.decoded.samples[frame*2], clip.decoded.samples[frame*2+1], true
+}
+
 func (m *Media) clipSampleAt(clip *mediaClip, offset time.Duration) (int16, int16, bool) {
-	position := clip.position + offset
 	duration := clip.decoded.duration
 	if duration <= 0 {
 		return 0, 0, false
 	}
+	rate := clip.decoded.sampleRate
+	if rate == m.limits.OutputSampleRate {
+		base, length := clip.pcmFrames()
+		return clip.pcmSampleAt(base+nearestPCMFrame(offset, rate), length)
+	}
+	position := clip.position + offset
 	if position >= duration {
-		completions := int64(position / duration)
-		if clip.remainingPlays != -1 && completions >= int64(clip.remainingPlays) {
+		if clip.remainingPlays != -1 && int64(position/duration) >= int64(clip.remainingPlays) {
 			return 0, 0, false
 		}
 		position %= duration
 	}
-	cursor := uint64(position) * uint64(clip.decoded.sampleRate)
+	cursor := uint64(position) * uint64(rate)
 	frame := cursor / uint64(time.Second)
-	// A clip already stored at the mixer's rate is read straight out: its
-	// frames line up one for one with the output, so filtering it would only
-	// blur samples that need no reconstruction. Every SMAF score is rendered
-	// at the output rate and takes this path.
-	//
-	// The frame has to be rounded rather than truncated to get there. The
-	// caller names an output frame by the nanosecond it starts at, and a
-	// nanosecond cannot name a 44.1 kHz frame exactly: truncating the way back
-	// lands on the previous stored frame for every output frame except the
-	// 1-in-441 whose nanosecond happens to be exact, so the read both stalled
-	// and skipped a sample about a hundred times a second. Rounding recovers
-	// the frame the nanosecond was made from, because the two conversions
-	// together move the index by well under half a frame.
-	if clip.decoded.sampleRate == m.limits.OutputSampleRate {
-		frame = (cursor + uint64(time.Second)/2) / uint64(time.Second)
-		// A position within half a frame of the end rounds to the frame one
-		// past the last. On a clip that plays again that frame is the first
-		// of the next pass, not silence: the nanosecond loop test above lets
-		// such a position through about every other pass, and each time the
-		// loop's first sample came out as zero.
-		total := (uint64(duration)*uint64(clip.decoded.sampleRate) + uint64(time.Second)/2) / uint64(time.Second)
-		if total != 0 && frame >= total {
-			completed := int64((clip.position + offset) / duration)
-			if clip.remainingPlays != -1 && completed+1 >= int64(clip.remainingPlays) {
-				return 0, 0, false
-			}
-			frame -= total
-		}
-		clip.decoded.ensureFrame(frame)
-		frames := uint64(len(clip.decoded.samples)) / uint64(clip.decoded.channels)
-		if frame >= frames {
-			return 0, 0, false
-		}
-		if clip.decoded.channels == 1 {
-			value := clip.decoded.samples[frame]
-			return value, value, true
-		}
-		return clip.decoded.samples[frame*2], clip.decoded.samples[frame*2+1], true
-	}
 	// A rate the mixer does not share has to be reconstructed rather than
 	// held; see media_resample.go for why the held version sounded wrong.
 	kernel := clip.decoded.kernelFor(m.limits.OutputSampleRate)
@@ -1367,38 +1348,49 @@ func clampInt16(value int64) int16 {
 
 func (m *Media) advanceClipTimeline(
 	clip *mediaClip,
-	delta time.Duration,
+	frames uint64,
+	frameOffset func(uint64) time.Duration,
 	start time.Duration,
 	bus *EventBus,
 ) error {
-	duration := clip.decoded.duration
-	if delta > time.Duration(math.MaxInt64-int64(clip.position)) {
-		return fmt.Errorf("%w: media position overflow", ErrLimitExceeded)
-	}
-	total := clip.position + delta
-	completions := int64(total / duration)
-	if completions == 0 {
-		clip.position = total
+	if frames == 0 && clip.position < clip.decoded.duration {
 		return nil
 	}
-	if clip.remainingPlays == -1 {
-		clip.position = total % duration
-		return nil
+	// Use the same units as clipSampleAt. Native-rate loops have an exact
+	// length in samples. Resampled voices retain their sub-sample position
+	// in nanoseconds across advances and save states.
+	rate := clip.decoded.sampleRate
+	native := rate == m.limits.OutputSampleRate
+	length, position, step := uint64(clip.decoded.duration), uint64(clip.position), frames
+	if native {
+		position, length = clip.pcmFrames()
+	} else {
+		step = uint64(frameOffset(frames))
 	}
-	if completions < int64(clip.remainingPlays) {
-		clip.remainingPlays -= int32(completions)
-		clip.position = total % duration
-		return nil
+	if length == 0 || position > length || step > math.MaxInt64-position {
+		return fmt.Errorf("%w: invalid media position", ErrLimitExceeded)
 	}
-	untilComplete := duration - clip.position
-	if clip.remainingPlays > 1 {
-		repeats := int64(clip.remainingPlays - 1)
-		if repeats > math.MaxInt64/int64(duration) {
-			return fmt.Errorf("%w: media completion time overflow", ErrLimitExceeded)
+	total := position + step
+	completed := total / length
+	if clip.remainingPlays == -1 || completed < uint64(clip.remainingPlays) {
+		if clip.remainingPlays != -1 {
+			clip.remainingPlays -= int32(completed)
 		}
-		untilComplete += time.Duration(repeats) * duration
+		next := total % length
+		if native {
+			clip.position = durationForFrame(next, rate)
+		} else {
+			clip.position = time.Duration(next)
+		}
+		return nil
 	}
-	clip.position = duration
+	// The final boundary is within total, so this product cannot overflow.
+	remaining := uint64(clip.remainingPlays)*length - position
+	untilComplete := time.Duration(remaining)
+	if native {
+		untilComplete = frameOffset(remaining)
+	}
+	clip.position = clip.decoded.duration
 	clip.state = ClipStopped
 	clip.remainingPlays = 0
 	_, err := bus.Enqueue(Event{

@@ -164,13 +164,55 @@ func (vm *VM) requireOpenPlayer(reference uint32) (*Object, *audioClipState, int
 	return object, clip, state, nil
 }
 
+// A synchronous Thread.sleep advances the mixer without pumping the event
+// queue. A worker can also reach Player before Advance dispatches completions.
+// Deliver this player's completion before a method can restart or seek it.
+// Remove the event first because the listener can call back into the player.
+func (vm *VM) registerPlayerNative(name, descriptor string, call NativeFunc) {
+	vm.RegisterNative("javax/microedition/media/Player", name, descriptor, func(ctx context.Context, vm *VM, receiver uint32, args []Value) (Value, bool, error) {
+		if vm.services.Events.Len() != 0 {
+			object, clip, err := vm.player(receiver)
+			if err != nil {
+				return Value{}, false, err
+			}
+			if clip.clip != 0 && vm.services.Events.TakeAudioCompletion(vm.serviceOwner, clip.clip, vm.services.Clock.Monotonic()) {
+				if err := vm.finishMIDPPlayer(ctx, receiver, object, clip); err != nil {
+					return Value{}, false, err
+				}
+			}
+		}
+		return call(ctx, vm, receiver, args)
+	})
+}
+
+func (vm *VM) finishMIDPPlayer(ctx context.Context, reference uint32, object *Object, clip *audioClipState) error {
+	state, _ := object.Fields[playerStateField].Int()
+	if state != playerStarted {
+		return nil
+	}
+	info, err := vm.services.Media.Info(vm.serviceOwner, clip.clip)
+	if err != nil {
+		return err
+	}
+	if info.State != shared.ClipStopped {
+		// A stale completion must never demote a subsequent playback.
+		return nil
+	}
+	object.Fields[playerStateField] = IntValue(playerPrefetched)
+	data := ReferenceValue(vm.newWrapper("java/lang/Long", LongValue(info.Position.Microseconds())))
+	if err := vm.notifyPlayerListeners(ctx, reference, "endOfMedia", data); err != nil {
+		return vm.absorbUncaught("playerUpdate", err)
+	}
+	return nil
+}
+
 func (vm *VM) installPlayerNatives() {
 	for _, transition := range []struct {
 		name  string
 		state int32
 	}{{"realize", playerRealized}, {"prefetch", playerPrefetched}} {
 		transition := transition
-		vm.RegisterNative("javax/microedition/media/Player", transition.name, "()V", func(_ context.Context, vm *VM, receiver uint32, _ []Value) (Value, bool, error) {
+		vm.registerPlayerNative(transition.name, "()V", func(_ context.Context, vm *VM, receiver uint32, _ []Value) (Value, bool, error) {
 			object, _, state, err := vm.requireOpenPlayer(receiver)
 			if err != nil {
 				return Value{}, false, err
@@ -181,7 +223,7 @@ func (vm *VM) installPlayerNatives() {
 			return Value{}, false, nil
 		})
 	}
-	vm.RegisterNative("javax/microedition/media/Player", "start", "()V", func(ctx context.Context, vm *VM, receiver uint32, _ []Value) (Value, bool, error) {
+	vm.registerPlayerNative("start", "()V", func(ctx context.Context, vm *VM, receiver uint32, _ []Value) (Value, bool, error) {
 		object, clip, state, err := vm.requireOpenPlayer(receiver)
 		if err != nil {
 			return Value{}, false, err
@@ -198,7 +240,7 @@ func (vm *VM) installPlayerNatives() {
 		data := ReferenceValue(vm.newWrapper("java/lang/Long", LongValue(info.Position.Microseconds())))
 		return Value{}, false, vm.notifyPlayerListeners(ctx, receiver, "started", data)
 	})
-	vm.RegisterNative("javax/microedition/media/Player", "stop", "()V", func(ctx context.Context, vm *VM, receiver uint32, _ []Value) (Value, bool, error) {
+	vm.registerPlayerNative("stop", "()V", func(ctx context.Context, vm *VM, receiver uint32, _ []Value) (Value, bool, error) {
 		object, clip, state, err := vm.requireOpenPlayer(receiver)
 		if err != nil {
 			return Value{}, false, err
@@ -216,7 +258,7 @@ func (vm *VM) installPlayerNatives() {
 		}
 		return Value{}, false, nil
 	})
-	vm.RegisterNative("javax/microedition/media/Player", "deallocate", "()V", func(_ context.Context, vm *VM, receiver uint32, _ []Value) (Value, bool, error) {
+	vm.registerPlayerNative("deallocate", "()V", func(_ context.Context, vm *VM, receiver uint32, _ []Value) (Value, bool, error) {
 		object, clip, state, err := vm.requireOpenPlayer(receiver)
 		if err != nil {
 			return Value{}, false, err
@@ -227,7 +269,7 @@ func (vm *VM) installPlayerNatives() {
 		object.Fields[playerStateField] = IntValue(playerRealized)
 		return Value{}, false, nil
 	})
-	vm.RegisterNative("javax/microedition/media/Player", "close", "()V", func(ctx context.Context, vm *VM, receiver uint32, _ []Value) (Value, bool, error) {
+	vm.registerPlayerNative("close", "()V", func(ctx context.Context, vm *VM, receiver uint32, _ []Value) (Value, bool, error) {
 		object, clip, err := vm.player(receiver)
 		if err != nil {
 			return Value{}, false, err
@@ -248,14 +290,14 @@ func (vm *VM) installPlayerNatives() {
 		object.Fields[playerStateField] = IntValue(playerClosed)
 		return Value{}, false, vm.notifyPlayerListeners(ctx, receiver, "closed", ReferenceValue(0))
 	})
-	vm.RegisterNative("javax/microedition/media/Player", "getState", "()I", func(_ context.Context, vm *VM, receiver uint32, _ []Value) (Value, bool, error) {
+	vm.registerPlayerNative("getState", "()I", func(_ context.Context, vm *VM, receiver uint32, _ []Value) (Value, bool, error) {
 		object, _, err := vm.player(receiver)
 		if err != nil {
 			return Value{}, false, err
 		}
 		return object.Fields[playerStateField], true, nil
 	})
-	vm.RegisterNative("javax/microedition/media/Player", "getContentType", "()Ljava/lang/String;", func(_ context.Context, vm *VM, receiver uint32, _ []Value) (Value, bool, error) {
+	vm.registerPlayerNative("getContentType", "()Ljava/lang/String;", func(_ context.Context, vm *VM, receiver uint32, _ []Value) (Value, bool, error) {
 		object, _, state, err := vm.requireOpenPlayer(receiver)
 		if err != nil {
 			return Value{}, false, err
@@ -270,7 +312,7 @@ func (vm *VM) installPlayerNatives() {
 		duration bool
 	}{{"getMediaTime", false}, {"getDuration", true}} {
 		method := method
-		vm.RegisterNative("javax/microedition/media/Player", method.name, "()J", func(_ context.Context, vm *VM, receiver uint32, _ []Value) (Value, bool, error) {
+		vm.registerPlayerNative(method.name, "()J", func(_ context.Context, vm *VM, receiver uint32, _ []Value) (Value, bool, error) {
 			_, clip, _, err := vm.requireOpenPlayer(receiver)
 			if err != nil {
 				return Value{}, false, err
@@ -289,7 +331,7 @@ func (vm *VM) installPlayerNatives() {
 			return LongValue(value.Microseconds()), true, nil
 		})
 	}
-	vm.RegisterNative("javax/microedition/media/Player", "setMediaTime", "(J)J", func(_ context.Context, vm *VM, receiver uint32, args []Value) (Value, bool, error) {
+	vm.registerPlayerNative("setMediaTime", "(J)J", func(_ context.Context, vm *VM, receiver uint32, args []Value) (Value, bool, error) {
 		_, clip, _, err := vm.requireOpenPlayer(receiver)
 		if err != nil {
 			return Value{}, false, err
@@ -317,7 +359,7 @@ func (vm *VM) installPlayerNatives() {
 		}
 		return LongValue(target.Microseconds()), true, nil
 	})
-	vm.RegisterNative("javax/microedition/media/Player", "setLoopCount", "(I)V", func(_ context.Context, vm *VM, receiver uint32, args []Value) (Value, bool, error) {
+	vm.registerPlayerNative("setLoopCount", "(I)V", func(_ context.Context, vm *VM, receiver uint32, args []Value) (Value, bool, error) {
 		object, _, state, err := vm.requireOpenPlayer(receiver)
 		if err != nil {
 			return Value{}, false, err
@@ -333,10 +375,10 @@ func (vm *VM) installPlayerNatives() {
 		return Value{}, false, nil
 	})
 	vm.installPlayerListenerNatives()
-	vm.RegisterNative("javax/microedition/media/Player", "getControl", "(Ljava/lang/String;)Ljavax/microedition/media/Control;", func(_ context.Context, vm *VM, receiver uint32, args []Value) (Value, bool, error) {
+	vm.registerPlayerNative("getControl", "(Ljava/lang/String;)Ljavax/microedition/media/Control;", func(_ context.Context, vm *VM, receiver uint32, args []Value) (Value, bool, error) {
 		return vm.playerControl(receiver, args)
 	})
-	vm.RegisterNative("javax/microedition/media/Player", "getControls", "()[Ljavax/microedition/media/Control;", func(_ context.Context, vm *VM, receiver uint32, _ []Value) (Value, bool, error) {
+	vm.registerPlayerNative("getControls", "()[Ljavax/microedition/media/Control;", func(_ context.Context, vm *VM, receiver uint32, _ []Value) (Value, bool, error) {
 		if _, _, _, err := vm.requireOpenPlayer(receiver); err != nil {
 			return Value{}, false, err
 		}
@@ -348,7 +390,7 @@ func (vm *VM) installPlayerNatives() {
 func (vm *VM) installPlayerListenerNatives() {
 	for _, name := range []string{"addPlayerListener", "removePlayerListener"} {
 		name := name
-		vm.RegisterNative("javax/microedition/media/Player", name, "(Ljavax/microedition/media/PlayerListener;)V", func(_ context.Context, vm *VM, receiver uint32, args []Value) (Value, bool, error) {
+		vm.registerPlayerNative(name, "(Ljavax/microedition/media/PlayerListener;)V", func(_ context.Context, vm *VM, receiver uint32, args []Value) (Value, bool, error) {
 			if _, _, _, err := vm.requireOpenPlayer(receiver); err != nil {
 				return Value{}, false, err
 			}
@@ -554,8 +596,19 @@ func (vm *VM) installMediaStaticFields() {
 	for name, value := range map[string]int32{"VERSION": -2, "TEMPO": -3, "RESOLUTION": -4, "BLOCK_START": -5, "BLOCK_END": -6, "PLAY_BLOCK": -7, "SET_VOLUME": -8, "REPEAT": -9, "C4": 60, "SILENCE": -1} {
 		vm.RegisterStaticField("javax/microedition/media/control/ToneControl", name, "B", IntValue(value))
 	}
-	for name, value := range map[string]string{"CLOSED": "closed", "DEVICE_AVAILABLE": "deviceAvailable", "DEVICE_UNAVAILABLE": "deviceUnavailable", "DURATION_UPDATED": "durationUpdated", "END_OF_MEDIA": "endOfMedia", "ERROR": "error", "STARTED": "started", "STOPPED": "stopped", "VOLUME_CHANGED": "volumeChanged"} {
-		vm.RegisterStaticField("javax/microedition/media/PlayerListener", name, "Ljava/lang/String;", ReferenceValue(vm.NewString(value)))
+	// Allocate the listener strings in a stable order for reproducible object IDs.
+	for _, field := range []struct{ name, value string }{
+		{"CLOSED", "closed"},
+		{"DEVICE_AVAILABLE", "deviceAvailable"},
+		{"DEVICE_UNAVAILABLE", "deviceUnavailable"},
+		{"DURATION_UPDATED", "durationUpdated"},
+		{"END_OF_MEDIA", "endOfMedia"},
+		{"ERROR", "error"},
+		{"STARTED", "started"},
+		{"STOPPED", "stopped"},
+		{"VOLUME_CHANGED", "volumeChanged"},
+	} {
+		vm.RegisterStaticField("javax/microedition/media/PlayerListener", field.name, "Ljava/lang/String;", ReferenceValue(vm.NewString(field.value)))
 	}
 }
 

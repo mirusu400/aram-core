@@ -93,7 +93,7 @@ func (m *Machine) LoadState(input io.Reader) error {
 	if m.state == machinecore.StateRunning || m.state == machinecore.StateEmpty {
 		return fmt.Errorf("load from %s: %w", m.state, guest.ErrInvalidState)
 	}
-	data, err := io.ReadAll(io.LimitReader(input, int64(maxSKVMMachineStateBytes)+1))
+	data, err := guest.ReadBoundedState(input, int64(maxSKVMMachineStateBytes)+1)
 	if err != nil {
 		return fmt.Errorf("read Java state: %w", err)
 	}
@@ -104,40 +104,25 @@ func (m *Machine) LoadState(input io.Reader) error {
 	if err != nil {
 		return err
 	}
-	candidateServices, err := shared.NewServices(m.services.Config)
-	if err != nil {
-		return err
-	}
-	candidate, err := skengine.NewWithNativePolicy(m.classData, candidateServices, m.owner, m.nativePolicy)
-	if err != nil {
-		return err
-	}
-	if err := candidate.UnmarshalBinary(parsed.vm); err != nil {
-		return err
-	}
-	if err := validateSKVMMachineCoordinator(
-		candidateServices,
-		m.owner,
-		parsed.state,
-		m.runtimeID,
-	); err != nil {
-		return fmt.Errorf("load Java state: %w", err)
-	}
-	if err := candidate.Services().Coordinator.RaiseRunBudget(m.owner, skvmRunBudget(m.source)); err != nil {
-		return fmt.Errorf("load Java state budget: %w", err)
-	}
-	if parsed.midlet != 0 {
-		if _, ok := candidate.Object(parsed.midlet); !ok {
-			return fmt.Errorf("load Java state: MIDlet reference is missing")
+	err = m.vm.UnmarshalBinaryChecked(parsed.vm, func(candidate *skengine.VM) error {
+		services := candidate.Services()
+		if err := validateSKVMMachineCoordinator(services, m.owner, parsed.state, m.runtimeID); err != nil {
+			return fmt.Errorf("load Java state: %w", err)
 		}
-	}
-	if err := m.vm.UnmarshalBinary(parsed.vm); err != nil {
+		if parsed.midlet != 0 {
+			if _, ok := candidate.Object(parsed.midlet); !ok {
+				return fmt.Errorf("load Java state: MIDlet reference is missing")
+			}
+		}
+		if err := services.Coordinator.RaiseRunBudget(m.owner, skvmRunBudget(m.source)); err != nil {
+			return fmt.Errorf("load Java state budget: %w", err)
+		}
+		return nil
+	})
+	if err != nil {
 		return err
 	}
 	m.services = m.vm.Services()
-	if err := m.services.Coordinator.RaiseRunBudget(m.owner, skvmRunBudget(m.source)); err != nil {
-		return fmt.Errorf("restore Java state budget: %w", err)
-	}
 	m.debugFramebuffer = nil
 	m.state = parsed.state
 	m.started = parsed.started
@@ -169,7 +154,7 @@ func (m *Machine) parseMachineState(data []byte) (parsedSKVMMachineState, error)
 	if subtle.ConstantTimeCompare(expected, actual[:]) != 1 {
 		return parsedSKVMMachineState{}, fmt.Errorf("load Java state: checksum mismatch")
 	}
-	decoder := skvmMachineDecoder{reader: bytes.NewReader(payload)}
+	decoder := skvmMachineDecoder{reader: bytes.NewBuffer(payload)}
 	if magic := decoder.bytes(len(m.stateMagic)); string(magic) != m.stateMagic {
 		return parsedSKVMMachineState{}, decoder.fail("magic mismatch")
 	}
@@ -233,7 +218,7 @@ func (m *Machine) parseMachineState(data []byte) (parsedSKVMMachineState, error)
 	if vmSize > uint64(decoder.reader.Len()) || vmSize > uint64(skengine.MaxHostInt()) {
 		return parsedSKVMMachineState{}, decoder.fail("invalid VM state size")
 	}
-	vmState := append([]byte(nil), decoder.bytes(int(vmSize))...)
+	vmState := decoder.bytes(int(vmSize))
 	if decoder.err != nil {
 		return parsedSKVMMachineState{}, decoder.err
 	}
@@ -298,7 +283,7 @@ func writeSKVMU64(output *bytes.Buffer, value uint64) {
 }
 
 type skvmMachineDecoder struct {
-	reader *bytes.Reader
+	reader *bytes.Buffer
 	offset uint64
 	err    error
 }
@@ -310,13 +295,10 @@ func (d *skvmMachineDecoder) bytes(size int) []byte {
 		}
 		return nil
 	}
-	result := make([]byte, size)
-	if _, err := io.ReadFull(d.reader, result); err != nil {
-		d.err = d.fail(err.Error())
-		return nil
-	}
+	// This envelope is consumed synchronously. The inner decoder owns all
+	// fields that outlive the load.
 	d.offset += uint64(size)
-	return result
+	return d.reader.Next(size)[:size:size]
 }
 
 func (d *skvmMachineDecoder) reserved(size int) {

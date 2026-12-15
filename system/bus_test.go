@@ -538,3 +538,22 @@ func TestBusMemoryCoprocessorObservesStoresAndMastersGuestMemory(t *testing.T) {
 		t.Fatalf("bus-master stores = %x / %x", answer, shared)
 	}
 }
+
+func TestRAMImageResetRestoresPrefixAndClearsTail(t *testing.T) {
+	for _, initial := range [][]byte{nil, {1, 2, 3}, bytes.Repeat([]byte{4}, 4096)} {
+		bus := NewBus()
+		check(t, bus.MapRAMImage("ram", 0x1000, 4096, initial))
+		want := make([]byte, 4096)
+		copy(want, initial)
+		clear(initial)
+		check(t, bus.Write(0x1000, []byte{7, 7, 7, 7}, cpu.PermissionWrite))
+		check(t, bus.Write(0x1ffc, []byte{7, 7, 7, 7}, cpu.PermissionWrite))
+		check(t, bus.Reset())
+		got := make([]byte, len(want))
+		ok, err := bus.ReadBlock(0x1000, got, cpu.PermissionRead)
+		check(t, err)
+		if !ok || !bytes.Equal(got, want) {
+			t.Fatalf("RAM after reset differs for %d-byte image", len(initial))
+		}
+	}
+}

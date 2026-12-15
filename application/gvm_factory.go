@@ -370,6 +370,19 @@ type gvmScheduledKey struct {
 	Key profile.KeyCode
 }
 
+// A canceled dispatch retains the VM's PC and stacks. Keep its host-side
+// progress too, so resuming cannot fire a timer twice, lose the rest of a
+// frame, or reset the instruction budget. At a frame boundary all fields
+// are zero. Each timer slot is claimed before entering its guest code.
+type gvmProgress struct {
+	SlotsDone    uint8
+	Remaining    time.Duration
+	Instructions uint64
+	InputCode    uint16
+}
+
+const gvmFrameDuration = time.Second / 60
+
 type gvmMachine struct {
 	mu                     sync.Mutex
 	state                  machinecore.State
@@ -397,6 +410,7 @@ type gvmMachine struct {
 	height                 int32
 	orientation            gvmhost.DisplayOrientation
 	pendingKeys            []gvmScheduledKey
+	progress               gvmProgress
 	inputDispatches        uint64
 	lastInputCode          uint16
 	lastInputResult        cpu.Result
@@ -666,6 +680,7 @@ func (m *gvmMachine) resetVMLocked() error {
 	}
 	m.lastResult = cpu.Result{}
 	m.pendingKeys = nil
+	m.progress = gvmProgress{}
 	m.inputDispatches = 0
 	m.lastInputCode = 0
 	m.lastInputResult = cpu.Result{}
@@ -675,6 +690,9 @@ func (m *gvmMachine) resetVMLocked() error {
 func (m *gvmMachine) Load(context.Context, machinecore.Source) error {
 	return fmt.Errorf("load from %s: %w", m.State(), ErrInvalidState)
 }
+
+// FrameQuantum is the interval between GVM timer ticks.
+func (*gvmMachine) FrameQuantum() time.Duration { return gvmFrameDuration }
 
 // GuestTime reports the guest clock used for input scheduling.
 func (m *gvmMachine) GuestTime() time.Duration {
@@ -701,8 +719,16 @@ func (m *gvmMachine) Start(ctx context.Context) error {
 	if m.state != machinecore.StateReady {
 		return fmt.Errorf("start from %s: %w", m.state, ErrInvalidState)
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if m.operational {
-		return m.runOperationalLocked(ctx, -1)
+		err := m.runOperationalLocked(ctx, -1)
+		if err != nil && m.lastResult.Reason == cpu.StopRequested {
+			// Start can continue a partially executed initializer at its saved PC.
+			m.state = machinecore.StateReady
+		}
+		return err
 	}
 	return m.runLocked(ctx)
 }
@@ -723,9 +749,10 @@ func (m *gvmMachine) runOperationalLocked(ctx context.Context, timerSlot int) er
 			return nil
 		}
 	}
-	var completed uint64
+	completed := m.progress.Instructions
 	for completed < m.budget {
 		if err := ctx.Err(); err != nil {
+			m.progress.Instructions = completed
 			m.lastResult = cpu.Result{Reason: cpu.StopRequested, Instructions: completed, PC: uint32(m.vm.PC()), Err: err}
 			return err
 		}
@@ -737,6 +764,13 @@ func (m *gvmMachine) runOperationalLocked(ctx context.Context, timerSlot int) er
 		completed++
 		if m.vm.Halted() {
 			m.lastResult = cpu.Result{Reason: cpu.StopExited, Instructions: completed, PC: uint32(m.vm.PC())}
+			m.progress.Instructions = 0
+			if m.progress.InputCode != 0 {
+				m.inputDispatches++
+				m.lastInputCode = m.progress.InputCode
+				m.lastInputResult = m.lastResult
+				m.progress.InputCode = 0
+			}
 			return m.finishGVMCloseRequestLocked()
 		}
 	}
@@ -826,6 +860,10 @@ func (m *gvmMachine) Stop() error {
 		return fmt.Errorf("stop GVM audio: %w", err)
 	}
 	m.pendingKeys = nil
+	m.progress = gvmProgress{}
+	if m.hostRequests != nil {
+		m.hostRequests.close = false
+	}
 	m.state = machinecore.StateStopped
 	return nil
 }
@@ -836,7 +874,7 @@ func (m *gvmMachine) Reset(ctx context.Context) error {
 	if m.closed {
 		return cpu.ErrClosed
 	}
-	if m.state == machinecore.StateRunning && !(m.operational && m.vm != nil && m.vm.Halted()) {
+	if m.state == machinecore.StateRunning && !m.operational {
 		return fmt.Errorf("reset from %s: %w", m.state, ErrInvalidState)
 	}
 	if err := ctx.Err(); err != nil {
@@ -856,12 +894,26 @@ func (m *gvmMachine) StepFrame(ctx context.Context) error {
 	if m.closed {
 		return cpu.ErrClosed
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if m.operational {
 		if m.state != machinecore.StateRunning {
 			return fmt.Errorf("step frame from %s: %w", m.state, ErrInvalidState)
 		}
-		m.timer.advanceFrame()
-		for slot := range uint8(len(m.timer.slots)) {
+		if !m.vm.Halted() {
+			// Resume before allowing any later timer or key to enter the VM.
+			if err := m.runOperationalLocked(ctx, -1); err != nil || m.state != machinecore.StateRunning {
+				return err
+			}
+		}
+		if m.progress.SlotsDone == 0 {
+			m.timer.advanceFrame()
+			m.progress.Remaining = gvmFrameDuration
+		}
+		for m.progress.SlotsDone < uint8(len(m.timer.slots)) {
+			slot := m.progress.SlotsDone
+			m.progress.SlotsDone++
 			if !m.timer.takeDue(slot) {
 				continue
 			}
@@ -876,24 +928,25 @@ func (m *gvmMachine) StepFrame(ctx context.Context) error {
 				return nil
 			}
 		}
-		remaining := time.Second / 60
 		for len(m.pendingKeys) > 0 {
 			next := m.pendingKeys[0]
 			delay := next.At - m.clock.Monotonic()
-			if delay > remaining {
+			if delay > m.progress.Remaining {
 				break
 			}
 			if delay > 0 {
 				if err := m.advanceGVMAudioLocked(delay); err != nil {
 					return err
 				}
-				remaining -= delay
+				m.progress.Remaining -= delay
 			}
 			m.pendingKeys = m.pendingKeys[1:]
 			if err := m.dispatchGVMKeyLocked(ctx, next.Key); err != nil || m.state != machinecore.StateRunning {
 				return err
 			}
 		}
+		remaining := m.progress.Remaining
+		m.progress = gvmProgress{}
 		if remaining == 0 {
 			return nil
 		}
@@ -962,7 +1015,7 @@ func (m *gvmMachine) QueueInput(event machinecore.InputEvent) error {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if !m.operational || m.state != machinecore.StateRunning || m.vm == nil || !m.vm.Halted() {
+	if !m.operational || m.state != machinecore.StateRunning || m.vm == nil {
 		return ErrGVMInputUnavailable
 	}
 	key, known := guest.InputKeyCode(event.Control)
@@ -976,8 +1029,12 @@ func (m *gvmMachine) QueueInput(event machinecore.InputEvent) error {
 	if !event.Pressed {
 		return nil
 	}
-	if event.At <= m.clock.Monotonic() {
-		return m.dispatchGVMKeyLocked(context.Background(), key)
+	if now := m.clock.Monotonic(); event.At <= now {
+		if m.vm.Halted() {
+			return m.dispatchGVMKeyLocked(context.Background(), key)
+		}
+		// A frame interrupted inside a dispatch must finish that dispatch first.
+		event.At = now
 	}
 	if len(m.pendingKeys) >= maxGVMPendingKeys {
 		return fmt.Errorf("GVM input queue is full")
@@ -1001,13 +1058,8 @@ func (m *gvmMachine) dispatchGVMKeyLocked(ctx context.Context, key profile.KeyCo
 		m.lastResult = cpu.Result{Reason: cpu.StopExited, PC: uint32(m.vm.PC())}
 		return nil
 	}
-	if err := m.runOperationalLocked(ctx, -1); err != nil {
-		return err
-	}
-	m.inputDispatches++
-	m.lastInputCode = guestCode
-	m.lastInputResult = m.lastResult
-	return nil
+	m.progress.InputCode = guestCode
+	return m.runOperationalLocked(ctx, -1)
 }
 
 // endGVMScriptLocked is the END key. GVM2X does not pass code 15 to the

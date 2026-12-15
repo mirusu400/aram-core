@@ -240,3 +240,53 @@ func checkClockGate(t *testing.T, newBackend func() *interpreter.Backend) {
 		}
 	}
 }
+
+func TestGuestWriteReplacesTranslatedCode(t *testing.T) {
+	checkGuestCodeWrite(t, interpreter.NewJIT)
+}
+
+func checkGuestCodeWrite(t *testing.T, newBackend func() *interpreter.Backend) {
+	t.Helper()
+	for _, route := range []string{"direct", "observed", "probe", "sparse"} {
+		t.Run(route, func(t *testing.T) {
+			b := newBackend()
+			defer b.Close()
+			bus := NewBus()
+			if route == "sparse" {
+				check(t, bus.MapSparseRAM("bank", 0x1000, 0x3000))
+			} else {
+				check(t, bus.MapRAM("main", 0x1000, 0x3000))
+			}
+			if route == "observed" {
+				check(t, bus.SetMemoryObserver(0x1000, 0x3000, func(MemoryAccess) {}))
+			}
+			if route == "probe" {
+				bus.SetMMIOObserver(NewLCDTransferProbe().ObserveMMIOAccess)
+			}
+			check(t, b.AttachSystemBus(bus))
+			writeClockedRunnerARM(t, b, 0x1000, []uint32{0xe3a02001, 0xeafffffe}) // MOV r2,1
+			writeClockedRunnerARM(t, b, 0x2000, []uint32{0xe5810000, 0xeafffffe}) // STR r0,[r1]
+			check(t, b.WriteRegister(cpu.RegisterR0, 0xe3a02002))                 // MOV r2,2
+			check(t, b.WriteRegister(cpu.RegisterR1, 0x1000))
+			run := func(pc uint32) {
+				r := b.Run(t.Context(), pc, cpu.ModeARM, 2)
+				if r.Instructions != 2 || r.Err != nil {
+					t.Fatal(r)
+				}
+			}
+			run(0x1000)
+			run(0x2000)
+			var code [4]byte
+			check(t, b.ReadMemory(0x1000, code[:]))
+			if binary.LittleEndian.Uint32(code[:]) != 0xe3a02002 {
+				t.Fatal("wrong instruction bytes")
+			}
+			run(0x1000)
+			v, err := b.ReadRegister(cpu.RegisterR2)
+			check(t, err)
+			if v != 2 {
+				t.Errorf("%s %s executed stale instruction", route, b.Identity().Name)
+			}
+		})
+	}
+}

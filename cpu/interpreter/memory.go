@@ -228,6 +228,11 @@ func (b *Backend) writeSystemBus(address uint32, source []byte, permission cpu.P
 		err = b.systemBus.Write(address, source, permission)
 	}
 	b.stopAfterAccess = b.stopped.Load()
+	// Sparse RAM and observed writes bypass directData. With translation
+	// enabled, writeVirtual invalidates the corresponding virtual range.
+	if err == nil && !b.mmuEnabled() && !b.instructionCacheEnabled() {
+		b.smcInvalidate(address, uint32(len(source)), cpu.PermissionExecute)
+	}
 	return err
 }
 

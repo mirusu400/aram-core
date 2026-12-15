@@ -50,7 +50,7 @@ func TestLegacyNetworkStateDoesNotReprocessOldWrites(t *testing.T) {
 	encoded, err := s.MarshalBinary()
 	check(t, err)
 	// Replace only the network component and recompute both checksums.
-	d := binaryStateDecoder{reader: bytes.NewReader(encoded[:len(encoded)-sha256.Size])}
+	d := binaryStateDecoder{reader: bytes.NewBuffer(encoded[:len(encoded)-sha256.Size])}
 	headerSize := len(servicesStateMagic) + 12
 	d.bytes(headerSize)
 	var migrated bytes.Buffer

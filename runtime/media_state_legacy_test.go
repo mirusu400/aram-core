@@ -66,7 +66,7 @@ func TestServicesLegacyMediaStateLoads(t *testing.T) {
 
 func replaceServiceComponentForTest(t *testing.T, encoded []byte, component string, payload []byte, version uint32) []byte {
 	t.Helper()
-	d := binaryStateDecoder{reader: bytes.NewReader(encoded[:len(encoded)-sha256.Size])}
+	d := binaryStateDecoder{reader: bytes.NewBuffer(encoded[:len(encoded)-sha256.Size])}
 	headerSize := len(servicesStateMagic) + 12
 	d.bytes(headerSize)
 	var output bytes.Buffer

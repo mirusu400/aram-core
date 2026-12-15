@@ -19,12 +19,19 @@ const (
 // sorted by scalar key, and all multi-byte values use little endian.
 // Host-width integers are intentionally unsupported.
 func encodeStateValue(value any) ([]byte, error) {
-	encoder := typedStateEncoder{}
-	encoder.value(reflect.ValueOf(value), 0)
-	if encoder.err != nil {
-		return nil, encoder.err
+	var encoder typedStateEncoder
+	return encoder.appendValue(value)
+}
+
+// appendValue writes directly into the surrounding container. The returned
+// view can be hashed until the next write to the encoder.
+func (e *typedStateEncoder) appendValue(value any) ([]byte, error) {
+	start := e.output.Len()
+	e.value(reflect.ValueOf(value), 0)
+	if e.err != nil {
+		return nil, e.err
 	}
-	return encoder.output.Bytes(), nil
+	return e.output.Bytes()[start:], nil
 }
 
 // MarshalStateComponent exposes the shared fixed-width codec to adapter-owned
@@ -49,7 +56,7 @@ func decodeStateValue(data []byte, target any) error {
 	if !value.IsValid() || value.Kind() != reflect.Pointer || value.IsNil() {
 		return fmt.Errorf("%w: state decode target is not a pointer", ErrInvalidArgument)
 	}
-	decoder := binaryStateDecoder{reader: bytes.NewReader(data)}
+	decoder := binaryStateDecoder{reader: bytes.NewBuffer(data)}
 	decodeTypedStateValue(&decoder, value.Elem(), 0)
 	if decoder.err != nil {
 		return decoder.err
@@ -286,7 +293,8 @@ func decodeTypedStateValue(
 				setStateDecoderError(decoder, "byte slice exceeds remaining payload")
 				return
 			}
-			data := decoder.bytes(int(count))
+			// Decoded slices can outlive the envelope and must own their bytes.
+			data := bytes.Clone(decoder.bytes(int(count)))
 			decoded := reflect.ValueOf(data)
 			if decoded.Type() != value.Type() {
 				decoded = decoded.Convert(value.Type())

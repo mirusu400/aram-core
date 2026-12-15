@@ -187,6 +187,9 @@ func (m *gnex32Machine) Load(context.Context, machinecore.Source) error {
 	return fmt.Errorf("load from %s: %w", m.State(), ErrInvalidState)
 }
 
+// FrameQuantum reports the GNEX32 timer interval.
+func (*gnex32Machine) FrameQuantum() time.Duration { return gnex32.FrameDuration }
+
 // GuestTime reports the guest clock used for input scheduling.
 func (m *gnex32Machine) GuestTime() time.Duration {
 	m.mu.Lock()

@@ -1689,3 +1689,72 @@ func TestInterpreterBackendModeSelection(t *testing.T) {
 		t.Fatal("unknown CPU backend mode was accepted")
 	}
 }
+
+type snapshotGate struct{ h *system.CPUHaltLine }
+
+func (*snapshotGate) Reset() error                                  { return nil }
+func (*snapshotGate) Read(_ uint32, _ system.Width) (uint32, error) { return 0, nil }
+func (g *snapshotGate) Write(_ uint32, _ system.Width, v uint32) error {
+	if v == 1 {
+		g.h.Request()
+	}
+	return nil
+}
+func (*snapshotGate) SaveState() ([]byte, error) { return []byte{1}, nil }
+func (*snapshotGate) LoadState(_ []byte) error   { return nil }
+
+func TestSnapshotPreservesCPUHaltUntilIRQ(t *testing.T) {
+	b := interpreter.New()
+	h := system.NewCPUHaltLine(&interruptCascadeProbe{}, b.Stop)
+	bus := system.NewBus()
+	check(t, bus.MapRAM("main", 0x1000, 0x1000))
+	check(t, bus.MapMMIO("clock", 0x80000000, 0x1000, &snapshotGate{h}))
+	check(t, b.AttachSystemBus(bus))
+	// Gate the processor, then increment r2 in a loop once the IRQ arrives.
+	code := []byte{0x00, 0x00, 0x81, 0xe5, 1, 0x20, 0x82, 0xe2, 0xfd, 0xff, 0xff, 0xea}
+	check(t, b.WriteMemory(0x1000, code))
+	check(t, b.WriteRegister(cpu.RegisterR0, 1))
+	check(t, b.WriteRegister(cpu.RegisterR1, 0x80000000))
+	runner, err := system.NewClockedRunner(b, b, 64)
+	check(t, err)
+	runner.SetCPUHalt(h)
+	flash, err := system.NewErasedCOWFlash(4096, 256, "synthetic")
+	check(t, err)
+	m := &Machine{
+		backend: b, bus: bus, runner: runner, flash: flash,
+		identity: Identity{CPU: b.Identity(), FirmwareBuildID: "synthetic", BoardID: "test", PlatformID: "synthetic"},
+		pc:       0x1000, mode: cpu.ModeARM,
+	}
+	defer m.Close()
+	run := func() uint32 {
+		t.Helper()
+		r := m.Run(t.Context(), 64)
+		if r.Err != nil || r.Instructions != 64 {
+			t.Fatal(r)
+		}
+		v, err := b.ReadRegister(cpu.RegisterR2)
+		check(t, err)
+		return v
+	}
+	if run() != 0 {
+		t.Fatal("executed past the clock gate")
+	}
+	s, err := m.SaveSnapshot()
+	check(t, err)
+	check(t, b.WriteMemory(0x1000, make([]byte, len(code))))
+	runner.RestartCPUClock()
+	check(t, m.LoadSnapshot(s))
+	clear(s.Bus)
+	got := make([]byte, len(code))
+	check(t, b.ReadMemory(0x1000, got))
+	if !bytes.Equal(got, code) {
+		t.Fatal("RAM aliases the snapshot buffer")
+	}
+	if run() != 0 || !runner.CPUClockHalted() {
+		t.Fatal("restored CPU ran before an interrupt")
+	}
+	check(t, h.SetInterruptLine(cpu.InterruptIRQ, true))
+	if run() == 0 || runner.CPUClockHalted() {
+		t.Fatal("interrupt did not restart the processor")
+	}
+}

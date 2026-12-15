@@ -4,11 +4,13 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/binary"
 	"errors"
 	"github.com/mirusu400/aram-core/application/internal/skvmhost"
 	"image"
 	"image/png"
+	"strings"
 	"testing"
 	"time"
 
@@ -369,4 +371,39 @@ func syntheticSKVMLifecycleClass(t *testing.T) []byte {
 	method(10, 11, 2)
 	u2(0)
 	return output.Bytes()
+}
+
+func TestSKVMMachineRejectsMissingMIDletBeforeCommit(t *testing.T) {
+	data := syntheticSKVMPackage(t)
+	created, err := NewFactory().Create(t.Context(), machinecore.Source{
+		Name: "game.zip", ReaderAt: bytes.NewReader(data), Size: int64(len(data)),
+	})
+	check(t, err)
+	defer created.Close()
+	m := created.(*skvmhost.Machine)
+	check(t, m.Start(t.Context()))
+	var slot bytes.Buffer
+	check(t, m.SaveState(&slot))
+	// Leave the inner VM valid, but point its host envelope at a missing object.
+	corrupt := bytes.Clone(slot.Bytes())
+	const classOffset = len("ARAMSKM\x00") + 4 + 4 + sha256.Size
+	midletOffset := classOffset + 4 + int(binary.LittleEndian.Uint32(corrupt[classOffset:]))
+	binary.LittleEndian.PutUint32(corrupt[midletOffset:], ^uint32(0))
+	digest := sha256.Sum256(corrupt[:len(corrupt)-sha256.Size])
+	copy(corrupt[len(corrupt)-sha256.Size:], digest[:])
+	check(t, m.StepFrame(t.Context()))
+	var before, after bytes.Buffer
+	check(t, m.SaveState(&before))
+	if err := m.LoadState(bytes.NewBuffer(corrupt)); err == nil || !strings.Contains(err.Error(), "MIDlet reference is missing") {
+		t.Fatalf("invalid MIDlet: %v", err)
+	}
+	check(t, m.SaveState(&after))
+	if !bytes.Equal(before.Bytes(), after.Bytes()) {
+		t.Fatal("rejected envelope changed the running machine")
+	}
+	check(t, m.LoadState(&slot))
+	if slot.Len() != 0 {
+		t.Fatal("state bytes were not consumed")
+	}
+	check(t, m.StepFrame(t.Context()))
 }

@@ -25,14 +25,8 @@ const (
 var ErrGNEX32NetworkStateActive = errors.New("application: GNEX32 live network state is not serializable")
 
 type parsedGNEX32MachineState struct {
-	state                  machinecore.State
-	audioGeneration        uint64
-	audioGenerationPending bool
-	audioEpochGuestNS      int64
-	audioCursorSample      uint64
-	audioCursorValid       bool
-	mediaOutputRevision    uint64
-	runtime                []byte
+	state   machinecore.State
+	runtime []byte
 }
 
 func (m *gnex32Machine) SaveState(output io.Writer) error {
@@ -96,7 +90,7 @@ func (m *gnex32Machine) LoadState(input io.Reader) error {
 	if m.state == machinecore.StateEmpty {
 		return fmt.Errorf("load GNEX32 state from %s: %w", m.state, ErrInvalidState)
 	}
-	data, err := io.ReadAll(io.LimitReader(input, int64(maxGNEX32MachineStateBytes)+1))
+	data, err := guest.ReadBoundedState(input, int64(maxGNEX32MachineStateBytes)+1)
 	if err != nil {
 		return fmt.Errorf("read GNEX32 state: %w", err)
 	}
@@ -125,16 +119,11 @@ func (m *gnex32Machine) LoadState(input io.Reader) error {
 	// graph lets it be reclaimed without mutating live state before validation.
 	m.runtime = candidate
 	m.state = parsed.state
-	m.audioGeneration = parsed.audioGeneration
-	m.audioGenerationPending = parsed.audioGenerationPending
-	m.audioEpochGuestNS = parsed.audioEpochGuestNS
-	m.audioCursorSample = parsed.audioCursorSample
-	m.audioCursorValid = parsed.audioCursorValid
 	m.mediaOutputRevision = candidate.AudioOutputRevision()
 	m.presentation = framePresentationCache{}
 	m.presentationCount = 0
-	// Host buffers may still contain samples from the pre-load timeline. Publish
-	// a generation after the saved one while preserving the restored guest time.
+	// Generation belongs to the host. Loading the same state twice must
+	// invalidate buffered samples twice, even when guest time is identical.
 	m.nextGNEX32AudioGenerationLocked(candidate.AudioTime())
 	return nil
 }
@@ -157,17 +146,17 @@ func (m *gnex32Machine) parseGNEX32MachineState(data []byte) (parsedGNEX32Machin
 	if version := decoder.u32(); version != gnex32MachineStateVersion {
 		return parsedGNEX32MachineState{}, decoder.fail(fmt.Sprintf("unsupported version %d", version))
 	}
-	parsed := parsedGNEX32MachineState{
-		state:                  machinecore.State(decoder.u8()),
-		audioGenerationPending: decoder.boolean(),
-		audioCursorValid:       decoder.boolean(),
-	}
+	parsed := parsedGNEX32MachineState{state: machinecore.State(decoder.u8())}
+	// Validate the legacy host cursor fields for wire compatibility. A load
+	// always starts a new presentation timeline at the restored guest clock.
+	decoder.boolean() // generation pending
+	decoder.boolean() // cursor valid
 	decoder.reserved(1)
 	sourceDigest := decoder.bytes(sha256.Size)
-	parsed.audioGeneration = decoder.u64()
-	parsed.audioEpochGuestNS = int64(decoder.u64())
-	parsed.audioCursorSample = decoder.u64()
-	parsed.mediaOutputRevision = decoder.u64()
+	generation := decoder.u64()
+	epoch := int64(decoder.u64())
+	decoder.u64() // sample cursor
+	decoder.u64() // media revision
 	runtimeSize := decoder.u64()
 	if decoder.err != nil {
 		return parsedGNEX32MachineState{}, decoder.err
@@ -181,7 +170,7 @@ func (m *gnex32Machine) parseGNEX32MachineState(data []byte) (parsedGNEX32Machin
 	default:
 		return parsedGNEX32MachineState{}, decoder.fail("invalid machine lifecycle")
 	}
-	if parsed.audioGeneration == 0 || parsed.audioEpochGuestNS < 0 ||
+	if generation == 0 || epoch < 0 ||
 		runtimeSize > gnex32.MaxRuntimeStateBytes || runtimeSize > uint64(decoder.reader.Len()) {
 		return parsedGNEX32MachineState{}, decoder.fail("invalid audio or runtime state")
 	}

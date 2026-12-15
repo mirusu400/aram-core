@@ -3,6 +3,7 @@ package gvm
 import (
 	"bytes"
 	"errors"
+	"reflect"
 	"testing"
 )
 
@@ -63,5 +64,37 @@ func TestVolatileStatePreservesGrowingRestoreBacking(t *testing.T) {
 	}
 	if got := restored.Stack(); len(got) != 2 || got[0] != 0x1111 || got[1] != 0x2222 {
 		t.Fatalf("restored growing stack = %x", got)
+	}
+}
+
+func TestVolatileStateAfterPopIsIndependentOfRestore(t *testing.T) {
+	// Save between a push and a pop. Without a saved top, the popped
+	// word can never be read again, even by a growing 0c.
+	code := []byte{0x05, 3, 0x96, 0xff}
+	direct, resumed := New(code), New(code)
+	if err := direct.Step(); err != nil {
+		t.Fatal(err)
+	}
+	slot, err := direct.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resumed.Restore(slot); err != nil {
+		t.Fatal(err)
+	}
+	finish := func(v *VM) State {
+		t.Helper()
+		if err := v.Run(2); err != nil {
+			t.Fatal(err)
+		}
+		state, err := v.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return state
+	}
+	want, got := finish(direct), finish(resumed)
+	if !reflect.DeepEqual(want, got) {
+		t.Fatalf("stack backing after pop: direct %v, resumed %v", want.StackBacking, got.StackBacking)
 	}
 }

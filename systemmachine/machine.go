@@ -365,6 +365,7 @@ type Snapshot struct {
 	SecondaryFlash  []byte
 	OneNANDSpare    []byte
 	Instructions    uint64
+	CPUClockHalted  bool // false for snapshots saved before the clock gate was recorded
 }
 
 // Position reports the next guest instruction and cumulative work since the
@@ -4689,11 +4690,12 @@ func (m *Machine) SaveSnapshot() (Snapshot, error) {
 		PlatformID:      m.identity.PlatformID,
 		CPUIdentity:     m.identity.CPU,
 		CPU:             append([]byte(nil), cpuState...),
-		Bus:             append([]byte(nil), busState...),
+		Bus:             busState,
 		Flash:           append([]byte(nil), flashState...),
 		SecondaryFlash:  append([]byte(nil), secondaryFlashState...),
 		OneNANDSpare:    append([]byte(nil), oneNANDSpareState...),
 		Instructions:    m.instructions,
+		CPUClockHalted:  m.runner.CPUClockHalted(),
 	}, nil
 }
 
@@ -4792,7 +4794,7 @@ func (m *Machine) LoadSnapshot(snapshot Snapshot) error {
 	if m.dspAudio != nil {
 		m.dspAudio.Restart(snapshot.Instructions)
 	}
-	m.runner.RestartCPUClock()
+	m.runner.RestoreCPUClock(snapshot.CPUClockHalted)
 	m.bootBoundaryLeft = 0
 	if snapshot.Instructions < m.bootBoundary.instructions {
 		m.bootBoundaryLeft = m.bootBoundary.instructions - snapshot.Instructions

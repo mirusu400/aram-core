@@ -11,7 +11,6 @@ import (
 	wipirt "github.com/mirusu400/aram-core/application/internal/wipi"
 	"io"
 	"math"
-	"os"
 	"time"
 
 	"github.com/mirusu400/aram-core/application/internal/guest"
@@ -169,7 +168,7 @@ func (m *Machine) LoadState(input io.Reader) error {
 	}
 	overhead := uint64(len(m.frame.Pix)) + stateOverheadLimit + shared.MaxServicesStateBytes
 	maximum := min(m.memoryLimit, uint64(math.MaxInt64-1)-overhead) + overhead
-	data, err := readApplicationState(input, int64(maximum)+1)
+	data, err := guest.ReadBoundedState(input, int64(maximum)+1)
 	if err != nil {
 		return fmt.Errorf("read state: %w", err)
 	}
@@ -246,35 +245,6 @@ func (m *Machine) LoadState(input io.Reader) error {
 	m.restoreAudioEpochLocked()
 	m.requestIDs.nextSession()
 	return nil
-}
-
-// readApplicationState sizes the read buffer once for ordinary save files
-// and memory slots. The size is only a hint: the reader may still be a stream,
-// start at a nonzero offset, or change size. Always enforce the caller's limit
-// (including the extra byte used to detect an oversized save).
-func readApplicationState(input io.Reader, limit int64) ([]byte, error) {
-	var size int64
-	switch r := input.(type) {
-	case *bytes.Buffer:
-		// parseState owns all decoded fields and never writes into this slice.
-		return r.Next(int(min(int64(r.Len()), limit))), nil
-	case *bytes.Reader:
-		size = int64(r.Len())
-	case *os.File:
-		if info, err := r.Stat(); err == nil && info.Mode().IsRegular() {
-			if pos, err := r.Seek(0, io.SeekCurrent); err == nil {
-				size = info.Size() - pos
-			}
-		}
-	}
-	bounded := io.LimitReader(input, limit)
-	if size <= 0 || size > limit || size > math.MaxInt-bytes.MinRead {
-		return io.ReadAll(bounded)
-	}
-	// ReadFrom reserves MinRead bytes even for its final EOF check.
-	buf := bytes.NewBuffer(make([]byte, 0, int(size)+bytes.MinRead))
-	_, err := buf.ReadFrom(bounded)
-	return buf.Bytes(), err
 }
 
 type parsedState struct {

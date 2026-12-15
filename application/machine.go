@@ -400,6 +400,9 @@ func (m *Machine) State() machinecore.State {
 
 func (m *Machine) Start(ctx context.Context) error {
 	return m.execute(func() error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		m.noteWidenedStart()
 		return m.recoverWidenedFault(ctx, m.start(ctx))
 	})

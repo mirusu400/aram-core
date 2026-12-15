@@ -312,9 +312,12 @@ The qualified GVM operational profile uses the same outer safety properties for
 its own schema: version, checksum, size bound, and exact source SHA-256. It
 captures program/RAM aliases, operand and return stacks (including the private
 `0b`/`0c` backing), media/text state, timers, display buffers and published
-frame, RNG, clock, decoded audio, and the presentation generation. Loading constructs
-and validates a complete candidate before replacing the live machine and emits
-a new audio generation so a frontend discards pre-restore samples.
+frame, RNG, clock, and decoded audio. The loader accepts versions 1 through 4.
+The writer keeps version 2 for ordinary saves and version 3 for future key
+presses. Version 4 also preserves interrupted dispatches, the remaining frame
+time, and pending handset requests. Loading validates a complete candidate
+before replacing the live machine. Each restore issues a fresh host audio
+generation and fresh request IDs, including repeated loads of the same save.
 
 Restart persistence is distinct from a volatile save state. GNEX32 exports its
 16-word UserNV area; GVM versions 1/2 export their fixed persistent byte record.

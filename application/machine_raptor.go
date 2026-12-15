@@ -299,7 +299,7 @@ func (m *Machine) stepRaptorCallbackTask(
 	)
 	for range callbackLimit {
 		m.mu.Lock()
-		if m.raptor == nil || len(m.raptor.CallbackTasks) == 0 {
+		if m.execution.target != machinecore.StateEmpty || m.raptor == nil || len(m.raptor.CallbackTasks) == 0 {
 			m.mu.Unlock()
 			break
 		}
@@ -458,7 +458,7 @@ func (m *Machine) runRaptorCallbackTask(
 		if returnedErr != nil && result.Reason == cpu.StopFault {
 			return // Preserve the failed callback's CPU state for crash reports.
 		}
-		if restoreErr := outer.Restore(m.cpu); restoreErr != nil && returnedErr == nil {
+		if restoreErr := outer.Restore(m.cpu); restoreErr != nil {
 			result = cpu.Result{Reason: cpu.StopFault, Err: restoreErr}
 			completed = false
 			returnedErr = restoreErr
@@ -518,7 +518,10 @@ func (m *Machine) runRaptorCallbackTask(
 	m.raptor.SetCallbackTaskActive(false)
 	safepointYielded = m.raptor.TakeJavaSafepointYield()
 	m.resumeRaptorInvalidDraw(&result)
-	if result.Err != nil {
+	// An interruption, like a budget yield, must save the callback registers
+	// before the deferred restore returns control to the enclosing guest.
+	interrupted := interruptedSlice(result.Reason, result.Err)
+	if result.Err != nil && !interrupted {
 		fault := fmt.Sprintf("execute Raptor Clet at 0x%08x: %v", result.PC, result.Err)
 		if m.raptor.AbsorbUncaughtJavaException(task.Callback, result.Err, fault) {
 			// The key event is over, as if keyNotify had returned. The
@@ -537,7 +540,7 @@ func (m *Machine) runRaptorCallbackTask(
 		result.PC-2 == guest.ReturnSentinel {
 		return result, true, safepointYielded, nil
 	}
-	if result.Reason != cpu.StopBudget {
+	if result.Reason != cpu.StopBudget && !interrupted {
 		err := fmt.Errorf(
 			"Raptor callback 0x%08x stopped before returning (stop %d at 0x%08x)",
 			task.Callback.Procedure,
@@ -554,7 +557,7 @@ func (m *Machine) runRaptorCallbackTask(
 		result.Err = err
 		return result, false, safepointYielded, err
 	}
-	return result, false, safepointYielded, nil
+	return result, false, safepointYielded, result.Err
 }
 
 // resumeRaptorInvalidDraw treats a verified title's absent sprite entry as a
@@ -607,7 +610,7 @@ func (m *Machine) resumeRaptorInvalidDraw(result *cpu.Result) {
 func (m *Machine) stepRaptorJavaAfterSafepoint(ctx context.Context) error {
 	m.mu.Lock()
 	runtime := m.raptor
-	if runtime == nil || runtime.Java == nil {
+	if m.execution.target != machinecore.StateEmpty || runtime == nil || runtime.Java == nil {
 		m.mu.Unlock()
 		return nil
 	}
@@ -637,11 +640,14 @@ func (m *Machine) finishRaptorCall(
 ) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	initializing := m.execution.initializing
 	m.execution.initializing = false
 	m.lastResult = result
 	switch {
 	case result.Reason == cpu.StopRequested && m.requestedStopLocked(err):
 		m.state = machinecore.StateStopped
+	case !initializing && interruptedSlice(result.Reason, err):
+		m.state = machinecore.StatePaused
 	case err != nil:
 		m.state = machinecore.StateFaulted
 	case result.Reason == cpu.StopExited:
@@ -687,7 +693,7 @@ func (m *Machine) stepRaptorJavaTask(ctx context.Context) (result cpu.Result, ra
 		if returnedErr != nil && result.Reason == cpu.StopFault {
 			return // Preserve the failed thread's CPU state for crash reports.
 		}
-		if restoreErr := outer.Restore(m.cpu); restoreErr != nil && returnedErr == nil {
+		if restoreErr := outer.Restore(m.cpu); restoreErr != nil {
 			result = cpu.Result{Reason: cpu.StopFault, Err: restoreErr}
 			returnedErr = restoreErr
 		}
@@ -735,7 +741,7 @@ func (m *Machine) stepRaptorJavaTask(ctx context.Context) (result cpu.Result, ra
 		raptorrt.JavaTaskInstructionBudget,
 		true,
 	)
-	if result.Err != nil {
+	if result.Err != nil && !interruptedSlice(result.Reason, result.Err) {
 		registers := make([]uint32, cpu.RegisterR12+1)
 		for register := range registers {
 			registers[register], _ = m.cpu.ReadRegister(uint32(register))
@@ -762,7 +768,7 @@ func (m *Machine) stepRaptorJavaTask(ctx context.Context) (result cpu.Result, ra
 		result.Err = err
 		return result, true, err
 	}
-	return result, true, nil
+	return result, true, result.Err
 }
 
 func (m *Machine) startRaptorJava(ctx context.Context) error {

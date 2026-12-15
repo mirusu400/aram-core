@@ -119,6 +119,13 @@ virtual frame duration, and whole-command timeout:
 --timeout 2m
 ```
 
+By default the debugger follows the machine's guest clock for elapsed time
+and key timestamps. It uses the machine's frame duration when available and
+falls back to 16 ms. A nonzero `--frame-duration` sets a fixed debugger
+step. During execution, `frame` counts completed steps. After a load, it is
+derived from saved guest time and the frame duration, so it is an estimate
+for runtimes with variable-length steps.
+
 ## Planned GDB integration
 
 A native ARM/Thumb GDB remote stub is planned but not implemented yet. The

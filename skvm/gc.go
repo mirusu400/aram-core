@@ -285,7 +285,7 @@ func (vm *VM) collectGarbageWithRoots(extraRoots []uint32) error {
 				return fmt.Errorf("collect SKVM media %d: %w", reference, err)
 			}
 			if err == nil && info.State != shared.ClipStopped {
-				if err := vm.services.Media.Stop(vm.serviceOwner, state.clip); releaseFailed(err) {
+				if err := vm.services.Media.StopForRelease(vm.serviceOwner, state.clip); releaseFailed(err) {
 					return fmt.Errorf("collect SKVM media %d: %w", reference, err)
 				}
 			}

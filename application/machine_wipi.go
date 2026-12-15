@@ -538,9 +538,7 @@ func (m *Machine) pumpWIPICallbacks(
 	defer m.mu.Unlock()
 	if callbackErr != nil {
 		m.lastResult = callbackResult
-		if callbackResult.Reason == cpu.StopRequested && (errors.Is(callbackErr, cpu.ErrStopped) ||
-			errors.Is(callbackErr, context.Canceled) ||
-			errors.Is(callbackErr, context.DeadlineExceeded)) {
+		if interruptedSlice(callbackResult.Reason, callbackErr) {
 			// The interrupted CPU context has been restored. Report cancellation
 			// to this caller without poisoning subsequent saves of the paused guest.
 			m.lastResult.Err = nil

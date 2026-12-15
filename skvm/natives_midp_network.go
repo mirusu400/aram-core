@@ -709,8 +709,9 @@ func (vm *VM) installMIDPNetworkStaticFields() {
 	for name, value := range map[string]int32{"DELAY": 0, "LINGER": 1, "KEEPALIVE": 2, "RCVBUF": 3, "SNDBUF": 4} {
 		vm.RegisterStaticField("javax/microedition/io/SocketConnection", name, "B", IntValue(value))
 	}
-	for name, value := range map[string]string{"HEAD": "HEAD", "GET": "GET", "POST": "POST"} {
-		vm.RegisterStaticField("javax/microedition/io/HttpConnection", name, "Ljava/lang/String;", ReferenceValue(vm.NewString(value)))
+	// The order of NewString calls determines the object IDs in save states.
+	for _, name := range []string{"HEAD", "GET", "POST"} {
+		vm.RegisterStaticField("javax/microedition/io/HttpConnection", name, "Ljava/lang/String;", ReferenceValue(vm.NewString(name)))
 	}
 	for name, value := range map[string]int32{
 		"HTTP_OK": 200, "HTTP_CREATED": 201, "HTTP_ACCEPTED": 202, "HTTP_NOT_AUTHORITATIVE": 203,

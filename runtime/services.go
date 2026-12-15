@@ -430,6 +430,10 @@ func (s *Services) restoreAdvance(
 }
 
 func (s *Services) Snapshot() ServicesState {
+	return s.snapshot(copyPackageData)
+}
+
+func (s *Services) snapshot(mode packageDataMode) ServicesState {
 	return ServicesState{
 		Schema:      ServicesSchemaVersion,
 		Config:      cloneConfig(s.Config),
@@ -441,7 +445,7 @@ func (s *Services) Snapshot() ServicesState {
 		Timers:      s.Timers.Snapshot(),
 		Graphics:    s.Graphics.Snapshot(),
 		Assets:      s.Assets.Snapshot(),
-		Storage:     s.Storage.Snapshot(),
+		Storage:     s.Storage.snapshotOf(nil, mode),
 		Media:       s.Media.Snapshot(),
 		Device:      s.Device.Snapshot(),
 		Network:     s.Network.Snapshot(),
@@ -459,13 +463,26 @@ func cloneConfig(config Config) Config {
 // Restore validates the complete component graph on an isolated candidate
 // before mutating any live service.
 func (s *Services) Restore(state ServicesState) error {
+	return s.restore(state, copyPackageData, nil)
+}
+
+func (s *Services) restore(state ServicesState, mode packageDataMode, check func(*Services) error) error {
 	if s == nil {
 		return fmt.Errorf("%w: services are nil", ErrInvalidArgument)
 	}
 	preserveStoppedLoops := s.Media != nil && s.Media.StoppedLoopPreservation()
-	candidate, err := servicesFromStateWithMediaPolicy(state, preserveStoppedLoops)
+	candidate, err := servicesFromState(state, preserveStoppedLoops, mode)
 	if err != nil {
 		return err
+	}
+	// Restoring invalidates host PCM even if the same snapshot is loaded twice.
+	if s.Media != nil {
+		candidate.Media.outputRevision = s.Media.outputRevision + 1
+	}
+	if check != nil {
+		if err := check(candidate); err != nil {
+			return err
+		}
 	}
 	trace := s.Trace
 	if trace == nil {
@@ -514,11 +531,12 @@ func (s *Services) Restore(state ServicesState) error {
 	return nil
 }
 
-func servicesFromState(state ServicesState) (*Services, error) {
-	return servicesFromStateWithMediaPolicy(state, false)
+func validateServicesState(state ServicesState) error {
+	_, err := servicesFromState(state, false, reusePackageData)
+	return err
 }
 
-func servicesFromStateWithMediaPolicy(state ServicesState, preserveStoppedLoops bool) (*Services, error) {
+func servicesFromState(state ServicesState, preserveStoppedLoops bool, mode packageDataMode) (*Services, error) {
 	if state.Schema != ServicesSchemaVersion {
 		return nil, fmt.Errorf("%w: unsupported services schema %d", ErrInvalidState, state.Schema)
 	}
@@ -586,7 +604,7 @@ func servicesFromStateWithMediaPolicy(state ServicesState, preserveStoppedLoops 
 	if err := candidate.Assets.Restore(state.Assets); err != nil {
 		return nil, err
 	}
-	if err := candidate.Storage.Restore(state.Storage); err != nil {
+	if err := candidate.Storage.restore(state.Storage, mode); err != nil {
 		return nil, err
 	}
 	if err := candidate.Media.Restore(state.Media); err != nil {
@@ -798,7 +816,8 @@ func (s *Services) QueueInput(
 	}
 	eventState := s.Events.Snapshot()
 	inputState := s.Input.Snapshot()
-	replayState := s.Replay.Snapshot()
+	var replayState replayAdvanceState
+	s.Replay.captureAdvance(&replayState)
 	if s.Replay.Mode() == ReplayPlayback {
 		if err := s.Replay.Consume(ReplayEntry{
 			AtNS: int64(at), Kind: ReplayInput, Owner: owner,
@@ -810,13 +829,13 @@ func (s *Services) QueueInput(
 	if err := s.Input.queueChange(s.Events, owner, control, pressed, at, s.Clock.Monotonic()); err != nil {
 		_ = s.Events.Restore(eventState)
 		_ = s.Input.Restore(inputState)
-		_ = s.Replay.Restore(replayState)
+		s.Replay.restoreAdvance(&replayState)
 		return err
 	}
 	if err := s.Replay.RecordInput(owner, at, control, pressed); err != nil {
 		_ = s.Events.Restore(eventState)
 		_ = s.Input.Restore(inputState)
-		_ = s.Replay.Restore(replayState)
+		s.Replay.restoreAdvance(&replayState)
 		return err
 	}
 	return nil

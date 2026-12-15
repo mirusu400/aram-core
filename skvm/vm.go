@@ -1164,19 +1164,8 @@ func (vm *VM) Advance(
 					}
 					continue
 				}
-				state, _ := object.Fields[playerStateField].Int()
-				if state == playerStarted {
-					object.Fields[playerStateField] = IntValue(playerPrefetched)
-				}
-				position := int64(0)
-				if info, infoErr := vm.services.Media.Info(vm.serviceOwner, clip.clip); infoErr == nil {
-					position = info.Position.Microseconds()
-				}
-				data := ReferenceValue(vm.newWrapper("java/lang/Long", LongValue(position)))
-				if err := vm.notifyPlayerListeners(ctx, reference, "endOfMedia", data); err != nil {
-					if err := vm.absorbUncaught("playerUpdate", err); err != nil {
-						return err
-					}
+				if err := vm.finishMIDPPlayer(ctx, reference, object, clip); err != nil {
+					return err
 				}
 				break
 			}

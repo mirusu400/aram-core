@@ -205,6 +205,23 @@ func (b *EventBus) PopReady(now time.Duration) (Event, bool) {
 	return event, true
 }
 
+// TakeAudioCompletion removes one due completion for a player that the guest
+// is accessing before the regular event pump runs. Other events stay in order.
+func (b *EventBus) TakeAudioCompletion(owner OwnerID, id ServiceID, now time.Duration) bool {
+	for index, event := range b.events {
+		if event.At > now {
+			break
+		}
+		if event.Kind == EventAudioComplete && event.Owner == owner && event.ServiceID == id {
+			copy(b.events[index:], b.events[index+1:])
+			b.events[len(b.events)-1] = Event{}
+			b.events = b.events[:len(b.events)-1]
+			return true
+		}
+	}
+	return false
+}
+
 func (b *EventBus) RemoveService(id ServiceID) int {
 	kept := b.events[:0]
 	removed := 0

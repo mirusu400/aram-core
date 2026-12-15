@@ -36,7 +36,7 @@ func (s *Storage) ExportPersistence() StoragePersistenceState {
 	// Only the persistent namespaces are copied. Snapshotting everything
 	// first copied the whole read-only package on every save-data export, to
 	// throw it away again here.
-	snapshot := s.snapshotOf(persistentNamespace)
+	snapshot := s.snapshotOf(persistentNamespace, copyPackageData)
 	state.Directories = append(state.Directories, snapshot.Directories...)
 	state.Files = append(state.Files, snapshot.Files...)
 	for _, store := range snapshot.RecordStores {

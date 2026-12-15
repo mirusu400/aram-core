@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"sort"
 	"strings"
 	"sync"
@@ -325,7 +326,7 @@ func (b *Bus) MapRAMImage(name string, address, size uint32, initial []byte) err
 	return b.mapRegion(region{
 		name: name, address: address, size: size,
 		permissions: cpu.PermissionRead | cpu.PermissionWrite | cpu.PermissionExecute,
-		kind:        regionRAM, data: data, initial: append([]byte(nil), data...),
+		kind:        regionRAM, data: data, initial: bytes.Clone(data[:len(initial)]),
 	})
 }
 
@@ -1009,7 +1010,8 @@ func (b *Bus) Reset() error {
 		mapped := &b.regions[index]
 		switch mapped.kind {
 		case regionRAM:
-			copy(mapped.data, mapped.initial)
+			n := copy(mapped.data, mapped.initial)
+			clear(mapped.data[n:])
 		case regionSparseRAM:
 			mapped.sparse.reset()
 		case regionMMIO:
@@ -1028,12 +1030,13 @@ func (b *Bus) SaveState() ([]byte, error) {
 		region *region
 		state  []byte
 	}
-	var components []component
+	components := make([]component, 0, len(b.regions))
 	for index := range b.regions {
 		mapped := &b.regions[index]
 		switch mapped.kind {
 		case regionRAM:
-			components = append(components, component{region: mapped, state: append([]byte(nil), mapped.data...)})
+			// b.mu stays held until the bytes are in the returned buffer.
+			components = append(components, component{region: mapped, state: mapped.data})
 		case regionSparseRAM:
 			state, err := mapped.sparse.saveState(mapped.size)
 			if err != nil {
@@ -1052,14 +1055,24 @@ func (b *Bus) SaveState() ([]byte, error) {
 			components = append(components, component{region: mapped, state: state})
 		}
 	}
+	// Reserve the ARBS header and all component headers, names and data
+	// up front. Even a small trailing device could otherwise recopy RAM.
+	size := uint64(12)
+	for _, entry := range components {
+		if uint64(len(entry.state)) > math.MaxUint32 || len(entry.region.name) > math.MaxUint16 {
+			return nil, fmt.Errorf("state component %q is too large", entry.region.name)
+		}
+		size += 16 + uint64(len(entry.region.name)) + uint64(len(entry.state))
+		if size > math.MaxInt {
+			return nil, fmt.Errorf("bus state is too large")
+		}
+	}
 	var output bytes.Buffer
+	output.Grow(int(size))
 	output.WriteString("ARBS")
 	_ = binary.Write(&output, binary.LittleEndian, uint32(1))
 	_ = binary.Write(&output, binary.LittleEndian, uint32(len(components)))
 	for _, component := range components {
-		if uint64(len(component.state)) > uint64(^uint32(0)) {
-			return nil, fmt.Errorf("state component %q is too large", component.region.name)
-		}
 		_ = binary.Write(&output, binary.LittleEndian, uint16(len(component.region.name)))
 		output.WriteString(component.region.name)
 		output.WriteByte(byte(component.region.kind))

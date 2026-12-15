@@ -1,6 +1,7 @@
 package application
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -9,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	raptorrt "github.com/mirusu400/aram-core/application/internal/raptor"
 	machinecore "github.com/mirusu400/aram-core/core"
 	"github.com/mirusu400/aram-core/cpu"
 	shared "github.com/mirusu400/aram-core/runtime"
@@ -180,4 +182,85 @@ func holdInitializer(t *testing.T, m *Machine) (*heldRunBackend, func(), <-chan 
 		t.Fatal("initializer did not start")
 	}
 	return b, release, result
+}
+
+func TestCanceledStartPreservesReadyMachine(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		newMachine func(*testing.T) *Machine
+	}{{"Clet", newSyntheticClet}, {"KTF", newSyntheticKTFMachine}, {"EADS", newSyntheticMachine}} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := tc.newMachine(t)
+			ctx, cancel := context.WithCancel(t.Context())
+			cancel()
+			if err := m.Start(ctx); !errors.Is(err, context.Canceled) || m.State() != machinecore.StateReady {
+				t.Fatalf("canceled start: err=%v state=%v", err, m.State())
+			}
+			check(t, m.Start(t.Context()))
+		})
+	}
+}
+
+// Interrupt at a known guest instruction, independently of host scheduling.
+type interruptedRunBackend struct {
+	cpu.Backend
+	interrupt func() error
+}
+
+func (b *interruptedRunBackend) Run(ctx context.Context, pc uint32, mode cpu.Mode, budget uint64) cpu.Result {
+	result := b.Backend.Run(ctx, pc, mode, min(budget, 1))
+	if result.Reason == cpu.StopBudget {
+		result.Reason = cpu.StopRequested
+		result.Err = b.interrupt()
+	}
+	return result
+}
+
+func TestInterruptedSliceRemainsSaveable(t *testing.T) {
+	for _, stop := range []error{context.Canceled, context.DeadlineExceeded} {
+		m := newSyntheticMachine(t)
+		b := m.cpu
+		m.cpu = &interruptedRunBackend{b, func() error { return stop }}
+		err := m.StepFrame(t.Context())
+		m.cpu = b
+		if !errors.Is(err, stop) || m.State() != machinecore.StatePaused || m.LastResult().Reason != cpu.StopRequested {
+			t.Fatalf("interrupted slice: state=%v result=%+v err=%v", m.State(), m.LastResult(), err)
+		}
+		var slot bytes.Buffer
+		check(t, m.SaveState(&slot))
+		check(t, m.LoadState(&slot))
+		check(t, m.Resume())
+	}
+}
+
+func TestRaptorPauseSavesInterruptedPaint(t *testing.T) {
+	m := newSyntheticMachine(t)
+	const paint = 0x04000000
+	check(t, m.cpu.Map(paint, 0x1000, cpu.PermissionRead|cpu.PermissionWrite|cpu.PermissionExecute))
+	check(t, m.cpu.WriteMemory(paint, []byte{
+		0x01, 0x30, // adds r0,#1
+		0x70, 0x47, // bx lr
+	}))
+	m.raptor = &raptorrt.Runtime{CPU: m.cpu, Public: m.wipi, Started: true, Clet: raptorrt.Clet{Paint: paint | 1}}
+	backend := m.cpu
+	m.cpu = &interruptedRunBackend{backend, func() error {
+		check(t, m.Pause())
+		return cpu.ErrStopped
+	}}
+	err := m.StepFrame(t.Context())
+	m.cpu = backend
+	check(t, err)
+	if m.State() != machinecore.StatePaused || len(m.raptor.CallbackTasks) != 1 || !m.raptor.CallbackTasks[0].HasContext() {
+		t.Fatalf("interrupted paint: state=%s tasks=%v", m.State(), m.raptor.CallbackTasks)
+	}
+	var slot bytes.Buffer
+	check(t, m.SaveState(&slot))
+	check(t, m.LoadState(&slot))
+	// The single remaining instruction must return from the callback.
+	m.frameRunBudget = 2
+	m.raptorFrameRunBudget = 2
+	check(t, m.Resume())
+	if len(m.raptor.CallbackTasks) != 0 {
+		t.Fatal("paint restarted instead of resuming at the saved PC")
+	}
 }

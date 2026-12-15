@@ -408,3 +408,50 @@ func TestSessionRestoresInputTimelineFromMachine(t *testing.T) {
 		t.Fatalf("input timestamp = %v", got)
 	}
 }
+
+type variableClockMachine struct{ *fakeMachine }
+
+func (variableClockMachine) FrameQuantum() time.Duration { return time.Second / 60 }
+func (m variableClockMachine) GuestTime() time.Duration {
+	return time.Duration(m.steps)*m.FrameQuantum() + 7*time.Millisecond
+}
+
+func TestSessionUsesGuestClockUnlessOverridden(t *testing.T) {
+	for _, override := range []time.Duration{0, time.Millisecond} {
+		m := variableClockMachine{newFakeMachine()}
+		s, err := New(m, Options{FrameDuration: override})
+		check(t, err)
+		check(t, s.Start(t.Context()))
+		check(t, s.Step(t.Context(), 60))
+		check(t, s.KeyDown("ok"))
+		want := m.GuestTime()
+		if override != 0 {
+			want = 60 * override
+		}
+		if status := s.Status(); status.Frame != 60 || status.ElapsedMS != want.Milliseconds() || m.inputs[0].At != want {
+			t.Fatalf("duration %v, status=%+v input=%v, want %v", override, status, m.inputs[0], want)
+		}
+		slot := filepath.Join(t.TempDir(), "slot")
+		check(t, s.SaveState(slot))
+		check(t, s.Step(t.Context(), 1))
+		check(t, s.LoadState(slot))
+		if status := s.Status(); status.Frame != 60 || status.ElapsedMS != want.Milliseconds() {
+			t.Fatalf("duration %v, restored frame=%d time=%d, want 60 and %v", override, status.Frame, status.ElapsedMS, want)
+		}
+	}
+}
+
+func TestInspectScreenRGBAHonorsStrideAndOrigin(t *testing.T) {
+	parent := image.NewRGBA(image.Rect(-17, -13, 40, 30))
+	for i := range parent.Pix {
+		parent.Pix[i] = byte(i * 31)
+	}
+	parent.SetRGBA(0, 0, color.RGBA{})
+	parent.SetRGBA(1, 1, color.RGBA{A: 255})
+	for _, r := range []*image.RGBA{parent, parent.SubImage(image.Rect(-3, -2, 17, 8)).(*image.RGBA), image.NewRGBA(image.Rectangle{})} {
+		want := InspectScreen(struct{ image.Image }{r})
+		if got := InspectScreen(r); got != want {
+			t.Fatalf("RGBA = %+v, generic = %+v", got, want)
+		}
+	}
+}

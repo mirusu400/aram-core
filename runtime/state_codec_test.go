@@ -147,3 +147,55 @@ func TestTypedStateCodecSortsMapsAndRejectsHostWidthIntegers(t *testing.T) {
 		t.Fatal("typed codec accepted a host-width integer")
 	}
 }
+
+func TestDecodedStateOwnsNestedByteSlices(t *testing.T) {
+	type state struct {
+		Payload []byte
+		Empty   []byte
+		Missing []byte
+		Nested  map[string][]byte
+	}
+	want := state{Payload: []byte("guest"), Empty: []byte{}, Nested: map[string][]byte{"slot": []byte("data")}}
+	wire, err := MarshalStateComponent(want)
+	check(t, err)
+	var got state
+	check(t, UnmarshalStateComponent(wire, &got))
+	clear(wire)
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("decoded value changed with input: %#v", got)
+	}
+}
+
+func TestServicesPackageDataIsIndependentOfSnapshotsAndWire(t *testing.T) {
+	s, err := NewServices(DefaultConfig())
+	check(t, err)
+	original := []byte("installed resource")
+	check(t, s.Storage.MountPackage(map[string][]byte{"sprite": bytes.Clone(original)}))
+	assertResource := func() {
+		t.Helper()
+		data, err := s.Storage.ReadFile(NamespacePackage, "/sprite")
+		check(t, err)
+		if !bytes.Equal(data, original) {
+			t.Fatalf("package data changed to %q", data)
+		}
+	}
+	snap := s.Snapshot()
+	clear(snap.Storage.Files[0].Data)
+	assertResource()
+	snap = s.Snapshot()
+	check(t, s.Restore(snap))
+	clear(snap.Storage.Files[0].Data)
+	assertResource()
+	wire, err := s.MarshalBinary()
+	check(t, err)
+	decoded, err := DecodeServicesState(wire)
+	check(t, err)
+	check(t, s.UnmarshalBinary(wire))
+	clear(wire)
+	assertResource()
+	if !bytes.Equal(decoded.Storage.Files[0].Data, original) {
+		t.Fatal("decoded package aliases input")
+	}
+	clear(decoded.Storage.Files[0].Data)
+	assertResource()
+}

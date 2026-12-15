@@ -114,10 +114,9 @@ func runServe(
 
 func defaultOptions() commonOptions {
 	return commonOptions{
-		runBudget:     application.DefaultRunBudget,
-		width:         240,
-		height:        320,
-		frameDuration: debugkit.DefaultFrameDuration,
+		runBudget: application.DefaultRunBudget,
+		width:     240,
+		height:    320,
 	}
 }
 
@@ -145,8 +144,8 @@ func newFlagSet(
 	flags.DurationVar(
 		&options.frameDuration,
 		"frame-duration",
-		debugkit.DefaultFrameDuration,
-		"virtual duration advanced by each frame",
+		0,
+		"override debugger time per frame (0 follows the machine clock)",
 	)
 	flags.DurationVar(
 		&options.timeout,

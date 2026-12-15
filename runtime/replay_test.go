@@ -331,3 +331,40 @@ func TestSaveRestoreContinuesWithSameFrameAndEventSequence(t *testing.T) {
 		t.Fatal("save/restore continuation changed frame or event sequence")
 	}
 }
+
+func TestQueueInputRollsBackOnReplayAndEventLimits(t *testing.T) {
+	config := DefaultConfig()
+	config.ReplayMode = ReplayRecord
+	config.Limits.Replay.MaxEntries = 1
+	config.Limits.MaxEvents = 1
+	record, err := NewServices(config)
+	check(t, err)
+	check(t, record.QueueInput(1, "fire", true, 0))
+	assertRollback := func(s *Services, control string) {
+		t.Helper()
+		events, input, replay := s.Events.Snapshot(), s.Input.Snapshot(), s.Replay.Snapshot()
+		if err := s.QueueInput(1, control, true, 0); !errors.Is(err, ErrLimitExceeded) {
+			t.Fatalf("queue %s: %v", control, err)
+		}
+		if !reflect.DeepEqual(s.Events.Snapshot(), events) || !reflect.DeepEqual(s.Input.Snapshot(), input) || !reflect.DeepEqual(s.Replay.Snapshot(), replay) {
+			t.Fatalf("failed %s transition changed event, input, or replay state", control)
+		}
+	}
+	record.Events.PopReady(0)
+	assertRollback(record, "up")
+
+	saved := record.Replay.Snapshot()
+	saved.Mode = ReplayPlayback
+	config.ReplayMode = ReplayPlayback
+	playback, err := NewServices(config)
+	check(t, err)
+	check(t, playback.Replay.Restore(saved))
+	_, err = playback.Events.Enqueue(Event{Kind: EventApplication, Owner: 1})
+	check(t, err)
+	assertRollback(playback, "fire")
+	playback.Events.PopReady(0)
+	check(t, playback.QueueInput(1, "fire", true, 0))
+	if playback.Replay.Snapshot().Cursor != 1 {
+		t.Fatal("retry did not consume the input")
+	}
+}

@@ -1,6 +1,7 @@
 package application
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -38,19 +39,27 @@ func (m *Machine) execute(run func() error) (err error) {
 	return run()
 }
 
+// Only interruptions at a resumable instruction boundary qualify. A trap or
+// failed context restore can also wrap cancellation, but is a guest fault.
+func interruptedSlice(reason cpu.StopReason, err error) bool {
+	return reason == cpu.StopRequested && (errors.Is(err, cpu.ErrStopped) ||
+		errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded))
+}
+
 func (m *Machine) finishExecution(err error) error {
 	m.mu.Lock()
 	target, done := m.execution.target, m.execution.done
 	m.execution = machineExecution{}
 	closing := m.closed
+	// Keep the stop reason and PC, and return context errors to the caller.
+	// A subsequent SaveState must not treat the interruption as a pending fault.
+	if (m.state == machinecore.StatePaused || m.state == machinecore.StateStopped) &&
+		interruptedSlice(m.lastResult.Reason, m.lastResult.Err) {
+		m.lastResult.Err = nil
+	}
 	if target != machinecore.StateEmpty && m.state != machinecore.StateFaulted {
-		// An intentional CPU interrupt is a normal boundary for the caller and
-		// for SaveState. Preserve the stop reason and instruction count.
 		if errors.Is(err, cpu.ErrStopped) {
 			err = nil
-		}
-		if m.lastResult.Reason == cpu.StopRequested && errors.Is(m.lastResult.Err, cpu.ErrStopped) {
-			m.lastResult.Err = nil
 		}
 		if !closing {
 			switch {

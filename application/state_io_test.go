@@ -99,7 +99,7 @@ func TestReadApplicationStateHonorsOffsetsAndLimits(t *testing.T) {
 		check(t, err)
 		inputs := []io.Reader{file, bytes.NewBuffer(data[6:]), bytes.NewReader(data[6:]), struct{ io.Reader }{bytes.NewReader(data[6:])}}
 		for _, input := range inputs {
-			got, err := readApplicationState(input, limit)
+			got, err := guest.ReadBoundedState(input, limit)
 			check(t, err)
 			want := data[6 : 6+min(6, limit)]
 			if !bytes.Equal(got, want) {

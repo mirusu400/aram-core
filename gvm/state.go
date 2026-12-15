@@ -43,13 +43,18 @@ func (v *VM) Snapshot() (State, error) {
 	if v == nil || v.fault != nil || v.pc < 0 || uint64(v.pc) > math.MaxUint32 {
 		return State{}, fmt.Errorf("%w: GVM is not snapshot-safe", ErrInvalidState)
 	}
-	backing := v.stackBacking
-	copy(backing[:v.depth], v.stack[:v.depth])
+	// Only a valid saved top can reveal words above the live stack.
+	// Stale words outside that range depend on when Restore last ran.
+	backing := make([]uint16, len(v.stackBacking))
+	copy(backing, v.stack[:v.depth])
+	if top := int(v.savedTop); v.savedTopValid && top >= v.depth && top < len(backing) {
+		copy(backing[v.depth:], v.stackBacking[v.depth:top+1])
+	}
 	state := State{
 		Program:       append([]byte(nil), v.code...),
 		PC:            uint32(v.pc),
 		Stack:         append([]uint16(nil), v.stack[:v.depth]...),
-		StackBacking:  append([]uint16(nil), backing[:]...),
+		StackBacking:  backing,
 		Halted:        v.halted,
 		SavedTop:      v.savedTop,
 		SavedTopValid: v.savedTopValid,

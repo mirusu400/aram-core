@@ -8,8 +8,36 @@ import (
 	"hash"
 	"io"
 	"math"
+	"os"
 	"unicode/utf8"
 )
+
+// ReadBoundedState preallocates when the remaining size is known. The limit
+// includes the caller's extra byte for detecting oversized saves. The result
+// may alias a bytes.Buffer and must be decoded before the buffer is reused.
+func ReadBoundedState(input io.Reader, limit int64) ([]byte, error) {
+	var size int64
+	switch r := input.(type) {
+	case *bytes.Buffer:
+		return r.Next(int(min(int64(r.Len()), limit))), nil
+	case *bytes.Reader:
+		size = int64(r.Len())
+	case *os.File:
+		if info, err := r.Stat(); err == nil && info.Mode().IsRegular() {
+			if pos, err := r.Seek(0, io.SeekCurrent); err == nil {
+				size = info.Size() - pos
+			}
+		}
+	}
+	bounded := io.LimitReader(input, limit)
+	if size <= 0 || size > limit || size > math.MaxInt-bytes.MinRead {
+		return io.ReadAll(bounded)
+	}
+	// ReadFrom reserves MinRead bytes even for its final EOF check.
+	buf := bytes.NewBuffer(make([]byte, 0, int(size)+bytes.MinRead))
+	_, err := buf.ReadFrom(bounded)
+	return buf.Bytes(), err
+}
 
 type StateWriter struct {
 	output io.Writer

@@ -3,10 +3,15 @@
 package system
 
 import (
-	"github.com/mirusu400/aram-core/cpu/interpreter"
 	"testing"
+
+	"github.com/mirusu400/aram-core/cpu/interpreter"
 )
 
 func TestNativeClockGateStopsBeforeSuccessor(t *testing.T) {
 	checkClockGate(t, interpreter.NewNativeJIT)
+}
+
+func TestNativeGuestWriteReplacesTranslatedCode(t *testing.T) {
+	checkGuestCodeWrite(t, interpreter.NewNativeJIT)
 }

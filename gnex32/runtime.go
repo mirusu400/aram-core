@@ -197,12 +197,15 @@ type runtimeTimer struct {
 
 var gnex32FontHeights = [...]int32{6, 8, 12, 24, 16, 32}
 
+// FrameDuration is the guest clock interval of a GNEX32 timer tick.
+const FrameDuration = time.Second / 60
+
 func NewRuntime(image gnex.GNEX32Image, profile DeviceProfile) (*Runtime, error) {
 	if err := profile.Validate(); err != nil {
 		return nil, err
 	}
 	config := shared.DefaultConfig()
-	config.FrameDuration = time.Second / 60
+	config.FrameDuration = FrameDuration
 	services, err := shared.NewServices(config)
 	if err != nil {
 		return nil, err

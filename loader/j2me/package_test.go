@@ -204,6 +204,28 @@ func TestZIPBudgetsAndCorruption(t *testing.T) {
 		t.Fatal("entry limit ignored")
 	}
 }
+func TestLargeMemberChecksSizeAndCRC(t *testing.T) {
+	payload := bytes.Repeat([]byte("0123456789abcdef"), 4096)
+	data := testZIP(t, map[string][]byte{"resource": payload})
+	budget := uint64(len(payload))
+	files, err := readZIP(data, "large.jar", &budget)
+	if err != nil || !bytes.Equal(files["resource"], payload) || budget != 0 {
+		t.Fatalf("large member length=%d budget=%d error=%v", len(files["resource"]), budget, err)
+	}
+	central := bytes.LastIndex(data, []byte("PK\x01\x02"))
+	if central < 0 {
+		t.Fatal("missing directory")
+	}
+	for _, field := range []int{16, 24} {
+		bad := bytes.Clone(data)
+		bad[central+field] ^= 1
+		budget = MaxExpandedSize
+		if _, err := readZIP(bad, "large.jar", &budget); err == nil || budget != MaxExpandedSize {
+			t.Fatalf("invalid directory field at %d: budget=%d error=%v", field, budget, err)
+		}
+	}
+}
+
 func TestUnclaimedArchives(t *testing.T) {
 	for _, data := range [][]byte{[]byte("MIDlet-1: Demo, , Game"), testZIP(t, map[string][]byte{"Game.class": testClass()}), testZIP(t, map[string][]byte{"META-INF/MANIFEST.MF": []byte("Manifest-Version: 1.0\n"), "ordinary.txt": nil})} {
 		if _, err := Inspect(data); !errors.Is(err, ErrNotPackage) {
