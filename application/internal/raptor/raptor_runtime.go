@@ -1472,7 +1472,8 @@ func raptorWIPIImportName(ordinal uint32) (string, bool) {
 		return "MC_uicCreateApplicationContext", true
 	// The 900 block is MC_UTIL in firmware-vtable order. 검은방3 calls 901
 	// on its 16-bit server port immediately before MC_netSocketConnect; this
-	// is the Htons slot (0x04), turning the stored 0x2d0c into port 0x0c2d.
+	// is the Htons slot (0x04), turning the stored port 0x2d0c into the
+	// network-order value 0x0c2d that MC_netSocketConnect expects.
 	case 900:
 		return "MC_utilHtonl", true
 	case 901:

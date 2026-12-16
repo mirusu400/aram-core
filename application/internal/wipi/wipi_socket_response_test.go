@@ -60,7 +60,8 @@ func TestWIPIFunterResponseDoesNotDuplicateCarrierGrant(t *testing.T) {
 	r := newPublicRuntime(t)
 	r.OfflineCarrierAuth = true
 	descriptor := dispatchPublicAPI(t, r, "MC_netSocket", 2, 1).Low
-	dispatchPublicAPI(t, r, "MC_netSocketConnect", descriptor, 0xd373cb11, 15102, 0, 0)
+	port := dispatchPublicAPI(t, r, "MC_utilHtons", 15102).Low // network byte order
+	dispatchPublicAPI(t, r, "MC_netSocketConnect", descriptor, 0xd373cb11, port, 0, 0)
 	buffer, err := r.Heap.Allocate(64, true)
 	check(t, err)
 	request := []byte{8, 0, 0, 0, 0xff, 0xff, 0x40, 6}

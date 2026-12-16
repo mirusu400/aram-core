@@ -144,7 +144,9 @@ func (r *Runtime) dispatchNetwork(name string) (guest.WIPIReturn, bool, error) {
 			return guest.WIPIReturn{Low: ^uint32(0)}, true, nil
 		}
 		socket.address = arg(1)
-		socket.port = uint16(arg(2))
+		// WIPI-C passes the port in network byte order, as the titles do by
+		// calling MC_utilHtons on it first (알바타이쿤2: 40250 -> 15005).
+		socket.port = reverse16(uint16(arg(2)))
 		serviceID := r.socketServices[socket.descriptor]
 		host := wipiNetworkAddress(socket.address)
 		if err := r.Services.Network.ConnectSocket(
