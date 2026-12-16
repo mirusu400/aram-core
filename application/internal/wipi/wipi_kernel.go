@@ -407,6 +407,10 @@ func (r *Runtime) getSystemProperty(keyAddress, output, size uint32) (guest.WIPI
 			// non-empty.
 			"PHONEMODEL":  []byte("IM-S220L"),
 			"PHONENUMBER": []byte("01000000000"),
+			// LGT titles refuse the network unless ROAMING_AREA starts with
+			// '0', the handset's home area: 검은방2, 하얀섬 and 메이플스토리
+			// 해적편 answer an empty value with "로밍지역" errors.
+			"ROAMING_AREA": []byte("0"),
 		}
 		value = defaults[string(key)]
 	}
