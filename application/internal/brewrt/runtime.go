@@ -218,6 +218,7 @@ type Runtime struct {
 	files            map[string][]byte
 	directories      map[string]struct{}
 	fileHandles      map[uint32]*brewFile
+	fileMgrLastError uint32
 	socketHandles    map[uint32]*brewSocket
 	socketExchange   shared.SocketExchange
 	ktfSocket        uint32
@@ -318,6 +319,19 @@ type brewFile struct {
 	path   string
 	offset uint32
 }
+
+// IFILEMGR_GetLastError reports the cause of the last IFileMgr operation.
+// AEEError.h numbers the file-system causes upward from FILE_ERROR_BASE
+// (0x100); ENOMEMORY and EBADPARM are its generic codes.
+const (
+	brewENoMemory     = uint32(2)     // ENOMEMORY
+	brewEBadParm      = uint32(14)    // EBADPARM
+	brewEFileExists   = uint32(0x100) // EFILEEXISTS
+	brewEFileNoExists = uint32(0x101) // EFILENOEXISTS
+	brewEDirNotEmpty  = uint32(0x102) // EDIRNOTEMPTY
+	brewEBadFileName  = uint32(0x103) // EBADFILENAME
+	brewEFileOpen     = uint32(0x107) // EFILEOPEN
+)
 
 type brewPostedEvent struct {
 	socket  *brewSocket
@@ -2228,6 +2242,11 @@ func (r *Runtime) handleAppletMethodTrap(
 				return true, 0, cpu.ModeARM, err
 			}
 			return resume()
+		case 6: // RmDir(IFileMgr *, const char *)
+			if err := r.removeGuestDirectory(); err != nil {
+				return true, 0, cpu.ModeARM, err
+			}
+			return resume()
 		case 7: // Test(IFileMgr *, const char *)
 			if err := r.testGuestFile(); err != nil {
 				return true, 0, cpu.ModeARM, err
@@ -2236,6 +2255,11 @@ func (r *Runtime) handleAppletMethodTrap(
 		case 8: // GetFreeSpace(IFileMgr *, uint32 *total)
 			if err := r.returnFileSpace(); err != nil {
 				return true, 0, cpu.ModeARM, err
+			}
+			return resume()
+		case 9: // GetLastError(IFileMgr *)
+			if err := r.cpu.WriteRegister(cpu.RegisterR0, r.fileMgrLastError); err != nil {
+				return true, 0, cpu.ModeARM, fmt.Errorf("return BREW file manager last error: %w", err)
 			}
 			return resume()
 		default:
@@ -3774,9 +3798,11 @@ func (r *Runtime) openGuestFile() error {
 		ok = true
 	}
 	result := uint32(0)
+	r.fileMgrLastError = brewEFileNoExists
 	if ok {
 		result, err = r.allocateGuest(4)
 		if err != nil {
+			r.fileMgrLastError = brewENoMemory
 			return r.cpu.WriteRegister(cpu.RegisterR0, 0)
 		}
 		var encoded [4]byte
@@ -3789,6 +3815,7 @@ func (r *Runtime) openGuestFile() error {
 			r.files[resolved] = nil
 		}
 		r.fileHandles[result] = &brewFile{path: resolved}
+		r.fileMgrLastError = 0
 	}
 	if err := r.cpu.WriteRegister(cpu.RegisterR0, result); err != nil {
 		return fmt.Errorf("return BREW file object: %w", err)
@@ -3807,18 +3834,64 @@ func (r *Runtime) makeGuestDirectory() error {
 	}
 	normalized := strings.TrimSuffix(normalizeGuestPath(path), "/")
 	status := uint32(1)
+	r.fileMgrLastError = brewEBadFileName
 	if normalized != "" {
 		_, _, fileExists := r.lookupGuestFile(normalized)
 		_, directoryExists := r.directories[normalized]
+		r.fileMgrLastError = brewEFileExists
 		if !fileExists && !directoryExists {
 			r.directories[normalized] = struct{}{}
-			status = 0
+			status, r.fileMgrLastError = 0, 0
 		}
 	}
 	if err := r.cpu.WriteRegister(cpu.RegisterR0, status); err != nil {
 		return fmt.Errorf("return BREW directory creation status: %w", err)
 	}
 	return nil
+}
+
+// removeGuestDirectory removes only a directory the title created with MkDir.
+// The SDK requires every file and directory beneath it to be removed first.
+func (r *Runtime) removeGuestDirectory() error {
+	pathPointer, err := r.cpu.ReadRegister(cpu.RegisterR1)
+	if err != nil {
+		return fmt.Errorf("read BREW removed directory path pointer: %w", err)
+	}
+	path, err := r.readCString(pathPointer)
+	if err != nil {
+		return err
+	}
+	normalized := strings.TrimSuffix(normalizeGuestPath(path), "/")
+	status := uint32(1)
+	if _, exists := r.directories[normalized]; normalized == "" {
+		r.fileMgrLastError = brewEBadFileName
+	} else if !exists {
+		r.fileMgrLastError = brewEFileNoExists
+	} else if r.guestDirectoryHasChildren(normalized) {
+		r.fileMgrLastError = brewEDirNotEmpty
+	} else {
+		delete(r.directories, normalized)
+		status, r.fileMgrLastError = 0, 0
+	}
+	if err := r.cpu.WriteRegister(cpu.RegisterR0, status); err != nil {
+		return fmt.Errorf("return BREW directory removal status: %w", err)
+	}
+	return nil
+}
+
+func (r *Runtime) guestDirectoryHasChildren(directory string) bool {
+	prefix := strings.ToLower(directory + "/")
+	for name := range r.files {
+		if strings.HasPrefix(strings.ToLower(name), prefix) {
+			return true
+		}
+	}
+	for name := range r.directories {
+		if strings.HasPrefix(strings.ToLower(name), prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *Runtime) testGuestFile() error {
@@ -3836,8 +3909,9 @@ func (r *Runtime) testGuestFile() error {
 		_, ok = r.directories[normalized]
 	}
 	status := uint32(1)
+	r.fileMgrLastError = brewEFileNoExists
 	if ok {
-		status = 0
+		status, r.fileMgrLastError = 0, 0
 	}
 	if err := r.cpu.WriteRegister(cpu.RegisterR0, status); err != nil {
 		return fmt.Errorf("return BREW file test status: %w", err)
@@ -3857,6 +3931,7 @@ func (r *Runtime) removeGuestFile() error {
 	normalized := normalizeGuestPath(path)
 	_, resolved, found := r.lookupGuestFile(normalized)
 	status := uint32(1)
+	r.fileMgrLastError = brewEFileNoExists
 	if found {
 		inUse := false
 		for _, file := range r.fileHandles {
@@ -3865,9 +3940,10 @@ func (r *Runtime) removeGuestFile() error {
 				break
 			}
 		}
+		r.fileMgrLastError = brewEFileOpen
 		if !inUse {
 			delete(r.files, resolved)
-			status = 0
+			status, r.fileMgrLastError = 0, 0
 		}
 	}
 	return r.cpu.WriteRegister(cpu.RegisterR0, status)
@@ -3913,6 +3989,10 @@ func (r *Runtime) returnNamedFileInfo() error {
 	}
 	contents, _, ok := r.lookupGuestFile(normalizeGuestPath(path))
 	if !ok || out == 0 {
+		r.fileMgrLastError = brewEFileNoExists
+		if ok {
+			r.fileMgrLastError = brewEBadParm
+		}
 		return r.cpu.WriteRegister(cpu.RegisterR0, 1)
 	}
 	data := make([]byte, 12)
@@ -3920,6 +4000,7 @@ func (r *Runtime) returnNamedFileInfo() error {
 	if err := r.cpu.WriteMemory(out, data); err != nil {
 		return fmt.Errorf("write BREW named file info: %w", err)
 	}
+	r.fileMgrLastError = 0
 	return r.cpu.WriteRegister(cpu.RegisterR0, 0)
 }
 
@@ -3940,6 +4021,7 @@ func (r *Runtime) returnFileSpace() error {
 	if err := r.cpu.WriteRegister(cpu.RegisterR0, free); err != nil {
 		return fmt.Errorf("return BREW free file space: %w", err)
 	}
+	r.fileMgrLastError = 0
 	return nil
 }
 
