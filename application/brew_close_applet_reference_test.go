@@ -26,7 +26,10 @@ func TestBREWCloseAppletReference(t *testing.T) {
 		folder, name, digest string
 		stopFrame            int
 	}{
-		{390, "리듬", "[KTF BREW] EZ2DJ(작화).zip", "94653274c88704e2f5e9c2d4beb867fe776f79d2312e7802db65001589fb74e8", 156},
+		// EZ2DJ sends event 0x7000 without EVTFLG_ASYNC. Its applet handles it
+		// inside ISHELL_SendEvent, so CloseApplet arrives one frame before the
+		// queued delivery used to reach it.
+		{390, "리듬", "[KTF BREW] EZ2DJ(작화).zip", "94653274c88704e2f5e9c2d4beb867fe776f79d2312e7802db65001589fb74e8", 155},
 		{391, "슈팅", "[KTF BREW] 건버드+(작화).zip", "c23aac3be59e08d0b4973743b4c9ec3172b69f078df322464a5b3f6d8799c223", 155},
 		{401, "타이쿤", "[KTF BREW] 영차영차타이쿤(작화).zip", "bb02e1a4691f26cc2c7a0970b2d104a2650e663fddbc47f806917240ff5d85cc", 552},
 		{403, "퍼즐-카드", "[KTF BREW] PushPush 주차장(작화).zip", "3f94b416d03163834ff21f3c2ec9f1b3986de925968c22a60d5ef0d60452a3fa", 296},

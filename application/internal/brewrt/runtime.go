@@ -260,6 +260,8 @@ type Runtime struct {
 	displayFont      shared.ServiceID
 	postedEvents     []brewPostedEvent
 	closeRequested   bool
+	guestContext     context.Context // innermost running guest call, for nested ISHELL_SendEvent
+	sentEventDepth   int
 
 	preferPackedAECHAR         bool
 	asciiByteDrawText          bool
@@ -827,6 +829,21 @@ func (r *Runtime) DispatchEvent(
 	wParam uint32,
 	dwParam uint32,
 ) (bool, error) {
+	updatesBefore := r.updates
+	handled, err := r.handleEvent(ctx, event, wParam, dwParam, stackEntrySP)
+	if err != nil {
+		return false, err
+	}
+	if r.updates == updatesBefore {
+		if err := r.commitImplicitFramebuffer(); err != nil {
+			return false, err
+		}
+	}
+	return handled, nil
+}
+
+// handleEvent calls IApplet::HandleEvent with its stack pointer at sp.
+func (r *Runtime) handleEvent(ctx context.Context, event, wParam, dwParam, sp uint32) (bool, error) {
 	if r.appletObject == 0 {
 		return false, fmt.Errorf("dispatch BREW event before applet construction")
 	}
@@ -850,7 +867,7 @@ func (r *Runtime) DispatchEvent(
 		cpu.RegisterR1: event,
 		cpu.RegisterR2: wParam,
 		cpu.RegisterR3: dwParam,
-		cpu.RegisterSP: stackEntrySP,
+		cpu.RegisterSP: sp,
 		cpu.RegisterLR: returnTrap | 1,
 	} {
 		if err := r.cpu.WriteRegister(register, value); err != nil {
@@ -858,15 +875,9 @@ func (r *Runtime) DispatchEvent(
 		}
 	}
 	pc, mode := branchTarget(handleEvent)
-	updatesBefore := r.updates
 	result, err := r.runAppletCode(ctx, pc, mode, fmt.Sprintf("event 0x%03x", event))
 	if err != nil {
 		return false, err
-	}
-	if r.updates == updatesBefore {
-		if err := r.commitImplicitFramebuffer(); err != nil {
-			return false, err
-		}
 	}
 	r.eventCounts[event]++
 	return result != 0, nil
@@ -880,6 +891,9 @@ func (r *Runtime) runAppletCode(
 ) (uint32, error) {
 	lastHostCall := ""
 	r.lastHostCall = ""
+	outer := r.guestContext
+	r.guestContext = ctx
+	defer func() { r.guestContext = outer }()
 	for traps := 0; traps < hostCallBudget; traps++ {
 		result := r.cpu.Run(ctx, pc, mode, guestInstructionBudget)
 		r.lastRunResult = result
@@ -2014,8 +2028,8 @@ func (r *Runtime) handleAppletMethodTrap(
 				return true, 0, cpu.ModeARM, err
 			}
 			return resume()
-		case 21: // PostEventEx(IShell *, flags, AEECLSID, AEEEvent, uint16, uint32)
-			if err := r.postShellEvent(); err != nil {
+		case 21: // SendEvent(IShell *, flags, AEECLSID, AEEEvent, uint16, uint32)
+			if err := r.shellEvent(); err != nil {
 				return true, 0, cpu.ModeARM, err
 			}
 			return resume()
@@ -2421,6 +2435,9 @@ func (r *Runtime) RunCallbacks(ctx context.Context, elapsed time.Duration) error
 		}
 		if _, err := r.DispatchEvent(ctx, event.event, event.wParam, event.dwParam); err != nil {
 			return fmt.Errorf("dispatch BREW posted event 0x%03x: %w", event.event, err)
+		}
+		if event.event == ktfSendComplete && event.wParam == brewNetError && event.socket != nil {
+			event.socket.failedSend = true
 		}
 		if r.closeRequested {
 			r.postedEvents = append(append([]brewPostedEvent(nil), posted[index+1:]...), r.postedEvents...)

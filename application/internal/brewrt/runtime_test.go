@@ -564,7 +564,7 @@ func TestShellPostEventExQueuesCurrentAppletEvent(t *testing.T) {
 		t.Fatal(err)
 	}
 	for register, value := range map[uint32]uint32{
-		cpu.RegisterR1: 0,
+		cpu.RegisterR1: brewEventAsync,
 		cpu.RegisterR2: runtime.activeClassID,
 		cpu.RegisterR3: 0x7001,
 		cpu.RegisterSP: stack,

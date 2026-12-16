@@ -38,6 +38,10 @@ type brewSocket struct {
 	incoming  []byte
 	readable  brewCallback
 	nextPoll  time.Duration
+	// failedSend records that the carrier has reported an AEE_NET_ERROR send
+	// completion on this association. It then refuses further datagrams to
+	// unserved hosts until the socket is attached again.
+	failedSend bool
 }
 
 // SetSocketExchange attaches the host's modeled carrier service. The handset
@@ -226,6 +230,9 @@ func (r *Runtime) ktfSocketMethod(slot uint32) error {
 			return err
 		}
 		r.ktfSocket = object
+		if socket := r.socketHandles[object]; socket != nil {
+			socket.failedSend = false
+		}
 	case 3: // Complete association asynchronously, with status 0 in r1.
 		socket := r.socketHandles[r.ktfSocket]
 		if socket != nil && r.socketExchange != nil {
@@ -272,15 +279,28 @@ func (r *Runtime) sendKTFDatagram() error {
 	result := brewNetError
 	socket.lastError = brewNetDown
 	// The handset reports completion through IApplet::HandleEvent after the
-	// sending callback returns. Its status is independent of the byte count.
-	event := brewPostedEvent{classID: r.activeClassID, event: ktfSendComplete, wParam: 1, socket: socket}
+	// sending callback returns. Its status is a BREW net result independent
+	// of the byte count: applets test it for 0, AEE_NET_WOULDBLOCK and
+	// AEE_NET_ERROR.
+	event := brewPostedEvent{classID: r.activeClassID, event: ktfSendComplete, wParam: brewNetError, socket: socket}
 	var address [4]byte
 	binary.LittleEndian.PutUint32(address[:], dest)
 	host, named := protocol.BREWVirtualName(address)
 	if !named {
 		host = netip.AddrFrom4(address).String()
 	}
-	if protocol.SocketEndpoint(host, port) != "" && size > 0 && size <= maxBREWSocketBuffer {
+	modeled := protocol.SocketEndpoint(host, port) != ""
+	if !modeled && size > 0 && size <= maxBREWSocketBuffer && !socket.failedSend {
+		// The carrier accepts a datagram for any address. That no service
+		// answers shows only in the completion event and in later reads;
+		// some libraries reuse their socket after reporting an immediate
+		// failure through a synchronous ISHELL_SendEvent. A reader armed
+		// before the send is woken to read that failure. Once a failed
+		// completion has been reported, later datagrams fail at once.
+		result = size
+		r.notifySocketReader(socket)
+	}
+	if modeled && size > 0 && size <= maxBREWSocketBuffer {
 		data := make([]byte, size)
 		if err := r.cpu.ReadMemory(dataAddress, data); err != nil {
 			return err
