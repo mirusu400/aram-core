@@ -145,6 +145,21 @@ func (r *Runtime) socketCallback(object, readinessSlot uint32) (brewCallback, er
 	return brewCallback{function: fn, context: context, socket: object, readinessSlot: readinessSlot}, err
 }
 
+// netStatus reports the BREW 1.x NetState. The handset has no host network,
+// but the modeled carrier keeps its PPP link open while the KTF service holds
+// an attached socket. Gravity's network library polls this while it waits
+// for a reply and abandons the exchange when the link reports closed.
+func (r *Runtime) netStatus() uint32 {
+	const (
+		netPPPOpen   = 2
+		netPPPClosed = 4
+	)
+	if r.socketExchange != nil && r.socketHandles[r.ktfSocket] != nil {
+		return netPPPOpen
+	}
+	return netPPPClosed
+}
+
 func (r *Runtime) lookupVirtualHost() error {
 	if r.socketExchange == nil {
 		return r.cpu.WriteRegister(cpu.RegisterR0, 0)

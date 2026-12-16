@@ -207,3 +207,37 @@ func TestKTFReadableRegistrationReplacesQueuedReader(t *testing.T) {
 		t.Fatalf("expected the writer and the latest reader, got %+v", r.timers)
 	}
 }
+
+// Gravity's Ragnarok network library polls INetMgr::NetStatus while it waits
+// for the first reply and abandons the exchange if the PPP link is closed.
+func TestKTFCarrierSessionReportsOpenLink(t *testing.T) {
+	r := newSyntheticRuntime(t)
+	status := func() uint32 {
+		t.Helper()
+		if err := r.cpu.WriteRegister(cpu.RegisterLR, returnTrap|1); err != nil {
+			t.Fatal(err)
+		}
+		handled, _, _, err := r.handleAppletMethodTrap(netTrapBase + 6*2 + 2)
+		if err != nil || !handled {
+			t.Fatalf("INetMgr NetStatus handled=%v err=%v", handled, err)
+		}
+		got, err := r.cpu.ReadRegister(cpu.RegisterR0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	socket := persistentGuestCall(t, r, r.openGuestSocket, netObject, 1)
+	persistentGuestCall(t, r, func() error { return r.ktfSocketMethod(2) }, ktfServiceObject, netObject, socket)
+	if got := status(); got != 4 {
+		t.Fatalf("offline KTF socket NetStatus = %d, want NET_PPP_CLOSED", got)
+	}
+	r.SetSocketExchange(func(string, uint16, uint64, []byte, uint64) ([]byte, error) { return nil, nil })
+	if got := status(); got != 2 {
+		t.Fatalf("modeled carrier NetStatus = %d, want NET_PPP_OPEN", got)
+	}
+	r.releaseInterfaceObject(socket)
+	if got := status(); got != 4 {
+		t.Fatalf("released KTF socket NetStatus = %d, want NET_PPP_CLOSED", got)
+	}
+}

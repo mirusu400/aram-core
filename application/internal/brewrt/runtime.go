@@ -1719,7 +1719,7 @@ func (r *Runtime) handleAppletMethodTrap(
 			}
 			return resume()
 		case 6: // NetStatus
-			if err := r.cpu.WriteRegister(cpu.RegisterR0, 4); err != nil { // NET_PPP_CLOSED
+			if err := r.cpu.WriteRegister(cpu.RegisterR0, r.netStatus()); err != nil {
 				return true, 0, cpu.ModeARM, err
 			}
 			return resume()
