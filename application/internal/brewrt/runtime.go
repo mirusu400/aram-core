@@ -262,6 +262,7 @@ type Runtime struct {
 	closeRequested   bool
 
 	preferPackedAECHAR         bool
+	asciiByteDrawText          bool
 	preferPackedResourceAECHAR bool
 	wideOEMText                bool
 	coalesceIdenticalTimers    bool
@@ -445,6 +446,7 @@ func NewWithFallbackFont(pkg Package, fallbackFont string) (*Runtime, error) {
 		mediaEvents:     shared.NewEventBus(0, 0),
 
 		preferPackedAECHAR:         pkg.PreferPackedAECHAR,
+		asciiByteDrawText:          pkg.ASCIIByteDrawText,
 		preferPackedResourceAECHAR: pkg.PreferPackedResourceAECHAR,
 		wideOEMText:                pkg.WideOEMText,
 		coalesceIdenticalTimers:    coalesceDuplicateTimerModule(pkg.Module),

@@ -69,6 +69,8 @@ const bigFishingArchiveSHA256 = "1e7753773e3afb794d704bc67f3e70bc58336bfd28cb762
 const narniaArchiveSHA256 = "80c23d63c7c177b13ae59a69b8560e3395ac14b3f21348debc9d8bd1f3f041f9"
 const devilOfMindArchiveSHA256 = "c02863ffe4b9d6e7caeb9e0ab55f5d863e3887f91fe3dc654908c652c14b8d88"
 const ragnarokMagicianArchiveSHA256 = "3da1ea7b8e834ef11df146c8a0294577a34659a17b0ce83deefffe4359c65566"
+const bingoMabangjinArchiveSHA256 = "2f3f0b55f3ab8ac9798e71ba365d46d9c13d7f3e26d679a0163a1a0dea51b625"
+const masterOfSword3ArchiveSHA256 = "d0db8b0d6747ce441fc08a161f7cd2d1826f845abd2ffb9f2f39323fb70f6562"
 
 // Package contains the inspected executable module and immutable archive data.
 type Package struct {
@@ -93,6 +95,10 @@ type Package struct {
 	// LegacyKeyOnPress selects the pre-BREW-MP handset edge used by exact KTF
 	// titles that act on EVT_KEY while a physical key is still down.
 	LegacyKeyOnPress bool
+	// ASCIIByteDrawText reads a plain-ASCII char string handed to DrawText as
+	// AECHAR text, as KTF handsets drew it, for exact titles that format
+	// ranking rows with SPRINTF and draw the char buffer.
+	ASCIIByteDrawText bool
 }
 
 // KTF shipped most BREW titles twice, for its 120x160-class handsets and for
@@ -235,6 +241,7 @@ func Match(data []byte) (pkg Package, matched bool, err error) {
 		PreferPackedResourceAECHAR: preferPackedResourceAECHARForDigest(digestHex),
 		WideOEMText:                wideOEMTextForDigest(digestHex),
 		LegacyKeyOnPress:           legacyKeyOnPressForDigest(digestHex),
+		ASCIIByteDrawText:          asciiByteDrawTextForDigest(digestHex),
 	}, true, nil
 }
 
@@ -263,6 +270,10 @@ func legacyKeyOnPressForDigest(digest string) bool {
 	default:
 		return false
 	}
+}
+
+func asciiByteDrawTextForDigest(digest string) bool {
+	return digest == bingoMabangjinArchiveSHA256 || digest == masterOfSword3ArchiveSHA256
 }
 
 func knownModuleVeneer(module []byte) bool {

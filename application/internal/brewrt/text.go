@@ -300,6 +300,11 @@ func (r *Runtime) displayText(address, rawCount uint32, oem bool) (string, error
 			}
 			unit := binary.LittleEndian.Uint16(encoded[:])
 			if unit == 0 {
+				if r.asciiByteDrawText {
+					if text, ok := decodeBREWASCIIByteStream(units); ok {
+						return text, nil
+					}
+				}
 				return decodeBREWAECHARPreferred(units, r.preferPackedAECHAR), nil
 			}
 			units = append(units, unit)
@@ -357,6 +362,18 @@ func decodeBREWEUCKRByteStream(units []uint16) (string, bool) {
 	// UTF-16 can be two printable bytes.
 	text, _, paired, ok := parseBREWEUCKRByteStream(raw)
 	return text, ok && paired
+}
+
+// decodeBREWASCIIByteStream accepts the pure-ASCII byte reading that
+// decodeBREWEUCKRByteStream rejects as too weak. Only hash-qualified titles
+// that draw SPRINTF output directly use it.
+func decodeBREWASCIIByteStream(units []uint16) (string, bool) {
+	raw := make([]byte, 0, len(units)*2)
+	for _, unit := range units {
+		raw = append(raw, byte(unit), byte(unit>>8))
+	}
+	text, _, _, ok := parseBREWEUCKRByteStream(raw)
+	return text, ok
 }
 
 // parseBREWEUCKRByteStream reads raw as a NUL-terminated EUC-KR string. It

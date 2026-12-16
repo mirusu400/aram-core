@@ -98,3 +98,41 @@ func TestDisplayTextReadsCountedEUCKRByteString(t *testing.T) {
 func utf16Units(text string) []uint16 {
 	return utf16.Encode([]rune(text))
 }
+
+// 빙고마방진(작화) formats its ranking rows with SPRINTF and hands the char
+// buffer to DrawText; the KTF handset drew "1:XXX-1234/4321". Without the
+// exact-title policy the plain-ASCII byte reading stays rejected, so a
+// UTF-16 string of Hanja is not misread as ASCII.
+func TestDisplayTextReadsASCIIByteStringForExactTitles(t *testing.T) {
+	runtime := newSyntheticRuntime(t)
+	textAt := heapBase + 0x200
+	for _, test := range []struct {
+		data   []byte
+		policy bool
+		want   string
+	}{
+		{[]byte("1:XXX-1234/4321\x00"), true, "1:XXX-1234/4321"},
+		{[]byte("00000001234\x00"), true, "00000001234"},
+		// Genuine UTF-16 keeps its reading under the policy.
+		{[]byte{'A', 0, 'B', 0}, true, "AB"},
+		{[]byte{0x00, 0xac, 0x98, 0xb0}, true, "가나"},
+		{[]byte{0x2d, 0x4e, 0x87, 0x65}, false, "中文"},
+		{[]byte("1:XXX-1234/4321\x00"), false, string(utf16.Decode([]uint16{0x3a31, 0x5858, 0x2d58, 0x3231, 0x3433, 0x342f, 0x3233, 0x0031}))},
+	} {
+		runtime.asciiByteDrawText = test.policy
+		if err := runtime.cpu.WriteMemory(textAt, append(test.data, make([]byte, 16)...)); err != nil {
+			t.Fatal(err)
+		}
+		got, err := runtime.displayText(textAt, ^uint32(0), false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != test.want {
+			t.Fatalf("displayText(% x, policy %v) = %q, want %q", test.data, test.policy, got, test.want)
+		}
+	}
+	if !asciiByteDrawTextForDigest(bingoMabangjinArchiveSHA256) || !asciiByteDrawTextForDigest(masterOfSword3ArchiveSHA256) ||
+		asciiByteDrawTextForDigest(bingoMabangjinArchiveSHA256[:63]+"0") {
+		t.Fatal("ASCII byte DrawText policy is not hash-qualified")
+	}
+}
