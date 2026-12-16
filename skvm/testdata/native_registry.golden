@@ -720,6 +720,8 @@ javax/microedition/io/HttpConnection getResponseCode ()I
 javax/microedition/io/HttpConnection getResponseMessage ()Ljava/lang/String;
 javax/microedition/io/HttpConnection getType ()Ljava/lang/String;
 javax/microedition/io/HttpConnection getURL ()Ljava/lang/String;
+javax/microedition/io/HttpConnection openDataInputStream ()Ljava/io/DataInputStream;
+javax/microedition/io/HttpConnection openDataOutputStream ()Ljava/io/DataOutputStream;
 javax/microedition/io/HttpConnection openInputStream ()Ljava/io/InputStream;
 javax/microedition/io/HttpConnection openOutputStream ()Ljava/io/OutputStream;
 javax/microedition/io/HttpConnection setRequestMethod (Ljava/lang/String;)V

@@ -114,6 +114,21 @@ func (vm *VM) installConnectionNatives() {
 		)
 		vm.RegisterNative(class, "close", "()V", nativeCloseConnection)
 	}
+	// HttpConnection inherits both data-stream factories from InputConnection
+	// and OutputConnection. Registered on the concrete class, they resolve for
+	// an invokeinterface through any of the interfaces it implements.
+	vm.RegisterNative(
+		"javax/microedition/io/HttpConnection",
+		"openDataInputStream",
+		"()Ljava/io/DataInputStream;",
+		nativeOpenConnectionDataInputStream,
+	)
+	vm.RegisterNative(
+		"javax/microedition/io/HttpConnection",
+		"openDataOutputStream",
+		"()Ljava/io/DataOutputStream;",
+		nativeOpenConnectionDataOutputStream,
+	)
 	vm.RegisterNative(
 		"org/kwis/msf/io/Socket",
 		"getInputStream",
@@ -522,6 +537,19 @@ func nativeOpenConnectionOutputStream(
 		"java/io/OutputStream",
 		&outputStreamState{connection: receiver},
 	)), true, nil
+}
+
+func nativeOpenConnectionDataOutputStream(
+	_ context.Context,
+	vm *VM,
+	receiver uint32,
+	_ []Value,
+) (Value, bool, error) {
+	if err := vm.ensureOpenConnection(receiver); err != nil {
+		return Value{}, false, err
+	}
+	stream := vm.NewObject("java/io/OutputStream", &outputStreamState{connection: receiver})
+	return ReferenceValue(vm.NewObject("java/io/DataOutputStream", &dataOutputState{stream: stream})), true, nil
 }
 
 func nativeCloseConnection(
