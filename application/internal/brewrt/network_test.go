@@ -185,6 +185,93 @@ func TestKTFAsyncSendAndSocketReads(t *testing.T) {
 	}
 }
 
+// game-top titles read the carrier socket right after association and arm
+// Readable when the handset reports would-block, before they send a request.
+func TestKTFReadBeforeFirstDatagramWouldBlock(t *testing.T) {
+	r := newSyntheticRuntime(t)
+	socket := persistentGuestCall(t, r, r.openGuestSocket, netObject, 1)
+	other := persistentGuestCall(t, r, r.openGuestSocket, netObject, 1)
+	callSocket := func(object, slot uint32, args ...uint32) uint32 {
+		t.Helper()
+		return persistentGuestCall(t, r, func() error { return r.handleGuestSocketMethod(slot) }, append([]uint32{object}, args...)...)
+	}
+	const buf = heapBase + 1120
+	// Without the carrier service a read still fails.
+	if callSocket(socket, 3, buf, 1) != brewNetError || callSocket(socket, 6) != brewNetDown {
+		t.Fatal("offline carrier read did not fail")
+	}
+	r.SetSocketExchange(func(host string, port uint16, prior uint64, data []byte, room uint64) ([]byte, error) {
+		if host != "mojess.com" || port != 2000 || string(data) != "req" {
+			t.Fatalf("unexpected exchange %q %d %q", host, port, data)
+		}
+		return []byte("reply"), nil
+	})
+	socket = persistentGuestCall(t, r, r.openGuestSocket, netObject, 1)
+	persistentGuestCall(t, r, func() error { return r.ktfSocketMethod(2) }, ktfServiceObject, netObject, socket)
+	if callSocket(socket, 3, buf, 1) != brewNetWait || callSocket(socket, 6) != 0 {
+		t.Fatal("attached carrier socket did not report would-block")
+	}
+	// A socket that is not attached to the carrier keeps failing.
+	if callSocket(other, 3, buf, 1) != brewNetError {
+		t.Fatal("unattached socket became readable")
+	}
+	callSocket(socket, 2, 0x14000, 0x9abc)
+	if len(r.timers) != 0 {
+		t.Fatalf("reader woke without data %+v", r.timers)
+	}
+	if err := r.cpu.WriteMemory(stackEntrySP, []byte{0xd0, 0x07}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.cpu.WriteRegister(cpu.RegisterSP, stackEntrySP); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.cpu.WriteMemory(buf, []byte("req")); err != nil {
+		t.Fatal(err)
+	}
+	if got := persistentGuestCall(t, r, func() error { return r.ktfSocketMethod(5) }, ktfServiceObject, buf, 3, 0x010200c0); got != 3 {
+		t.Fatalf("send=%d", got)
+	}
+	if len(r.timers) != 1 || r.timers[0].context != 0x9abc || callSocket(socket, 3, buf, 16) != 5 {
+		t.Fatalf("reply did not wake the reader %+v", r.timers)
+	}
+}
+
+// 더블드래곤 releases its socket inside the socket's own Readable callback and
+// then arms Readable again through the stale pointer.
+func TestReleasedSocketIgnoresReadinessRequests(t *testing.T) {
+	r := newSyntheticRuntime(t)
+	r.SetSocketExchange(func(string, uint16, uint64, []byte, uint64) ([]byte, error) {
+		return []byte("reply"), nil
+	})
+	socket := persistentGuestCall(t, r, r.openGuestSocket, netObject, 1)
+	persistentGuestCall(t, r, func() error { return r.ktfSocketMethod(2) }, ktfServiceObject, netObject, socket)
+	callSocket := func(object, slot uint32, args ...uint32) error {
+		t.Helper()
+		for i, value := range append([]uint32{object}, args...) {
+			if err := r.cpu.WriteRegister(cpu.RegisterR0+uint32(i), value); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return r.handleGuestSocketMethod(slot)
+	}
+	r.releaseInterfaceObject(socket)
+	for _, slot := range []uint32{2, 14, 4} {
+		if err := callSocket(socket, slot, 0x14000, 0x9abc); err != nil {
+			t.Fatalf("stale slot %d: %v", slot, err)
+		}
+		if result, _ := r.cpu.ReadRegister(cpu.RegisterR0); result != 0 {
+			t.Fatalf("stale slot %d returned 0x%x", slot, result)
+		}
+	}
+	if len(r.timers) != 0 || r.ktfSocket != 0 {
+		t.Fatalf("stale socket queued %+v", r.timers)
+	}
+	// Other calls through the stale pointer, and unknown objects, still fail.
+	if callSocket(socket, 3, heapBase+1120, 1) == nil || callSocket(heapBase+1120, 2, 0x14000, 0) == nil {
+		t.Fatal("stale read or unknown socket succeeded")
+	}
+}
+
 func TestKTFReadableRegistrationReplacesQueuedReader(t *testing.T) {
 	r := newSyntheticRuntime(t)
 	r.SetSocketExchange(func(string, uint16, uint64, []byte, uint64) ([]byte, error) {

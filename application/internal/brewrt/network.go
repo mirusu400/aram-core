@@ -79,6 +79,12 @@ func (r *Runtime) handleGuestSocketMethod(slot uint32) error {
 	}
 	socket := r.socketHandles[object]
 	if socket == nil {
+		if r.releasedSocket(object) && (slot == socketReadableSlot || slot == socketWriteableSlot || slot == 4) {
+			// A game may still call a socket it released inside that socket's
+			// own callback. No OEM socket remains behind the stale pointer,
+			// so a readiness request or Cancel does nothing on a handset.
+			return r.cpu.WriteRegister(cpu.RegisterR0, 0)
+		}
 		return fmt.Errorf("BREW socket object 0x%08x is not open", object)
 	}
 	switch slot {
@@ -108,7 +114,9 @@ func (r *Runtime) handleGuestSocketMethod(slot uint32) error {
 	case 6: // ISocket::GetLastError
 		return r.cpu.WriteRegister(cpu.RegisterR0, socket.lastError)
 	case 3: // IAStream::Read
-		if r.socketExchange != nil && socket.host != "" {
+		// A carrier socket is open once attached. Before its first datagram
+		// a handset reports would-block, which games use to arm Readable.
+		if r.socketExchange != nil && (socket.host != "" || object == r.ktfSocket) {
 			return r.readSocket(socket)
 		}
 		fallthrough
@@ -134,6 +142,16 @@ func (r *Runtime) releaseSocket(object uint32) {
 	if r.ktfSocket == object {
 		r.ktfSocket = 0
 	}
+}
+
+// releasedSocket reports a freed guest block that still holds the socket
+// vtable, which is what a stale ISocket pointer reaches after Release.
+func (r *Runtime) releasedSocket(object uint32) bool {
+	if _, live := r.heapAllocated[object]; live {
+		return false
+	}
+	var encoded [4]byte
+	return r.cpu.ReadMemory(object, encoded[:]) == nil && binary.LittleEndian.Uint32(encoded[:]) == socketVTable
 }
 
 func (r *Runtime) socketCallback(object, readinessSlot uint32) (brewCallback, error) {
