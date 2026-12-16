@@ -123,6 +123,29 @@ func TestMMPPRepeatedStartPreservesPlayback(t *testing.T) {
 	}
 }
 
+// start on a paused player resumes it from the paused position instead of
+// failing or restarting the clip from zero.
+func TestMMPPStartWhilePausedResumes(t *testing.T) {
+	v := mmppVM(t, NativePolicyLGT)
+	r := mmppNew(t, v)
+	mmppSource(t, v, r)
+	mmppCall(t, v, r, "start")
+	check(t, v.Advance(context.Background(), 20*time.Millisecond, nil))
+	mmppCall(t, v, r, "pause")
+	paused := mmppInfo(t, v, r)
+	if paused.State != shared.ClipPaused || paused.Position != 20*time.Millisecond {
+		t.Fatalf("paused playback = %+v", paused)
+	}
+	mmppCall(t, v, r, "start")
+	if got := mmppInfo(t, v, r); got.State != shared.ClipPlaying || got.Position != paused.Position {
+		t.Fatalf("start while paused = %+v, want playing from %s", got, paused.Position)
+	}
+	check(t, v.Advance(context.Background(), 20*time.Millisecond, nil))
+	if got := mmppInfo(t, v, r).Position; got != 40*time.Millisecond {
+		t.Fatalf("playback position after resuming start = %s", got)
+	}
+}
+
 func TestMMPPPCMContinuityLoopReplay(t *testing.T) {
 	v := mmppVM(t, NativePolicyLGT)
 	r := mmppNew(t, v)

@@ -86,9 +86,11 @@ profile-specific interoperability choice.
   correction. This is the same explicit idempotent-cleanup model, not a claim
   about handset lifecycle errors.
 * Stop of an active or paused real clip stops playback and rewinds to zero.
-  Repeated start, pause outside playback and resume outside pause still fail.
-  Start/pause/resume without a source
-  still fail. Missing locations still throw IOException before cleanup, and
+  Repeated start while playing leaves the clip and its queued PCM untouched;
+  start while paused resumes from the paused position. Pause outside playback
+  and resume outside pause still fail. Start without a source is a no-op, while
+  pause and resume without a source still fail. Missing locations still throw
+  IOException before cleanup, and
   unknown source errors are never converted into playback success. These are
   emulator limits, not handset error mappings.
 * Shared media defaults apply, including gain 100 and unmuted output. That is an

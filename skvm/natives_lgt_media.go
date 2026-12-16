@@ -192,6 +192,11 @@ func (vm *VM) installLGTMediaNatives() {
 					// Repeated start leaves playback and queued samples untouched.
 					return Value{}, false, nil
 				}
+				if info.State == shared.ClipPaused {
+					// A paused player continues from its paused position.
+					e = vm.services.Media.Resume(vm.serviceOwner, c.clip)
+					break
+				}
 				loop, _ := o.Fields[lgtLoopField].Int()
 				plays := int32(1)
 				if loop != 0 {
