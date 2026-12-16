@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf16"
@@ -33,6 +34,7 @@ const (
 	freeTrap              = helperBase + 0x806
 	addRefTrap            = helperBase + 0x808
 	releaseTrap           = helperBase + 0x80a
+	resumeCancelTrap      = helperBase + 0x80c
 	displayTrapBase       = helperBase + 0x900
 	shellMethodTrapBase   = helperBase + 0xa00
 	heapTrapBase          = helperBase + 0xb00
@@ -313,6 +315,9 @@ type brewCallback struct {
 	function      uint32
 	context       uint32
 	remaining     time.Duration
+	// resume is the guest AEECallback that ISHELL_Resume queued, zero for
+	// other callbacks. Its pfnCancel removes the queued entry.
+	resume uint32
 }
 
 type brewFile struct {
@@ -509,6 +514,7 @@ func (r *Runtime) mapImage(module []byte) error {
 	binary.LittleEndian.PutUint16(helper[0x806:], 0xbe03)
 	binary.LittleEndian.PutUint16(helper[0x808:], 0xbe04)
 	binary.LittleEndian.PutUint16(helper[0x80a:], 0xbe05)
+	binary.LittleEndian.PutUint16(helper[0x80c:], 0xbe06)
 	// Exact-title IShell. Unknown methods terminate at a typed slot boundary;
 	// AddRef, Release and CreateInstance are the only implemented prefix.
 	binary.LittleEndian.PutUint32(helper[0x100:], shellVTable)
@@ -1038,6 +1044,15 @@ func (r *Runtime) handleAppletMethodTrap(
 			Arguments:     arguments,
 		}
 		return true, 0, cpu.ModeARM, r.boundary
+	}
+	if breakpoint == resumeCancelTrap+2 {
+		// pfnCancel(AEECallback *) for a callback queued by ISHELL_Resume.
+		callback, err := r.cpu.ReadRegister(cpu.RegisterR0)
+		if err != nil {
+			return true, 0, cpu.ModeARM, err
+		}
+		r.cancelResume(callback)
+		return resume()
 	}
 	if breakpoint == deviceModelTrap+2 {
 		if err := r.returnDeviceModel(); err != nil {
@@ -2063,8 +2078,18 @@ func (r *Runtime) handleAppletMethodTrap(
 				}
 				function := binary.LittleEndian.Uint32(data[16:20])
 				context := binary.LittleEndian.Uint32(data[20:24])
+				// Resuming a pending callback requeues it once.
+				r.cancelResume(callback)
 				if function&^1 != 0 {
-					r.queueCallback(brewCallback{function: function, context: context})
+					// The shell owns a queued AEECallback: CALLBACK_Cancel calls
+					// its pfnCancel with the callback, which dequeues it.
+					var cancel [8]byte
+					binary.LittleEndian.PutUint32(cancel[0:4], resumeCancelTrap|1)
+					binary.LittleEndian.PutUint32(cancel[4:8], callback)
+					if err := r.cpu.WriteMemory(callback+8, cancel[:]); err != nil {
+						return true, 0, cpu.ModeARM, fmt.Errorf("register BREW callback cancel: %w", err)
+					}
+					r.queueCallback(brewCallback{function: function, context: context, resume: callback})
 				}
 			}
 			return resume()
@@ -2372,7 +2397,7 @@ func (r *Runtime) RunCallbacks(ctx context.Context, elapsed time.Duration) error
 			}
 			break
 		}
-		if !found && expired.socket == 0 && r.deliverCanceledDueTimers {
+		if !found && expired.socket == 0 && expired.resume == 0 && r.deliverCanceledDueTimers {
 			// This applet treats already-expired callbacks as dispatched even
 			// when a preceding callback cancels their timer in the same frame.
 			if err := r.runCallback(ctx, expired); err != nil {
@@ -2416,7 +2441,38 @@ func (r *Runtime) queueCallback(callback brewCallback) {
 	r.timers = append(r.timers, callback)
 }
 
+// cancelResume dequeues the callback that ISHELL_Resume queued for an
+// AEECallback and clears the cancel registration the shell wrote into it.
+func (r *Runtime) cancelResume(callback uint32) {
+	pending := false
+	r.timers = slices.DeleteFunc(r.timers, func(c brewCallback) bool {
+		if c.resume == callback {
+			pending = true
+		}
+		return c.resume == callback
+	})
+	if pending {
+		r.clearResumeCancel(callback)
+	}
+}
+
+// BREW clears pfnCancel when it dispatches or cancels a resumed callback. The
+// registration is cleared only while it still names the shell, because the
+// game may have reused or freed the AEECallback.
+func (r *Runtime) clearResumeCancel(callback uint32) {
+	var cancel [8]byte
+	if r.cpu.ReadMemory(callback+8, cancel[:]) != nil ||
+		binary.LittleEndian.Uint32(cancel[0:4]) != resumeCancelTrap|1 ||
+		binary.LittleEndian.Uint32(cancel[4:8]) != callback {
+		return
+	}
+	_ = r.cpu.WriteMemory(callback+8, make([]byte, 8))
+}
+
 func (r *Runtime) runCallback(ctx context.Context, callback brewCallback) error {
+	if callback.resume != 0 {
+		r.clearResumeCancel(callback.resume)
+	}
 	for register, value := range map[uint32]uint32{
 		cpu.RegisterR0: callback.context,
 		cpu.RegisterR1: 0,
