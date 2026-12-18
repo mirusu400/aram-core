@@ -805,6 +805,20 @@ func (r *Runtime) ensureJavaRuntime() (*JavaRuntime, error) {
 			// by hand.
 			ktfrt.ScanWords(task.Context, mark)
 		}
+		// A callback waiting its turn can be the only thing naming an
+		// object. The Runnable handed to callSerially lives in the queued
+		// call's arguments and nowhere else, and a callback preempted
+		// part-way keeps its locals in its saved registers exactly as a
+		// parked task does (issue #693).
+		for _, task := range r.CallbackTasks {
+			if task == nil {
+				continue
+			}
+			for _, argument := range task.Callback.Args {
+				mark(argument)
+			}
+			ktfrt.ScanWords(task.Context, mark)
+		}
 	})
 	// lgtToKTF/ktfToLGT record which KTF object mirrors which Raptor object,
 	// not a reference the guest can reach independently of the Raptor object

@@ -369,6 +369,18 @@ func (r *Runtime) buildRaptorJavaMultiArray(
 	if err != nil {
 		return 0, err
 	}
+	// Until this returns the outer array is in no guest register, stack slot
+	// or field: only this function names it. Building an inner array can
+	// collect, and that collection took the outer array and every inner
+	// array already stored in it (issue #693).
+	java, err := r.ensureJavaRuntime()
+	if err != nil {
+		return 0, err
+	}
+	if !java.constructing[outer] {
+		java.constructing[outer] = true
+		defer delete(java.constructing, outer)
+	}
 	for index := uint32(0); index < counts[0]; index++ {
 		inner, innerErr := r.buildRaptorJavaMultiArray(innerElement, counts[1:])
 		if innerErr != nil {
