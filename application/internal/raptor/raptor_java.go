@@ -1795,6 +1795,9 @@ func (r *Runtime) linkRaptorJavaClasses(java *JavaRuntime) error {
 	}
 	// The boundary can overshoot the true method count (alignment padding, or
 	// the open-ended older layout), so trim trailing entries with no name.
+	// The count never drops below what the imported classes claim: their
+	// ranges index the flat table whether or not the last entry they cover
+	// has a name, and a shorter table was indexed past its end (issue #691).
 	effectiveCount := maxVirtual
 	names := make([]string, virtualCount)
 	descriptors := make([]string, virtualCount)
@@ -1805,7 +1808,7 @@ func (r *Runtime) linkRaptorJavaClasses(java *JavaRuntime) error {
 		descriptor, _ := r.Public.ReadCString(typeAddress)
 		names[index], descriptors[index] = string(name), string(descriptor)
 		if len(name) != 0 && len(descriptor) != 0 {
-			effectiveCount = index + 1
+			effectiveCount = max(effectiveCount, index+1)
 		}
 	}
 	// Interface calls use the same flat vtable as ordinary virtual calls, but
