@@ -66,6 +66,7 @@ func (vm *VM) installCLDCObjectExtras() {
 			copyObject.Fields[name] = value
 		}
 		if object.Array != nil {
+			vm.arrayElementsSinceCollect += len(object.Array.Elements)
 			copyObject.Array = &Array{Descriptor: object.Array.Descriptor, Elements: append([]Value(nil), object.Array.Elements...)}
 		}
 		return ReferenceValue(clone), true, nil

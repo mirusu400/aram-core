@@ -133,6 +133,11 @@ type VM struct {
 	applicationReference uint32
 	// collectAt is the heap size at which CollectIfGrown next collects.
 	collectAt int
+	// arrayElementsSinceCollect counts the array elements allocated since
+	// the last collection, and arrayCollectAt is how many of them earn the
+	// next one. See CollectIfGrown.
+	arrayElementsSinceCollect int
+	arrayCollectAt            int
 	// referencesReused is set once nextReference has run off the end of the
 	// 32-bit space and started again, or a restored state shows that it had.
 	// From then on a number may still name a live object, so takeReference
@@ -1341,6 +1346,7 @@ func (vm *VM) allocateObject(className string) (uint32, error) {
 }
 
 func (vm *VM) newArray(descriptor string, elements []Value) uint32 {
+	vm.arrayElementsSinceCollect += len(elements)
 	reference := vm.NewObject(descriptor, nil)
 	vm.heap[reference].Array = &Array{
 		Descriptor: descriptor,

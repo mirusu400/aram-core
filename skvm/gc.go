@@ -20,14 +20,26 @@ func (vm *VM) collectGarbage() error {
 // collection.
 const autoCollectMinimumObjects = 65536
 
+// autoCollectArrayElements is the least array storage, in elements, that
+// earns an unrequested collection by itself. Every element is a 16-byte
+// Value whatever its Java type, so this is 64 MiB of host memory.
+const autoCollectArrayElements = 4 << 20
+
 // CollectIfGrown collects once the heap has doubled since the last collection.
 // Most MIDlets never call System.gc, so without it every temporary String,
 // array and exception a title made stayed for the whole session: the heap
 // walks slowed with it, and at 4,000,000 objects the state could no longer be
 // saved (issue #662). The host calls this between frames, where every live
 // reference is in a static, a parked thread or a pending event.
+//
+// The object count is not the only way a heap grows. A title that drops a
+// screen-sized int[] every frame adds one object and over a megabyte of host
+// memory each time, and reached hundreds of megabytes long before 65,536
+// objects had gone by (issue #681). Array storage therefore earns a
+// collection too, once as much has been allocated as survived the last one.
 func (vm *VM) CollectIfGrown() error {
-	if len(vm.heap) < max(vm.collectAt, autoCollectMinimumObjects) {
+	if len(vm.heap) < max(vm.collectAt, autoCollectMinimumObjects) &&
+		vm.arrayElementsSinceCollect < max(vm.arrayCollectAt, autoCollectArrayElements) {
 		return nil
 	}
 	return vm.collectGarbage()
@@ -270,8 +282,12 @@ func (vm *VM) collectGarbageWithRoots(extraRoots []uint32) error {
 	releaseFailed := func(err error) bool {
 		return err != nil && !errors.Is(err, shared.ErrNotFound) && !errors.Is(err, shared.ErrStaleID)
 	}
+	liveArrayElements := 0
 	for reference, object := range vm.heap {
 		if _, marked := reachable[reference]; marked {
+			if object.Array != nil {
+				liveArrayElements += len(object.Array.Elements)
+			}
 			continue
 		}
 		if state, ok := object.Native.(*imageState); ok {
@@ -330,6 +346,8 @@ func (vm *VM) collectGarbageWithRoots(extraRoots []uint32) error {
 		delete(vm.threadObjects, reference)
 	}
 	vm.collectAt = 2 * len(vm.heap)
+	vm.arrayCollectAt = liveArrayElements
+	vm.arrayElementsSinceCollect = 0
 	return nil
 }
 
