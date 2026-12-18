@@ -3,6 +3,7 @@ package brewrt
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"image"
 
 	"golang.org/x/image/bmp"
@@ -19,9 +20,29 @@ import (
 // image.Paletted whose At panics on the stray index (earlier versions) - a
 // host panic in the middle of a session. Padding the table first gives the
 // handset result under every decoder version.
+//
+// The header is read before any pixel. The decoder allocates the whole
+// image from the width and height the header states, before it finds out
+// whether the file holds that many rows: a 54-byte resource claiming
+// 30000x30000 took 3.6 GB of host memory and then failed on the first row
+// (issue #690). The stream and native paths already refused such an image;
+// the check lives here so that no path to the decoder can miss it.
 func decodeHandsetBMP(encoded []byte) (image.Image, error) {
-	return bmp.Decode(bytes.NewReader(padBMPColorTable(encoded)))
+	padded := padBMPColorTable(encoded)
+	config, err := bmp.DecodeConfig(bytes.NewReader(padded))
+	if err != nil {
+		return nil, err
+	}
+	if config.Width <= 0 || config.Height <= 0 ||
+		uint64(config.Width)*uint64(config.Height) > maxNativeImagePixels {
+		return nil, errBREWImageTooLarge
+	}
+	return bmp.Decode(bytes.NewReader(padded))
 }
+
+// errBREWImageTooLarge marks a BMP whose stated size is more than any BREW
+// surface holds.
+var errBREWImageTooLarge = errors.New("BREW BMP dimensions exceed the image limit")
 
 // padBMPColorTable returns encoded itself unless it is an indexed
 // BITMAPINFOHEADER image whose biClrUsed is below 1<<bpp; then it returns a

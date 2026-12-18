@@ -2,6 +2,7 @@ package brewrt
 
 import (
 	"encoding/binary"
+	"errors"
 	"image/color"
 	"testing"
 )
@@ -55,5 +56,65 @@ func TestHandsetBMPLeavesFullTablesAlone(t *testing.T) {
 	binary.LittleEndian.PutUint16(truecolor[28:], 24)
 	if padded := padBMPColorTable(truecolor); &padded[0] != &truecolor[0] {
 		t.Fatal("a 24-bit BMP was rewritten")
+	}
+}
+
+// monochromeBMP is a 1-bit BMP of the stated size. With pixels false it is
+// the header and color table alone, which is all a decoder needs to decide
+// how much to allocate.
+func monochromeBMP(width, height int, pixels bool) []byte {
+	const infoSize = 40
+	pixelOffset := 14 + infoSize + 2*4
+	size := pixelOffset
+	if pixels {
+		size += ((width + 31) / 32 * 4) * height
+	}
+	data := make([]byte, size)
+	data[0], data[1] = 'B', 'M'
+	binary.LittleEndian.PutUint32(data[2:], uint32(len(data)))
+	binary.LittleEndian.PutUint32(data[10:], uint32(pixelOffset))
+	binary.LittleEndian.PutUint32(data[14:], infoSize)
+	binary.LittleEndian.PutUint32(data[18:], uint32(width))
+	binary.LittleEndian.PutUint32(data[22:], uint32(height))
+	binary.LittleEndian.PutUint16(data[26:], 1)
+	binary.LittleEndian.PutUint16(data[28:], 1)
+	copy(data[54:], []byte{0, 0, 0, 0, 0xff, 0xff, 0xff, 0})
+	return data
+}
+
+// The decoder allocates from the header's dimensions before it reads a row,
+// so the size has to be checked before the decoder runs (issue #690).
+func TestHandsetBMPRefusesDimensionsPastTheImageLimit(t *testing.T) {
+	// 2000x1000 is exactly maxNativeImagePixels.
+	atLimit, err := decodeHandsetBMP(monochromeBMP(2000, 1000, true))
+	if err != nil {
+		t.Fatalf("an image of exactly the limit was refused: %v", err)
+	}
+	if size := atLimit.Bounds().Size(); size.X != 2000 || size.Y != 1000 {
+		t.Fatalf("decoded %dx%d, want 2000x1000", size.X, size.Y)
+	}
+	for _, size := range [][2]int{{2000, 1001}, {30000, 30000}, {0x7fffffff, 0x7fffffff}} {
+		_, err := decodeHandsetBMP(monochromeBMP(size[0], size[1], false))
+		if !errors.Is(err, errBREWImageTooLarge) {
+			t.Errorf("%dx%d: error = %v, want errBREWImageTooLarge", size[0], size[1], err)
+		}
+	}
+}
+
+// A resource is a two-byte offset, a MIME string and the image. This is the
+// path that had no size check of its own.
+func TestBREWResourceImageRefusesAnOversizedBMP(t *testing.T) {
+	resource := func(bitmap []byte) []byte {
+		mime := []byte("image/bmp\x00")
+		data := make([]byte, 2, 2+len(mime)+len(bitmap))
+		binary.LittleEndian.PutUint16(data, uint16(2+len(mime)))
+		return append(append(data, mime...), bitmap...)
+	}
+	if _, ok := decodeBREWResourceImage(resource(monochromeBMP(30000, 30000, false))); ok {
+		t.Fatal("a 30000x30000 resource image was accepted")
+	}
+	decoded, ok := decodeBREWResourceImage(resource(monochromeBMP(16, 8, true)))
+	if !ok || decoded.Bounds().Dx() != 16 || decoded.Bounds().Dy() != 8 {
+		t.Fatalf("a 16x8 resource image decoded as %v, %v", decoded, ok)
 	}
 }
