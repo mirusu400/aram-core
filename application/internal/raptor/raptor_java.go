@@ -2669,6 +2669,12 @@ func (r *Runtime) wrapRaptorJavaObject(
 	if instance := java.ktfToLGT[mirror]; instance != 0 {
 		return instance, nil
 	}
+	// The mirror is what a host method has just returned. Nothing in the
+	// guest names it yet, and every allocation from here on may collect.
+	if !java.constructing[mirror] {
+		java.constructing[mirror] = true
+		defer delete(java.constructing, mirror)
+	}
 	words, err := java.Host.ReadWords(mirror, 2)
 	if err != nil {
 		return 0, err
@@ -2686,10 +2692,20 @@ func (r *Runtime) wrapRaptorJavaObject(
 			return 0, err
 		}
 	}
-	instance, err := r.Public.Heap.Allocate(12, true)
+	// Both blocks go through the collector, as an object the title creates
+	// itself does. Taken straight from the heap, the wrapper of a returned
+	// String or array failed on a full heap that still held garbage, and the
+	// title ended there (issue #692).
+	instance, err := java.Host.AllocateJavaHeapBytes(12, true)
 	if err != nil || instance == 0 {
-		return 0, errors.New("allocate Raptor Java host wrapper")
+		if err == nil {
+			err = errRaptorGuestHeapExhausted
+		}
+		return 0, fmt.Errorf("allocate Raptor Java host wrapper: %w", err)
 	}
+	// The header names nothing and nothing names it until its body is linked.
+	java.constructing[instance] = true
+	defer delete(java.constructing, instance)
 	// An array the host returns (DataBase.selectRecord, String.getBytes) needs
 	// a body the AOT can read: its length word followed by the elements, not
 	// the one-word field block a plain object gets. Without it every such array
@@ -2704,9 +2720,12 @@ func (r *Runtime) wrapRaptorJavaObject(
 		}
 		bodyWords = 4 + count*element
 	}
-	fields, err := r.Public.Heap.Allocate(bodyWords, true)
+	fields, err := java.Host.AllocateJavaHeapBytes(bodyWords, true)
 	if err != nil || fields == 0 {
-		return 0, errors.New("allocate Raptor Java host wrapper fields")
+		if err == nil {
+			err = errRaptorGuestHeapExhausted
+		}
+		return 0, fmt.Errorf("allocate Raptor Java host wrapper fields (%d bytes): %w", bodyWords, err)
 	}
 	if isArray {
 		if err := r.Public.WriteU32(fields, count); err != nil {

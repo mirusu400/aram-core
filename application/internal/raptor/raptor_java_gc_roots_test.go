@@ -118,3 +118,38 @@ func TestRaptorCallbackTasksAreGCRoots(t *testing.T) {
 		t.Error("an unreferenced block survived, so the collection proves nothing")
 	}
 }
+
+// The wrapper around an object a host method returns is two heap blocks. On a
+// full heap that still holds garbage they must collect and retry like any
+// other allocation, and the collection must take neither the returned object
+// nor the half-built wrapper (issue #692).
+func TestRaptorJavaHostWrapperCollectsWhenTheHeapIsFull(t *testing.T) {
+	runtime, java, public := newJavaTestRuntime(t)
+	// Wrap one String first so that class setup is not part of the measured
+	// allocation.
+	_, err := runtime.NewRaptorJavaString("warm-up")
+	check(t, err)
+	mirror, err := java.Host.NewJavaString("returned")
+	check(t, err)
+	drainHeapTo(t, public, 0)
+
+	instance, err := runtime.wrapRaptorJavaObject(java, mirror)
+	if err != nil {
+		t.Fatalf("wrap a returned object on a full heap of garbage: %v", err)
+	}
+	root := public.Heap.Root()
+	if root.Allocations[mirror] == 0 {
+		t.Fatal("the returned object was collected while it was being wrapped")
+	}
+	if root.Allocations[instance] == 0 {
+		t.Fatal("the wrapper header was collected before its body was linked")
+	}
+	fields, err := public.ReadU32(instance + 8)
+	check(t, err)
+	if fields == 0 || fields == instance || root.Allocations[fields] == 0 {
+		t.Fatalf("wrapper body = 0x%08x for header 0x%08x, want a separate live block", fields, instance)
+	}
+	if java.ktfToLGT[mirror] != instance || java.lgtToKTF[instance] != mirror {
+		t.Fatal("the wrapper is not recorded against the object it wraps")
+	}
+}
