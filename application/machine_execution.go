@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"runtime"
+	"runtime/debug"
+	"strings"
 	"time"
 
 	machinecore "github.com/mirusu400/aram-core/core"
@@ -35,8 +38,128 @@ func (m *Machine) execute(run func() error) (err error) {
 	m.execution.active = true
 	m.execution.startedAt = m.guestTimeLocked()
 	m.mu.Unlock()
-	defer func() { err = m.finishExecution(err) }()
+	defer func() {
+		if value := recover(); value != nil {
+			err = m.faultFromPanic(value, panicSite(), debug.Stack())
+		}
+		err = m.finishExecution(err)
+	}()
 	return run()
+}
+
+// PanicError reports a Go panic raised while a machine was executing: an
+// index out of range, a nil dereference, or any other defect in the core
+// that a title managed to reach. The machine is left faulted, as it is after
+// a guest fault, and the caller gets this in place of a process that ends.
+type PanicError struct {
+	// Value is what was passed to panic.
+	Value any
+	// Site names the function and line that panicked, when the stack still
+	// showed it.
+	Site string
+	// Stack is the executing goroutine's stack at the panic.
+	Stack []byte
+}
+
+func (e *PanicError) Error() string {
+	if e.Site == "" {
+		return fmt.Sprintf("internal error during execution: %v", e.Value)
+	}
+	return fmt.Sprintf("internal error during execution: %v (%s)", e.Value, e.Site)
+}
+
+// Unwrap exposes a panic that carried an error, a runtime.Error included.
+func (e *PanicError) Unwrap() error {
+	err, _ := e.Value.(error)
+	return err
+}
+
+// panicSite names the frame that panicked. It must run in the deferred call
+// that recovered: the frames above it are the panicking ones until that call
+// returns.
+func panicSite() string {
+	var callers [64]uintptr
+	frames := runtime.CallersFrames(callers[:runtime.Callers(1, callers[:])])
+	panicking := false
+	for {
+		frame, more := frames.Next()
+		switch {
+		case frame.Function == "runtime.gopanic":
+			panicking = true
+		case panicking && !strings.HasPrefix(frame.Function, "runtime."):
+			function := strings.TrimPrefix(frame.Function, "github.com/mirusu400/aram-core/")
+			return fmt.Sprintf("%s, line %d", function, frame.Line)
+		}
+		if !more {
+			return ""
+		}
+	}
+}
+
+// executionPanicLockWait is how long a recovered execution waits for m.mu
+// before it concludes that the panic itself left the mutex locked.
+var executionPanicLockWait = time.Second
+
+// lockAfterPanic returns with m.mu held, whoever held it before.
+//
+// Much of an execution runs with m.mu locked and unlocked by hand, so a
+// panic in such a stretch unwinds with the mutex still locked. Nothing
+// records who holds it, and the two cases look alike from here: either this
+// goroutine left it locked, or another one is inside a short call of its
+// own. While an execution is active every other holder only reads a field
+// or copies a frame (saving and loading state are refused), so it lets go
+// within microseconds. A mutex still locked after executionPanicLockWait was
+// left by the panic, and this goroutine carries on as its holder.
+//
+// Before this, finishExecution locked a mutex its own goroutine still held.
+// That never returns: the emulation stopped without a message, and every
+// call that needs the machine, the frontend's included, waited behind it
+// (issue #689).
+func (m *Machine) lockAfterPanic() {
+	deadline := time.Now().Add(executionPanicLockWait)
+	for !m.mu.TryLock() {
+		if !time.Now().Before(deadline) {
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func (m *Machine) faultFromPanic(value any, site string, stack []byte) error {
+	fault := &PanicError{Value: value, Site: site, Stack: stack}
+	m.lockAfterPanic()
+	defer m.mu.Unlock()
+	m.state = machinecore.StateFaulted
+	m.lastResult = cpu.Result{Reason: cpu.StopFault, Err: fault}
+	m.faultServicesAfterPanicLocked(fault.Error())
+	return fault
+}
+
+// faultServicesAfterPanicLocked tells the service coordinators what every
+// other fault path tells them. The services may be what panicked, so a
+// second panic in here is dropped: the machine is faulted either way.
+func (m *Machine) faultServicesAfterPanicLocked(message string) {
+	defer func() { _ = recover() }()
+	message = strings.ToValidUTF8(strings.ReplaceAll(message, "\x00", ""), "")
+	if len(message) > 1024 {
+		message = strings.ToValidUTF8(message[:1024], "")
+	}
+	if m.wipi != nil && m.wipi.Services != nil {
+		_ = m.wipi.Services.Coordinator.Fault(
+			m.wipi.ServiceOwner,
+			message,
+			m.wipi.Services.Clock.Monotonic(),
+			m.wipi.Services.Events,
+		)
+	}
+	if m.ktf != nil && m.ktf.Services != nil {
+		_ = m.ktf.Services.Coordinator.Fault(
+			m.ktf.ServiceOwner,
+			message,
+			m.ktf.Services.Clock.Monotonic(),
+			m.ktf.Services.Events,
+		)
+	}
 }
 
 // Only interruptions at a resumable instruction boundary qualify. A trap or
