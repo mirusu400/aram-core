@@ -150,6 +150,12 @@ const maxSMAFDecodeCacheEntries = 64
 // because an entry keeps growing after it is cached.
 const maxSMAFDecodeCacheSamples = 16 << 20
 
+// maxResumableScoreSamples bounds the rendered PCM kept for scores that were
+// stopped part-way and would resume from there. Such a score costs a burst of
+// synthesis to bring back, so it is given four times what a score that
+// starts over is.
+const maxResumableScoreSamples = 4 * maxSMAFDecodeCacheSamples
+
 type mediaClip struct {
 	id             ServiceID
 	owner          OwnerID
@@ -164,6 +170,10 @@ type mediaClip struct {
 	pan            int8
 	remainingPlays int32
 	waitingForData bool
+	// idleSince orders clips by when they last stopped, by request or by
+	// reaching their end. It only decides which idle score gives up its
+	// rendered PCM first, so it is not part of the saved state.
+	idleSince uint64
 }
 
 // Media is a deterministic, headless clip timeline and bounded PCM16 mixer.
@@ -195,6 +205,7 @@ type Media struct {
 	mixScratch    []int64
 	smafCache     map[smafDecodeCacheKey]smafDecodeCacheEntry
 	smafCacheFIFO []smafDecodeCacheKey
+	idleSequence  uint64
 }
 
 func NewMedia(registry *Registry, limits MediaLimits) (*Media, error) {
@@ -527,6 +538,7 @@ func (m *Media) Play(owner OwnerID, id ServiceID, plays int32) error {
 	}
 	clip.remainingPlays = plays
 	clip.state = ClipPlaying
+	m.releaseIdleScoreRenders(maxSMAFDecodeCacheSamples, maxResumableScoreSamples)
 	return nil
 }
 
@@ -609,9 +621,11 @@ func (m *Media) stop(owner OwnerID, id ServiceID, preserveStoppedLoop, discardOu
 	clip.state = ClipStopped
 	clip.remainingPlays = 0
 	clip.waitingForData = false
+	m.noteIdle(clip)
 	if discardOutput && !preservedOutput {
 		m.invalidateOutput()
 	}
+	m.releaseIdleScoreRenders(maxSMAFDecodeCacheSamples, maxResumableScoreSamples)
 	return nil
 }
 
@@ -1214,6 +1228,160 @@ func (m *Media) smafCacheSamples() int {
 	return total
 }
 
+// noteIdle records that a clip has just stopped sounding.
+func (m *Media) noteIdle(clip *mediaClip) {
+	m.idleSequence++
+	clip.idleSince = m.idleSequence
+}
+
+// idleScoreRender is one lazily rendered score that no voice is playing.
+type idleScoreRender struct {
+	decoded *decodedPCM
+	source  []byte
+	// busy marks a score a playing or paused clip, or the detached music
+	// voice, still reads.
+	busy bool
+	// resumable marks a score some clip stopped part-way through. Playing
+	// that clip again continues from there, which needs everything before
+	// it rendered again in one go.
+	resumable bool
+	idleSince uint64
+	clip      ServiceID
+}
+
+// releaseIdleScoreRenders bounds the PCM kept for scores nothing is playing.
+//
+// A score is synthesized as playback reaches it and the result is kept, so
+// that a loop or a replay costs nothing. It was kept for as long as the clip
+// existed: a title that creates every effect and tune as a clip at start-up
+// and holds them to the end kept every second of every one it had ever
+// played, 176 KB a second at the default output and up to 32 MB a tune
+// (issue #684). The cache's own budget did not help, as it counts only what
+// the cache table holds and an entry it drops stays with its clip.
+//
+// The synthesizer is deterministic, so a render can be thrown away and made
+// again. Once the idle renders together pass restartBudget, those whose clips
+// would start over (never played part-way, or played to the end) give theirs
+// up, longest idle first: playing one again renders as the first time did.
+// Past resumeBudget the ones stopped part-way follow. Renders that a playing
+// or paused clip or the music voice reads are never touched.
+//
+// It runs when a clip starts or stops. Renders only grow while something
+// plays, so between two calls the excess is at most what was playing.
+func (m *Media) releaseIdleScoreRenders(restartBudget, resumeBudget int) {
+	// Most titles never come near the budget. This sum counts a shared
+	// render once per clip, so it can only overstate.
+	bound := m.smafCacheSamples()
+	for _, clip := range m.clips {
+		if clip.decoded != nil && clip.decoded.smaf != nil {
+			bound += len(clip.decoded.samples)
+		}
+	}
+	if bound <= restartBudget {
+		return
+	}
+
+	renders := make(map[*decodedPCM]*idleScoreRender)
+	var ordered []*idleScoreRender
+	for _, id := range m.sortedClipIDs() {
+		clip := m.clips[id]
+		decoded := clip.decoded
+		if decoded == nil || decoded.smaf == nil {
+			continue
+		}
+		render := renders[decoded]
+		if render == nil {
+			render = &idleScoreRender{decoded: decoded, source: clip.source, clip: id}
+			renders[decoded] = render
+			ordered = append(ordered, render)
+		}
+		switch {
+		case clip.state != ClipStopped:
+			render.busy = true
+		case clip.position > 0 && clip.position < decoded.duration:
+			render.resumable = true
+		}
+		render.idleSince = max(render.idleSince, clip.idleSince)
+	}
+	if voice := m.bgmVoice; voice != nil && voice.decoded != nil {
+		if render := renders[voice.decoded]; render != nil {
+			render.busy = true
+		} else {
+			renders[voice.decoded] = &idleScoreRender{decoded: voice.decoded, busy: true}
+		}
+	}
+
+	idle := 0
+	for _, render := range ordered {
+		if !render.busy {
+			idle += len(render.decoded.samples)
+		}
+	}
+	// An entry only the cache still names is kept for a clip that may ask
+	// for the same score again. Nothing would resume it, so it goes first.
+	unowned := func(key smafDecodeCacheKey) int {
+		if decoded := m.smafCache[key].decoded; decoded != nil && renders[decoded] == nil {
+			return len(decoded.samples)
+		}
+		return 0
+	}
+	for _, key := range m.smafCacheFIFO {
+		idle += unowned(key)
+	}
+	if idle > restartBudget {
+		kept := m.smafCacheFIFO[:0]
+		for _, key := range m.smafCacheFIFO {
+			if samples := unowned(key); samples != 0 && idle > restartBudget {
+				idle -= samples
+				delete(m.smafCache, key)
+				continue
+			}
+			kept = append(kept, key)
+		}
+		m.smafCacheFIFO = kept
+	}
+
+	sort.SliceStable(ordered, func(i, j int) bool {
+		if ordered[i].idleSince != ordered[j].idleSince {
+			return ordered[i].idleSince < ordered[j].idleSince
+		}
+		return ordered[i].clip < ordered[j].clip
+	})
+	for _, pass := range []struct {
+		resumable bool
+		budget    int
+	}{{false, restartBudget}, {true, resumeBudget}} {
+		for _, render := range ordered {
+			if idle <= pass.budget {
+				break
+			}
+			if render.busy || render.resumable != pass.resumable ||
+				len(render.decoded.samples) == 0 {
+				continue
+			}
+			released := len(render.decoded.samples)
+			if render.decoded.restartRender(render.source) {
+				idle -= released
+			}
+		}
+	}
+}
+
+// restartRender discards what a lazily rendered score has synthesized and
+// puts a fresh stream over the same bytes in its place. The object stays, so
+// the clips and the cache entry that share it need no change, and the next
+// frame asked of it is rendered from the start again. It answers false, and
+// changes nothing, when the bytes no longer decode to the same score.
+func (decoded *decodedPCM) restartRender(source []byte) bool {
+	fresh := decodeScoreLazyPCM16(source, decoded.sampleRate)
+	if fresh == nil || fresh.smaf == nil ||
+		fresh.duration != decoded.duration || fresh.channels != decoded.channels {
+		return false
+	}
+	decoded.samples, decoded.smaf = nil, fresh.smaf
+	return true
+}
+
 func (m *Media) evictOldestSMAFDecode() {
 	if len(m.smafCacheFIFO) == 0 {
 		return
@@ -1393,6 +1561,7 @@ func (m *Media) advanceClipTimeline(
 	clip.position = clip.decoded.duration
 	clip.state = ClipStopped
 	clip.remainingPlays = 0
+	m.noteIdle(clip)
 	_, err := bus.Enqueue(Event{
 		At:        start + untilComplete,
 		Kind:      EventAudioComplete,
