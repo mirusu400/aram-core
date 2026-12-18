@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/mirusu400/aram-core/application/internal/guest"
 	shared "github.com/mirusu400/aram-core/runtime"
 )
 
@@ -1009,9 +1010,14 @@ func (r *Runtime) handleVectorMethod(
 				"java/lang/ArrayIndexOutOfBoundsException",
 			)
 		}
-		for uint32(len(values)) < size {
+		if !ktfJavaHeapHolds(size, 4) {
+			return 0, r.javaHeapExhausted(
+				fmt.Sprintf("a Vector of %d elements", size),
+			)
+		}
+		if grow := int(size) - len(values); grow > 0 {
 			r.ensureKTFVectorCapacity(instance, int(size))
-			values = append(values, 0)
+			values = append(values, make([]uint32, grow)...)
 		}
 		r.Vectors[instance] = values[:size]
 		return 0, nil
@@ -1072,6 +1078,15 @@ func (r *Runtime) handleVectorMethod(
 	default:
 		return 0, nil
 	}
+}
+
+// ktfJavaHeapHolds reports whether count elements of the given size could
+// exist in the Java heap at all. What a Vector or a StringBuffer holds is
+// kept in host tables, so nothing charges it to the guest heap: a size the
+// handset could only have answered with OutOfMemoryError was instead taken
+// from the host, gigabytes of it for one call (issue #687).
+func ktfJavaHeapHolds(count, elementBytes uint32) bool {
+	return uint64(count)*uint64(elementBytes) <= uint64(guest.HeapSize)
 }
 
 func (r *Runtime) ensureKTFVectorCapacity(instance uint32, minimum int) {

@@ -997,6 +997,11 @@ func (r *Runtime) handleStringBufferMethod(
 				"java/lang/StringIndexOutOfBoundsException",
 			)
 		}
+		if !ktfJavaHeapHolds(length, 2) {
+			return 0, r.javaHeapExhausted(
+				fmt.Sprintf("a StringBuffer of %d characters", length),
+			)
+		}
 		units := r.stringBufferCodeUnits(instance)
 		switch {
 		case length < uint32(len(units)):
