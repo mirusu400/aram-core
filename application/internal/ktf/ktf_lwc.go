@@ -1627,13 +1627,30 @@ func (r *Runtime) lwcIsShown(instance uint32) bool {
 	return true
 }
 
+// setLWCShown shows or hides a component and everything under it.
+//
+// The child table is whatever the title built. addComponent takes any
+// component, an ancestor of the container included, and a restored state
+// carries the table as it was saved. Every other walk of this tree keeps
+// track of where it has been; this one did not, and a container that
+// reached itself recursed until the host stack ran out. That is not an
+// error a title can be shown: it ends the process (issue #688).
 func (r *Runtime) setLWCShown(instance uint32, shown bool) {
-	if instance == 0 {
+	r.setLWCShownSeen(instance, shown, make(map[uint32]bool))
+}
+
+func (r *Runtime) setLWCShownSeen(
+	instance uint32,
+	shown bool,
+	seen map[uint32]bool,
+) {
+	if instance == 0 || seen[instance] {
 		return
 	}
+	seen[instance] = true
 	r.lwcComponent(instance).shown = shown
 	for _, child := range r.lwcChildren[instance] {
-		r.setLWCShown(child, shown)
+		r.setLWCShownSeen(child, shown, seen)
 	}
 }
 
