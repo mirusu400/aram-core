@@ -96,7 +96,7 @@ func TestKTFFontSelectionControlsGraphicsText(t *testing.T) {
 		t.Fatalf("small text width = %d, want 16", width)
 	}
 	state := runtime.Graphics[graphics]
-	check(t, runtime.drawGraphicsTextShared(state, text, 0, 0, 0))
+	check(t, runtime.drawGraphicsTextShared(graphics, state, text, 0, 0, 0))
 	right := -1
 	for y := 0; y < state.Target.Bounds().Dy(); y++ {
 		for x := 0; x < state.Target.Bounds().Dx(); x++ {

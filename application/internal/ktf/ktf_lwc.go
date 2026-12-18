@@ -1972,6 +1972,7 @@ func (r *Runtime) paintLWCContent(instance, graphics uint32) error {
 		screenX, screenY := r.lwcScreenPosition(instance)
 		graphicsState.color = lwcColor(state.foreground)
 		if err := r.drawGraphicsTextShared(
+			graphics,
 			graphicsState,
 			text,
 			int(screenX+x),

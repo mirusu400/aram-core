@@ -454,6 +454,7 @@ func (r *Runtime) handleGraphicsMethod(
 			return 0, valueErr
 		}
 		return 0, r.drawGraphicsTextParameters(
+			instance,
 			state,
 			string(rune(character)),
 			3,
@@ -478,13 +479,14 @@ func (r *Runtime) handleGraphicsMethod(
 		if valueErr != nil {
 			return 0, valueErr
 		}
-		return 0, r.drawGraphicsTextParameters(state, text, 5)
+		return 0, r.drawGraphicsTextParameters(instance, state, text, 5)
 	case "drawString(Ljava/lang/String;III)V":
 		value, valueErr := r.parameter(2)
 		if valueErr != nil {
 			return 0, valueErr
 		}
 		return 0, r.drawGraphicsTextParameters(
+			instance,
 			state,
 			r.javaStringValue(value),
 			3,
@@ -508,6 +510,7 @@ func (r *Runtime) handleGraphicsMethod(
 			return 0, nil
 		}
 		return 0, r.drawGraphicsTextParameters(
+			instance,
 			state,
 			string(runes[offset:offset+count]),
 			5,
@@ -880,6 +883,7 @@ func (r *Runtime) copyByteArrayToGraphicsPixels(state *ktfGraphics) error {
 }
 
 func (r *Runtime) drawGraphicsTextParameters(
+	graphicsInstance uint32,
 	state *ktfGraphics,
 	text string,
 	firstPositionParameter uint32,
@@ -899,22 +903,34 @@ func (r *Runtime) drawGraphicsTextParameters(
 	if err != nil {
 		return err
 	}
-	return r.drawGraphicsTextShared(state, text, x, y, anchor)
+	return r.drawGraphicsTextShared(graphicsInstance, state, text, x, y, anchor)
+}
+
+// graphicsInstanceOf answers the Graphics object a state belongs to. Every
+// caller already has that object in hand and passes it as known; the table
+// is searched only when the two do not match. Searching it for every string
+// drawn was a pass over every live Graphics per call, and a title that keeps
+// a Graphics for each off-screen Image has thousands of them (issue #686).
+func (r *Runtime) graphicsInstanceOf(state *ktfGraphics, known uint32) uint32 {
+	if known != 0 && r.Graphics[known] == state {
+		return known
+	}
+	for instance, candidate := range r.Graphics {
+		if candidate == state {
+			return instance
+		}
+	}
+	return 0
 }
 
 func (r *Runtime) drawGraphicsTextShared(
+	graphicsInstance uint32,
 	state *ktfGraphics,
 	text string,
 	x, y int,
 	anchor uint32,
 ) error {
-	var graphicsInstance uint32
-	for instance, candidate := range r.Graphics {
-		if candidate == state {
-			graphicsInstance = instance
-			break
-		}
-	}
+	graphicsInstance = r.graphicsInstanceOf(state, graphicsInstance)
 	serviceID, err := r.ensureGraphicsSurface(graphicsInstance)
 	if err != nil {
 		return err
