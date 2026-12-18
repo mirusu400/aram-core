@@ -730,9 +730,15 @@ func (vm *VM) buildCandidate(
 	for index, saved := range state.Heap {
 		if saved.Reference == 0 ||
 			(index != 0 && saved.Reference <= previousReference) ||
-			saved.Reference >= state.NextReference ||
 			!candidate.knownClass(saved.Class) {
 			return nil, fmt.Errorf("load SKVM state: invalid heap object %d", index)
+		}
+		// An object at or past the counter was allocated before the counter
+		// went round. The state does not record that it did, but the object
+		// itself shows it, and takeReference then steps over every live
+		// number instead of trusting the counter.
+		if saved.Reference >= state.NextReference {
+			candidate.referencesReused = true
 		}
 		fields, err := restoreValueMap(saved.Fields)
 		if err != nil {

@@ -133,6 +133,11 @@ type VM struct {
 	applicationReference uint32
 	// collectAt is the heap size at which CollectIfGrown next collects.
 	collectAt int
+	// referencesReused is set once nextReference has run off the end of the
+	// 32-bit space and started again, or a restored state shows that it had.
+	// From then on a number may still name a live object, so takeReference
+	// has to look before it hands one out (issue #683).
+	referencesReused bool
 	// nativeRoots holds the receiver and arguments of every native method
 	// now running. They have left the Java stack, so nothing else names
 	// them should a collection run inside the native.
@@ -584,9 +589,28 @@ func (vm *VM) Object(reference uint32) (*Object, bool) {
 	return object, ok
 }
 
-func (vm *VM) NewObject(class string, native any) uint32 {
+// takeReference returns a reference no live object holds. References only
+// count upwards, so until the counter has been round the whole 32-bit space
+// the next number is always free. After that it is not: an object allocated
+// hours earlier can still be alive, and handing its number out again would
+// replace it under every field that names it. Zero is null and never given.
+func (vm *VM) takeReference() uint32 {
 	reference := vm.nextReference
-	vm.nextReference++
+	if vm.referencesReused {
+		for reference == 0 || vm.heap[reference] != nil {
+			reference++
+		}
+	}
+	vm.nextReference = reference + 1
+	if vm.nextReference == 0 {
+		vm.nextReference = 1
+		vm.referencesReused = true
+	}
+	return reference
+}
+
+func (vm *VM) NewObject(class string, native any) uint32 {
+	reference := vm.takeReference()
 	vm.heap[reference] = &Object{
 		Class:  class,
 		Fields: make(map[string]Value),
