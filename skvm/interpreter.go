@@ -1393,6 +1393,9 @@ func (vm *VM) stepWithDone(
 		if length < 0 {
 			return stepResult{}, vm.newThrowable("java/lang/NegativeArraySizeException", "")
 		}
+		if arrayExceedsLimit(int(length)) {
+			return stepResult{}, vm.newThrowable("java/lang/OutOfMemoryError", "")
+		}
 		elements := make([]Value, int(length))
 		for index := range elements {
 			elements[index] = zeroForKind(kind)
@@ -1413,6 +1416,9 @@ func (vm *VM) stepWithDone(
 		}
 		if length < 0 {
 			return stepResult{}, vm.newThrowable("java/lang/NegativeArraySizeException", "")
+		}
+		if arrayExceedsLimit(int(length)) {
+			return stepResult{}, vm.newThrowable("java/lang/OutOfMemoryError", "")
 		}
 		descriptor := "[L" + constant.Class + ";"
 		if len(constant.Class) != 0 && constant.Class[0] == '[' {
@@ -1570,6 +1576,9 @@ func (vm *VM) stepWithDone(
 				)
 			}
 			sizes[dimension] = int(size)
+		}
+		if arrayExceedsLimit(sizes...) {
+			return stepResult{}, vm.newThrowable("java/lang/OutOfMemoryError", "")
 		}
 		reference, err := vm.newMultiArray(constant.Class, sizes, 0)
 		if err != nil {
@@ -1848,6 +1857,44 @@ func primitiveArrayType(arrayType byte) (string, ValueKind, error) {
 	default:
 		return "", ValueTop, fmt.Errorf("SKVM invalid newarray type %d", arrayType)
 	}
+}
+
+// maxArrayElements is the most elements one array instruction may allocate.
+// The handsets these titles ran on had a few megabytes of heap and answered a
+// larger request with OutOfMemoryError, which a title can catch. Here every
+// element is a 16-byte Value, so without a bound new byte[0x7fffffff] asked
+// the host for 32 GiB and ended the process instead (issue #682).
+const maxArrayElements = 1 << 24
+
+// arrayObjectElements is what one nested array costs beyond its elements,
+// counted in elements: the object, its field map and its slice header.
+const arrayObjectElements = 16
+
+// arrayExceedsLimit reports whether an array of the given dimension sizes,
+// outermost first, costs more than maxArrayElements elements. Every level of
+// a multidimensional array counts, and so does every nested array object:
+// new int[4096][4096] is 4,096 references and 16,777,216 ints, and
+// new int[0x1000000][0] is sixteen million empty arrays.
+func arrayExceedsLimit(sizes ...int) bool {
+	total, arrays := 0, 1
+	for dimension, size := range sizes {
+		if size > maxArrayElements/arrays {
+			return true
+		}
+		level := arrays * size
+		total += level
+		if dimension+1 < len(sizes) {
+			total += level * arrayObjectElements
+		}
+		if total > maxArrayElements {
+			return true
+		}
+		if level == 0 {
+			return false
+		}
+		arrays = level
+	}
+	return false
 }
 
 func (vm *VM) newMultiArray(
