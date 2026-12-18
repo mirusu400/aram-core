@@ -93,10 +93,18 @@ func TestHandsetBMPRefusesDimensionsPastTheImageLimit(t *testing.T) {
 	if size := atLimit.Bounds().Size(); size.X != 2000 || size.Y != 1000 {
 		t.Fatalf("decoded %dx%d, want 2000x1000", size.X, size.Y)
 	}
+	// One row more, in a complete and valid file: only the size check can
+	// refuse it.
+	if _, err := decodeHandsetBMP(monochromeBMP(2000, 1001, true)); !errors.Is(err, errBREWImageTooLarge) {
+		t.Errorf("2000x1001: error = %v, want errBREWImageTooLarge", err)
+	}
+	// A bare header that claims far more must be refused as well. Which
+	// error says so depends on the decoder: newer ones reject the most
+	// absurd sizes themselves, before this check sees them.
 	for _, size := range [][2]int{{2000, 1001}, {30000, 30000}, {0x7fffffff, 0x7fffffff}} {
-		_, err := decodeHandsetBMP(monochromeBMP(size[0], size[1], false))
-		if !errors.Is(err, errBREWImageTooLarge) {
-			t.Errorf("%dx%d: error = %v, want errBREWImageTooLarge", size[0], size[1], err)
+		decoded, err := decodeHandsetBMP(monochromeBMP(size[0], size[1], false))
+		if err == nil || decoded != nil {
+			t.Errorf("%dx%d: a header-only image was decoded", size[0], size[1])
 		}
 	}
 }
