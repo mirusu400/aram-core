@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -410,4 +411,25 @@ func makeELF(t testingTB, identifier string, dependencies []string) []byte {
 	writeSection(6, ".rel.data", sectionREL, 0, 0, relDataOffset, uint32(len(relData)), 12, 2, 4, 8)
 	writeSection(7, ".raptor", sectionNull, 0, 0, metadataOffset, uint32(len(metadata)), 0, 0, 4, uint32(len(metadata)))
 	return output
+}
+
+// Every section is copied out of the file, so sections that name the same
+// bytes multiply the file by the section count (issue #694).
+func TestInspectELFRejectsSectionsThatShareFileBytes(t *testing.T) {
+	module := makeELF(t, "game", []string{"kernel"})
+	if _, err := InspectELF("binary.mod", module); err != nil {
+		t.Fatalf("InspectELF rejected the unmodified module: %v", err)
+	}
+	// Point .data at the whole file. Its address range still clears .bss.
+	sectionOffset := binary.LittleEndian.Uint32(module[32:36])
+	dataHeader := sectionOffset + 2*sectionHdrSize
+	binary.LittleEndian.PutUint32(module[dataHeader+16:dataHeader+20], 0)
+	binary.LittleEndian.PutUint32(module[dataHeader+20:dataHeader+24], uint32(len(module)))
+	_, err := InspectELF("binary.mod", module)
+	if err == nil {
+		t.Fatal("InspectELF accepted a section that covers every other section's bytes")
+	}
+	if !strings.Contains(err.Error(), "shares file bytes") {
+		t.Fatalf("error = %v, want the shared-bytes rejection", err)
+	}
 }

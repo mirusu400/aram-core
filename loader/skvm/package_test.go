@@ -170,3 +170,21 @@ func recordStoreMetadata(
 	}
 	return output.Bytes()
 }
+
+// Every record is copied out of the data file, so records that name the same
+// bytes multiply the file by the record count (issue #694).
+func TestInspectRecordStoreRejectsRecordsThatShareBytes(t *testing.T) {
+	database := []byte("firstsecond")
+	disjoint := recordStoreMetadata(t, "gameData", 9, 11, [][3]uint32{{1, 0, 5}, {4, 5, 6}})
+	store, err := inspectRecordStore("rs/game#Data.sb", disjoint, database)
+	if err != nil {
+		t.Fatalf("records that cover the file exactly were rejected: %v", err)
+	}
+	if len(store.Records) != 2 || string(store.Records[1].Data) != "second" {
+		t.Fatalf("unexpected records: %#v", store.Records)
+	}
+	shared := recordStoreMetadata(t, "gameData", 9, 11, [][3]uint32{{1, 0, 11}, {4, 0, 11}})
+	if _, err := inspectRecordStore("rs/game#Data.sb", shared, database); err == nil {
+		t.Fatal("two records that both cover the whole data file were accepted")
+	}
+}

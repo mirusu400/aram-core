@@ -85,6 +85,13 @@ func InspectELF(name string, data []byte) (Image, error) {
 	seenNames := make(map[string]bool, len(headers))
 	allocated := make([]addressRange, 0)
 	var metadataSection []byte
+	// fileBytes is how much of the file the sections seen so far claim.
+	// Every section is copied out below, and nothing else stops a thousand
+	// headers from all naming the same megabytes: a file that small then
+	// cost gigabytes to inspect, and inspecting is what a library scan does
+	// to every file it finds (issue #694). Sections that share no bytes
+	// cannot claim more than the file holds.
+	var fileBytes uint64
 	for index, header := range headers {
 		sectionName, ok := readCString(names, header.name)
 		if !ok {
@@ -99,6 +106,16 @@ func InspectELF(name string, data []byte) (Image, error) {
 		if header.kind != sectionNoBits &&
 			!fileRange(data, uint64(header.offset), uint64(header.size)) {
 			return Image{}, formatError(name, int64(header.offset), fmt.Sprintf("section %q is truncated", sectionName))
+		}
+		if header.kind != sectionNoBits {
+			fileBytes += uint64(header.size)
+			if fileBytes > uint64(len(data)) {
+				return Image{}, formatError(
+					name,
+					int64(header.offset),
+					fmt.Sprintf("section %q shares file bytes with another section", sectionName),
+				)
+			}
 		}
 		if header.flags&sectionAlloc != 0 && header.size != 0 {
 			end := uint64(header.address) + uint64(header.size)

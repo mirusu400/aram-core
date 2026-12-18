@@ -79,14 +79,21 @@ func inspectRecordStore(
 	}
 	records := make([]Record, 0, recordCount)
 	seen := make(map[uint32]bool, recordCount)
+	// recordBytes is how much of the data file the records seen so far
+	// claim. Each record is copied out, so entries that all named the whole
+	// file multiplied it by the record count (issue #694). Records that
+	// share no bytes cannot claim more than the file holds.
+	var recordBytes uint64
 	for index := uint32(0); index < recordCount; index++ {
 		offset := header + 20 + int(index)*12
 		recordID := binary.BigEndian.Uint32(metadata[offset:])
 		dataOffset := binary.BigEndian.Uint32(metadata[offset+4:])
 		dataSize := binary.BigEndian.Uint32(metadata[offset+8:])
 		dataEnd := uint64(dataOffset) + uint64(dataSize)
+		recordBytes += uint64(dataSize)
 		if recordID == 0 || recordID >= nextID || seen[recordID] ||
-			dataEnd > uint64(len(database)) {
+			dataEnd > uint64(len(database)) ||
+			recordBytes > uint64(len(database)) {
 			return RecordStore{}, formatError(
 				metadataName,
 				int64(offset),
