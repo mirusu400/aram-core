@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/mirusu400/aram-core/application/internal/guest"
+	"github.com/mirusu400/aram-core/internal/linewalk"
 	"image"
 	"image/color"
 	"image/draw"
@@ -1619,37 +1619,32 @@ func (r *Runtime) drawGraphicsRectangle(
 	r.drawGraphicsLine(state, rect.Max.X-1, rect.Min.Y, rect.Max.X-1, rect.Max.Y-1)
 }
 
+// drawGraphicsLine draws the Bresenham line between two points, both ends
+// included. Only the stretch that can land inside the clip is walked: a title
+// that passes a garbage coordinate asks for a line up to 2^32 pixels long,
+// and stepping all of it to plot the few that are visible held the frame for
+// as long as that took (issue #685, and #671 for the WIPI-C line).
 func (r *Runtime) drawGraphicsLine(
 	state *ktfGraphics,
 	x1, y1, x2, y2 int,
 ) {
-	dx := guest.Abs(x2 - x1)
-	stepX := -1
-	if x1 < x2 {
-		stepX = 1
+	visibleArea := state.clip.Intersect(state.Target.Bounds())
+	walk, visible := linewalk.New(
+		int64(x1), int64(y1), int64(x2), int64(y2),
+		int64(visibleArea.Min.X), int64(visibleArea.Max.X)-1,
+		int64(visibleArea.Min.Y), int64(visibleArea.Max.Y)-1,
+		false,
+	)
+	if !visible {
+		return
 	}
-	dy := -guest.Abs(y2 - y1)
-	stepY := -1
-	if y1 < y2 {
-		stepY = 1
-	}
-	lineError := dx + dy
 	for {
-		point := image.Pt(x1, y1)
-		if point.In(state.clip) && point.In(state.Target.Bounds()) {
-			state.plot(x1, y1)
+		// The walk is bounded along the line's longer axis only.
+		if point := image.Pt(int(walk.X), int(walk.Y)); point.In(visibleArea) {
+			state.plot(point.X, point.Y)
 		}
-		if x1 == x2 && y1 == y2 {
+		if !walk.Next() {
 			return
-		}
-		doubleError := lineError * 2
-		if doubleError >= dy {
-			lineError += dy
-			x1 += stepX
-		}
-		if doubleError <= dx {
-			lineError += dx
-			y1 += stepY
 		}
 	}
 }
