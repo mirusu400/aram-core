@@ -665,6 +665,9 @@ func (r *Runtime) writeFramebufferPixel(
 	return nil
 }
 
+// ScreenBitsPerPixel is the depth of the screen's pixels, 16 or 32.
+func (r *Runtime) ScreenBitsPerPixel() int { return int(r.framebufferBits) }
+
 // deviceWhite is the background an untouched context starts on, spelled the
 // way this screen stores a pixel.
 func (r *Runtime) deviceWhite() uint32 {

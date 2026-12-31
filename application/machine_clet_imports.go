@@ -114,6 +114,10 @@ func cletFirstUnboundStub() uint32 {
 func (c *cletRuntime) installImports(backend cpu.Backend, runtime *wipirt.Runtime) error {
 	firstUnbound := cletFirstUnboundStub()
 	families := cletImportFamilies()
+	colour, err := installColourRoutines(backend, runtime)
+	if err != nil {
+		return err
+	}
 	root := make([]byte, cletImportPackages*4)
 	tables := make([]byte, cletImportPackages*cletImportSlots*4)
 	for pkg := range cletImportPackages {
@@ -137,6 +141,9 @@ func (c *cletRuntime) installImports(backend cpu.Backend, runtime *wipirt.Runtim
 			}
 			if bound, ok := runtime.Layout.StubByName[name]; ok {
 				stub = bound
+			}
+			if routine, ok := colour[name]; ok {
+				stub = routine
 			}
 			binary.LittleEndian.PutUint32(tables[index*4:], stub)
 		}
