@@ -67,7 +67,10 @@ type arm64emitter struct {
 	interruptLines uintptr // address of Backend.interruptLines for system polls
 	activeCount    uintptr // address of Backend.nativeActiveCount
 	bailAddress    uintptr // address of Backend.nativeBailAddress
+	deadFlags      bool    // see commitFlags
 }
+
+func (e *arm64emitter) commitFlags(commit bool) { e.deadFlags = !commit }
 
 var _ emitter = (*arm64emitter)(nil)
 
@@ -203,6 +206,9 @@ func (e *arm64emitter) br(rn uint32)                    { e.w(0xD61F0000 | (rn <
 
 // commitNZ sets N,Z from W0; preserves C,V.
 func (e *arm64emitter) commitNZ() {
+	if e.deadFlags {
+		return
+	}
 	e.ldrW(1, cpu.RegisterCPSR)
 	e.andMask(1, 1, a64MaskClearNZ)
 	e.andMask(2, 0, a64MaskN) // W2 = W0 & 0x80000000 (N)
@@ -216,6 +222,9 @@ func (e *arm64emitter) commitNZ() {
 
 // commitNZC sets N,Z from W0 and C from W3 (0/1); preserves V.
 func (e *arm64emitter) commitNZC() {
+	if e.deadFlags {
+		return
+	}
 	e.ldrW(1, cpu.RegisterCPSR)
 	e.andMask(1, 1, a64MaskClearNZC)
 	e.andMask(2, 0, a64MaskN)
@@ -233,6 +242,9 @@ func (e *arm64emitter) commitNZC() {
 // Must be emitted immediately after the defining ADDS/SUBS (MRS reads the flags
 // before anything clobbers them).
 func (e *arm64emitter) commitNZCV(bool) {
+	if e.deadFlags {
+		return
+	}
 	e.mrsNZCV(1) // X1[31:28] = NZCV
 	e.ldrW(2, cpu.RegisterCPSR)
 	e.andMask(2, 2, a64MaskClearNZCV)

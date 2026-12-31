@@ -8,8 +8,9 @@ const thumbDeadFlagsOffset thumbInstructionClass = thumbUnconditionalBranch + 1
 // instructions. Faulting or control-flow instructions are observation barriers:
 // flags at every possible exit still describe the last retired instruction.
 // The application executor uses these marks only for a complete block; a Run
-// budget cutting through the block executes every flag write as usual.
-func markDeadThumbFlags(instructions []thumbMicroInstr) {
+// budget cutting through the block executes every flag write as usual. It
+// reports whether it marked any.
+func markDeadThumbFlags(instructions []thumbMicroInstr) (marked bool) {
 	const all = flagN | flagZ | flagC | flagV
 	live := uint32(all)
 	for index := len(instructions) - 1; index >= 0; index-- {
@@ -55,9 +56,16 @@ func markDeadThumbFlags(instructions []thumbMicroInstr) {
 		}
 		if write != 0 && live&write == 0 {
 			in.appOp += thumbDeadFlagsOffset
+			marked = true
 		}
 		live = live&^write | read
 	}
+	return marked
+}
+
+// flagsDead reports whether markDeadThumbFlags marked the instruction.
+func (in *thumbMicroInstr) flagsDead() bool {
+	return in.appOp == thumbApplicationOpcode(in.op, in.raw)+thumbDeadFlagsOffset
 }
 
 // addWithLiveFlags retains the exact arithmetic result while avoiding carry

@@ -206,6 +206,11 @@ type emitter interface {
 	conditionEnd(site int)
 	conditionalSlow(condition uint8, pc uint32, retired int)
 
+	// commitFlags says whether the body ops that follow write the condition
+	// flags they produce. The decoder turns it off for an instruction whose
+	// flags are overwritten before any exit from the block could show them.
+	commitFlags(commit bool)
+
 	// Body ops (non-terminators) reproduce the interpreter's semantics exactly.
 	moveImm(rd, imm uint32)                             // MOVS rd,#imm      -> setNZ
 	addImm(rd, imm uint32)                              // ADDS rd,#imm      -> setNZCV

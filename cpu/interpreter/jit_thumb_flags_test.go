@@ -11,7 +11,12 @@ import (
 // dead-write translations at every possible budget cut, with carry-consuming
 // ALU instructions, aliases, arithmetic boundaries, tracing, and fault exits.
 func TestThumbDeadFlagsMatchPreciseAtEveryExit(t *testing.T) {
-	precise, jit := New(), NewJIT()
+	testThumbDeadFlagsMatchPrecise(t, NewJIT())
+}
+
+func testThumbDeadFlagsMatchPrecise(t *testing.T, jit *Backend) {
+	t.Helper()
+	precise := New()
 	for _, b := range []*Backend{precise, jit} {
 		mapCodeAndStack(t, b)
 		t.Cleanup(func() { _ = b.Close() })

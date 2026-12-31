@@ -214,14 +214,52 @@ func (b *Backend) nativeBlockAt(pc uint32) *nativeBlock {
 func (b *Backend) translateNativeBlock(pc uint32) *nativeBlock {
 	// Phase 1: emit the straight-line body into a separate emitter and find the
 	// terminator, counting retired instructions.
-	body := b.newEmitter()
+	run := b.emitNativeBody(pc, nil)
+	count := len(run.trace)
+	if count == 0 {
+		return nil
+	}
+	// Most Thumb arithmetic sets flags the next arithmetic overwrites, and
+	// committing them costs more than the operation itself. Now that the run's
+	// extent is known, emit it again without the commits no exit can observe.
+	// A system block may be interrupted at any instruction, so there every
+	// commit stays.
+	if b.systemBus == nil && markDeadThumbFlags(run.trace) {
+		run = b.emitNativeBody(pc, run.trace)
+	}
+
+	// Phase 2: prologue, budget gate (the self-loop header), body, terminator.
+	entry, gate := b.appendNativeBlock(run.body, cpu.ModeThumb, run.term, pc, count)
+	if entry == 0 {
+		return nil
+	}
+	b.recordNativeCode(pc, run.end)
+	b.publishNativeLink(cpu.ModeThumb, pc, gate)
+	return &nativeBlock{
+		start: pc, end: run.end, mode: cpu.ModeThumb,
+		count: count, entry: entry, gate: gate,
+	}
+}
+
+// nativeThumbRun is one emitted straight-line Thumb run: its code, how it
+// leaves, the address after it, and the instructions it retires.
+type nativeThumbRun struct {
+	body  emitter
+	term  terminator
+	end   uint32
+	trace []thumbMicroInstr
+}
+
+// emitNativeBody emits the straight-line Thumb run at pc. marked, when not
+// nil, is an earlier trace of the same run on which markDeadThumbFlags named
+// the instructions whose flags need no commit.
+func (b *Backend) emitNativeBody(pc uint32, marked []thumbMicroInstr) nativeThumbRun {
+	run := nativeThumbRun{
+		body: b.newEmitter(), end: pc,
+		term: terminator{kind: termNone},
+	}
 	cur := pc
-	count := 0
-	end := pc
-	var term terminator
-	term.kind = termNone
-	term.next = pc // overwritten below; the fall-through target if we run out
-	for count < nativeMaxBlock {
+	for len(run.trace) < nativeMaxBlock {
 		// A configured trap is a hard block boundary. The dispatcher checks it
 		// before translating/entering the next block, so no map lookup is needed
 		// in generated code and the trapped instruction never executes.
@@ -235,41 +273,30 @@ func (b *Backend) translateNativeBlock(pc uint32) *nativeBlock {
 		if err != nil {
 			break
 		}
+		count := len(run.trace)
 		if b.systemBus != nil {
-			body.interruptPoll(cur, count)
+			run.body.interruptPoll(cur, count)
 		}
-		kind, t := b.translateOne(body, word, cur, count)
-		if kind == translateTerminator {
-			count++ // the terminator retires one instruction
-			term = t
-			end = cur + max(t.width, 2)
-			break
-		}
+		run.body.commitFlags(count >= len(marked) || !marked[count].flagsDead())
+		kind, term := b.translateOne(run.body, word, cur, count)
 		if kind == translateBail {
 			break // untranslatable: fall-through exit at cur
 		}
-		count++
+		run.trace = append(run.trace, thumbMicroInstr{
+			pc: cur, raw: word, op: thumbInstructionClasses[word],
+		})
+		if kind == translateTerminator {
+			run.term = term // the terminator retires one instruction
+			run.end = cur + max(term.width, 2)
+			break
+		}
 		cur += 2
-		end = cur
+		run.end = cur
 	}
-	if count == 0 {
-		return nil
+	if run.term.kind == termNone {
+		run.term.next = cur // exit to the next (untranslated) instruction
 	}
-	if term.kind == termNone {
-		term.next = cur // exit to the next (untranslated) instruction
-	}
-
-	// Phase 2: prologue, budget gate (the self-loop header), body, terminator.
-	entry, gate := b.appendNativeBlock(body, cpu.ModeThumb, term, pc, count)
-	if entry == 0 {
-		return nil
-	}
-	b.recordNativeCode(pc, end)
-	b.publishNativeLink(cpu.ModeThumb, pc, gate)
-	return &nativeBlock{
-		start: pc, end: end, mode: cpu.ModeThumb,
-		count: count, entry: entry, gate: gate,
-	}
+	return run
 }
 
 func (b *Backend) appendNativeBlock(

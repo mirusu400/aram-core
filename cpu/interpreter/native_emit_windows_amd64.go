@@ -26,7 +26,10 @@ type x64emitter struct {
 	interruptLines uintptr // address of Backend.interruptLines for system polls
 	activeCount    uintptr // address of Backend.nativeActiveCount
 	bailAddress    uintptr // address of Backend.nativeBailAddress
+	deadFlags      bool    // see commitFlags
 }
+
+func (a *x64emitter) commitFlags(commit bool) { a.deadFlags = !commit }
 
 func (a *x64emitter) b(bytes ...byte) { a.buf = append(a.buf, bytes...) }
 
@@ -411,6 +414,9 @@ func (a *x64emitter) cmovnzEAXEDX() { a.b(0x0F, 0x45, 0xC2) } // cmovnz eax, edx
 
 // commitNZ: set N,Z from EAX; preserve C,V. Result must be in EAX.
 func (a *x64emitter) commitNZ() {
+	if a.deadFlags {
+		return
+	}
 	a.b(0x41, 0x8B, 0x53, cpsrDisp)         // mov edx,[r11+64]
 	a.b(0x81, 0xE2, 0xFF, 0xFF, 0xFF, 0x3F) // and edx, 0x3FFFFFFF (clear N,Z)
 	a.b(0x89, 0xC1)                         // mov ecx, eax
@@ -426,6 +432,9 @@ func (a *x64emitter) commitNZ() {
 
 // commitNZC: set N,Z from EAX and C from R8D (0/1); preserve V.
 func (a *x64emitter) commitNZC() {
+	if a.deadFlags {
+		return
+	}
 	a.b(0x41, 0x8B, 0x53, cpsrDisp)         // mov edx,[r11+64]
 	a.b(0x81, 0xE2, 0xFF, 0xFF, 0xFF, 0x1F) // and edx, 0x1FFFFFFF (clear N,Z,C)
 	a.b(0x89, 0xC1)                         // mov ecx, eax
@@ -445,6 +454,9 @@ func (a *x64emitter) commitNZC() {
 // commitNZCV: set N,Z from EAX and C,V from host flags. sub selects ARM carry =
 // !CF (subtract) vs CF (add); V = OF either way. Emit right after the op.
 func (a *x64emitter) commitNZCV(sub bool) {
+	if a.deadFlags {
+		return
+	}
 	a.b(0x41, 0x0F, 0x90, 0xC0) // seto r8b (V)
 	if sub {
 		a.b(0x41, 0x0F, 0x93, 0xC1) // setnc r9b (ARM C = !CF)
