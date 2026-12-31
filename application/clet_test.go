@@ -502,3 +502,42 @@ func TestCletLastResultFollowsItsCallbacks(t *testing.T) {
 		t.Fatalf("result after an idle frame = %+v, want %+v", idle, event)
 	}
 }
+
+func TestCletSetTimerReadsTimeoutFromR1(t *testing.T) {
+	m := newSyntheticClet(t)
+	check(t, m.Start(t.Context()))
+	const timerCallback = cletTextBase + 0xc0
+	timer := m.clet.dataBase + 0x40
+	cletSlot(t, m, cletKernelPackage, 0x64, timer, timerCallback)
+	if status := cletSlot(t, m, cletKernelPackage, 0x68, timer, 200, 0, 9); status != 0 {
+		t.Fatalf("MC_knlSetTimer = %d", int32(status))
+	}
+	stepClet(t, m, int(150*time.Millisecond/guest.WIPIFrameDuration))
+	if got := cletWord(t, m, 0x10); got != 7 {
+		t.Fatalf("parameter before the timeout = %d, want the first timer's 7", got)
+	}
+	stepClet(t, m, int(100*time.Millisecond/guest.WIPIFrameDuration))
+	if got := cletWord(t, m, 0x10); got != 9 {
+		t.Fatalf("parameter after the timeout = %d, want 9", got)
+	}
+	if names := m.WIPIUnimplementedAPIs(); len(names) != 0 {
+		t.Fatalf("unimplemented calls: %v", names)
+	}
+}
+
+func TestCletLoadsStateSavedAfterUnknownCall(t *testing.T) {
+	m := newSyntheticClet(t)
+	check(t, m.Start(t.Context()))
+	cletSlot(t, m, cletMediaPackage, 0x5c, 3, 1)
+	cletSlot(t, m, cletGraphicsPackage, 0xd0, 0, m.clet.dataBase+0x30)
+	if names := m.WIPIUnimplementedAPIs(); len(names) != 1 || names[0] != "SKT.package7+0x5c" {
+		t.Fatalf("unimplemented calls: %v", names)
+	}
+	var saved bytes.Buffer
+	check(t, m.SaveState(&saved))
+	check(t, m.LoadState(&saved))
+	stepClet(t, m, 8)
+	if got := cletWord(t, m, 0x10); got != 7 {
+		t.Fatalf("timer did not fire after restore: %d", got)
+	}
+}

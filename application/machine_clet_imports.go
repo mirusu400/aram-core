@@ -26,6 +26,9 @@ const (
 	// after MC_mdaClipPutData, so every later selector sits further down.
 	cletMediaPackage = 7
 
+	// SKT passes the 64-bit MC_knlSetTimer timeout in r1:r2 instead of r2:r3.
+	cletSetTimerSlot = 0x68
+
 	// The input method's mode table and state live behind the import tables.
 	// Keeping the state in guest memory, as a handset does, puts it in every
 	// saved state along with the rest of the system page.
@@ -124,6 +127,8 @@ func (c *cletRuntime) installImports(backend cpu.Backend, runtime *wipirt.Runtim
 				name = api.Name
 			}
 			switch {
+			case pkg == cletKernelPackage && slot*4 == cletSetTimerSlot:
+				name = ""
 			case pkg == cletMediaPackage:
 				name = cletMediaSlots[uint32(slot*4)]
 			case pkg == cletGraphicsPackage && uint32(slot*4) >= cletInputHandle &&
@@ -242,24 +247,28 @@ func (c *cletRuntime) dispatchUnboundTrap(runtime *wipirt.Runtime, trap uint32) 
 		args[register] = value
 	}
 	name := fmt.Sprintf("SKT.package%d+0x%02x", pkg, slot)
+	if pkg == cletKernelPackage && slot == cletSetTimerSlot {
+		name = "MC_knlSetTimer"
+	}
+	runtime.Stats.APICalls++
+	runtime.Stats.LastAPI = name
+	runtime.Observed[name]++
 	result := guest.WIPIReturn{}
 	switch {
-	case pkg == cletKernelPackage && slot == 0xb4:
-		// A timer arm that passes MC_knlSetTimer's 64-bit timeout in r1:r2
-		// and its parameter in r3. A title calls it right after
-		// MC_knlDefTimer on the same timer.
+	case pkg == cletKernelPackage && (slot == cletSetTimerSlot || slot == 0xb4):
+		// Both timer slots take the timeout in r1:r2 and the parameter in r3.
 		armed, err := runtime.SetTimer(args[0], uint64(args[1])|uint64(args[2])<<32, args[3], true)
 		if err != nil {
 			return true, fmt.Errorf("%s: %w", name, err)
 		}
-		runtime.Observed[name]++
+		runtime.Stats.ImplementedCalls++
 		return true, runtime.ReturnFromTrap(armed)
 	case pkg == cletGraphicsPackage && slot >= cletInputHandle && slot <= cletInputModes:
 		answer, err := c.dispatchInputMethod(runtime, slot, args)
 		if err != nil {
 			return true, fmt.Errorf("%s: %w", name, err)
 		}
-		runtime.Observed[name]++
+		runtime.Stats.ImplementedCalls++
 		return true, runtime.ReturnFromTrap(answer)
 	case pkg == cletGraphicsPackage && slot == 0xb4:
 		// Reads a named property of the indicator strip on display r0 as
@@ -281,7 +290,7 @@ func (c *cletRuntime) dispatchUnboundTrap(runtime *wipirt.Runtime, trap uint32) 
 			}
 			result.Low = 0
 		}
-		runtime.Observed[name]++
+		runtime.Stats.ImplementedCalls++
 		return true, runtime.ReturnFromTrap(result)
 	case pkg == cletGraphicsPackage && slot == 0xd4:
 		// Looks a font up by face name, with MC_grpGetFont's style and sizes
@@ -299,7 +308,7 @@ func (c *cletRuntime) dispatchUnboundTrap(runtime *wipirt.Runtime, trap uint32) 
 			}
 			result.Low = guest.Font(0, size, args[2])
 		}
-		runtime.Observed[name]++
+		runtime.Stats.ImplementedCalls++
 		return true, runtime.ReturnFromTrap(result)
 	case pkg == cletGraphicsPackage && slot == 0xd0:
 		// SKT's extended graphics table exposes the screen framebuffer through
@@ -318,7 +327,7 @@ func (c *cletRuntime) dispatchUnboundTrap(runtime *wipirt.Runtime, trap uint32) 
 		if err := runtime.WriteU32(args[1], handle); err != nil {
 			return true, fmt.Errorf("%s: %w", name, err)
 		}
-		runtime.Observed[name]++
+		runtime.Stats.ImplementedCalls++
 		return true, runtime.ReturnFromTrap(result)
 	}
 	runtime.Unimplemented[name]++
